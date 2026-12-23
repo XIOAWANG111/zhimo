@@ -163,10 +163,11 @@ button,input{font:inherit}button{cursor:pointer}
 .ib-text:hover{text-decoration:underline}
 .chatbar{display:flex;gap:8px;margin-top:10px;align-items:center}
 .chatbar input{flex:1;min-width:0}
-.voice-btn{width:46px;height:46px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
-  background:var(--glass);color:var(--ink);font-size:19px;display:grid;place-items:center}
-.photo-btn{width:46px;height:46px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
-  background:var(--glass);color:var(--ink);font-size:19px;display:grid;place-items:center}
+.voice-btn{width:48px;height:48px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
+  background:var(--glass);color:var(--ink);font-size:20px;display:grid;place-items:center;
+  touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.photo-btn{width:48px;height:48px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
+  background:var(--glass);color:var(--ink);font-size:20px;display:grid;place-items:center}
 .photo-btn:hover{border-color:var(--mint)}
 .chat-photo{max-width:100%;max-height:220px;border-radius:12px;display:block;margin-top:2px;transition:filter .4s,opacity .4s}
 .chat-photo.burned{filter:blur(14px);opacity:.35}
@@ -200,4 +201,7 @@ button,input{font:inherit}button{cursor:pointer}
   color:var(--ink);font-size:13.5px;font-weight:600}
 .share-item:hover{border-color:var(--mint);color:var(--mint2)}
 
-@media(max-width:520px){.wrap{padding:16px 12px 44px}.card{padding:17px}.voice-script{font-size:14.5px}#messages{height:min(46vh,360px)}}
+@media(max-width:520px){.wrap{padding:16px 12px 44px}.card{padding:16px}.voice-script{font-size:14.5px}
+  #messages{height:min(40vh,320px)}.topic-card{padding:11px 12px;margin-bottom:8px}.topic-ico{width:34px;height:34px;font-size:17px}
+  .hero h1{font-size:24px}.hero.compact{padding:4px 8px 12px}.quick-actions{grid-template-columns:1fr 1fr 1fr 1fr}
+  .quick-actions button{min-height:38px;font-size:11.5px}}

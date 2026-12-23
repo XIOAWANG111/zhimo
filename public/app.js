@@ -480,12 +480,21 @@ function blobToDataURL(blob) {
   });
 }
 
-async function toggleVoiceRecord() {
-  if (voiceRec && voiceRec.state === 'recording') { stopVoiceRecord(true); return; }
-  if (!canSend()) return;
+async function startVoiceRecord() {
+  if (voiceRec && voiceRec.state === 'recording') return;
+  if (!canSend()) { modal('提示', '对方暂时离线，请稍后再试。'); return; }
+  // 兼容性检测：给出明确原因，避免只弹一句模糊的"请允许麦克风"
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    modal('无法录音', '当前浏览器不支持麦克风。请用系统浏览器（Chrome / Safari）打开本页，而不是微信或 QQ 内置浏览器。');
+    return;
+  }
+  if (!window.MediaRecorder) {
+    modal('无法录音', '当前浏览器不支持录音（常见于微信内置浏览器）。请改用系统浏览器打开本页再试。');
+    return;
+  }
   try {
     voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
     voiceRec = mime ? new MediaRecorder(voiceStream, { mimeType: mime }) : new MediaRecorder(voiceStream);
     voiceChunks = [];
     voiceRec.ondataavailable = (e) => { if (e.data && e.data.size) voiceChunks.push(e.data); };
@@ -494,9 +503,9 @@ async function toggleVoiceRecord() {
     voiceStartedAt = Date.now();
     $('voiceBtn').classList.add('recording');
     $('voiceTip').classList.remove('hidden');
-    setTimeout(() => { if (voiceRec && voiceRec.state === 'recording') stopVoiceRecord(true); }, VOICE_MAX_SEC * 1000);
-  } catch {
-    modal('无法录音', '请允许麦克风权限后重试。');
+    $('voiceTip').textContent = '正在录音… 松开 🎙 发送';
+  } catch (e) {
+    modal('无法录音', e && e.name === 'NotAllowedError' ? '麦克风权限被拒绝了，请在浏览器地址栏旁允许麦克风后重试。' : '无法访问麦克风，请检查权限或换系统浏览器。');
   }
 }
 
@@ -512,6 +521,7 @@ function stopVoiceRecord(send = false) {
 }
 
 async function sendVoice() {
+  if (!voiceChunks.length) { voiceChunks = []; return; }
   const duration = Math.max(1, Math.round((Date.now() - voiceStartedAt) / 1000));
   const type = voiceChunks[0] && voiceChunks[0].type || 'audio/webm';
   const data = await blobToDataURL(new Blob(voiceChunks, { type }));
@@ -527,7 +537,21 @@ async function sendVoice() {
     else status.textContent = (result && result.message) || '未送达，请检查连接。';
   });
 }
-$('voiceBtn').onclick = toggleVoiceRecord;
+// 按住说话：按下开始录音，松开发送（兼容鼠标与触屏）
+let voiceDownAt = 0;
+$('voiceBtn').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  voiceDownAt = Date.now();
+  startVoiceRecord();
+});
+$('voiceBtn').addEventListener('pointerup', () => {
+  if (!voiceDownAt) return;
+  voiceDownAt = 0;
+  // 录音太短（<400ms）视为误触，取消不发送
+  if (voiceStartedAt && Date.now() - voiceStartedAt < 400) { stopVoiceRecord(false); return; }
+  stopVoiceRecord(true);
+});
+$('voiceBtn').addEventListener('pointercancel', () => { voiceDownAt = 0; stopVoiceRecord(false); });
 
 // ---------- 照片消息 ----------
 const photoInput = document.createElement('input');
