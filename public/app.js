@@ -459,7 +459,7 @@ function joinGroup() {
     if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
     groupNick = res.nickname; groupCount = res.count;
     $('messages').replaceChildren();
-    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。发了就能看见，点照片查看 10 秒后焚毁。', false, true);
+    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。照片点击后可见，10 秒后焚毁。', false, true);
     showIcebreaker(); updatePresence();
   });
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
@@ -520,31 +520,33 @@ function addPhoto(data, nickname, me, ttl) {
     label.textContent = nickname + ' 发来一张照片';
     b.append(label);
   }
-  const img = document.createElement('img');
-  img.src = data;
-  img.className = 'chat-photo';
-  img.title = '点击查看大图（点开后 10 秒焚毁）';
-  img.dataset.burned = '';
+  // 点击前不加载真实图片：用遮罩占位块，完全看不到照片内容
+  let cachedData = data;
+  const thumb = document.createElement('button');
+  thumb.type = 'button';
+  thumb.className = 'photo-locked';
+  thumb.dataset.burned = '';
+  thumb.innerHTML = '<span class="photo-lock-ico">🔒</span><span class="photo-lock-txt">点击查看照片</span>';
   const badge = document.createElement('span');
   badge.className = 'burn-badge';
   badge.textContent = '👆 点击查看';
   b.style.position = 'relative';
-  b.append(badge);
-  img.onclick = () => {
-    if (img.dataset.burned === '1' || photoViewerSrc === data) return;
-    openPhotoViewer(data, img, badge);
+  thumb.onclick = () => {
+    if (thumb.dataset.burned === '1' || !cachedData || photoViewerSrc === cachedData) return;
+    openPhotoViewer(cachedData, thumb, badge, () => { cachedData = null; });
   };
-  b.append(img);
+  b.append(badge);
+  b.append(thumb);
   $('messages').append(b);
   scrollChat();
   return b;
 }
 
-function openPhotoViewer(data, thumbImg, badge) {
+function openPhotoViewer(data, thumb, badge, onBurn) {
   photoViewerSrc = data;
   $('pvImg').src = data;
   $('photoViewer').classList.remove('hidden');
-  // 点开后才开始 10 秒阅后即焚，到点销毁缩略图并关闭大图
+  // 点开后才开始 10 秒阅后即焚，到点销毁占位块并关闭大图
   clearInterval(burnTimer);
   let left = 10;
   if (badge) badge.textContent = '10s';
@@ -552,8 +554,9 @@ function openPhotoViewer(data, thumbImg, badge) {
     left--;
     if (left <= 0) {
       clearInterval(burnTimer); burnTimer = null;
-      if (thumbImg) { thumbImg.dataset.burned = '1'; thumbImg.classList.add('burned'); thumbImg.removeAttribute('src'); }
+      if (thumb) { thumb.dataset.burned = '1'; thumb.classList.add('burned'); thumb.innerHTML = '🕯 已焚毁'; }
       if (badge) badge.textContent = '🕯 已焚毁';
+      if (onBurn) onBurn();
       closePhotoViewer();
     } else if (badge) {
       badge.textContent = left + 's';
@@ -570,8 +573,17 @@ $('photoViewer').onclick = (e) => { if (e.target === $('photoViewer') || e.targe
 
 // ---------- 语音消息录制（含推特/内置浏览器兼容） ----------
 let voiceRec = null, voiceChunks = [], voiceStartedAt = 0, voiceStream = null;
-let wavCtx = null, wavProc = null, wavPcm = [];
+let wavCtx = null, wavProc = null, wavPcm = [], wavGain = null;
+let voiceStarting = false, voicePendingStop = false, voiceLevelCtx = null, voicePeak = 0;
 const VOICE_MAX_SEC = 60;
+const MIC_TIMEOUT_MS = 8000;
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(Object.assign(new Error('mic timeout'), { name: 'TimeoutError' })), ms);
+    promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
 
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
@@ -605,35 +617,69 @@ async function getMicStream() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
   const tries = [{ audio: true }, { audio: { echoCancellation: true, noiseSuppression: true } }, { audio: {} }];
   for (const c of tries) {
-    try { return await navigator.mediaDevices.getUserMedia(c); }
-    catch (e) { if (e && e.name === 'NotAllowedError') throw e; }
+    try { return await withTimeout(navigator.mediaDevices.getUserMedia(c), MIC_TIMEOUT_MS); }
+    catch (e) { if (e && (e.name === 'NotAllowedError' || e.name === 'TimeoutError')) throw e; }
   }
   return null;
 }
 
 async function startVoiceRecord() {
   if (voiceRec && voiceRec.state === 'recording') return;
-  if (wavProc) return;
+  if (wavProc || voiceStarting) return;
   if (!canSend()) { modal('提示', '对方暂时离线，请稍后再试。'); return; }
-  // 不再因"内置浏览器"提前劝退，直接尝试拿麦克风
+  voiceStarting = true;
+  voicePendingStop = false;
+  voiceStartedAt = 0;
+  voicePeak = 0;
+  // 不再因"内置浏览器"提前劝退，直接尝试拿麦克风（带超时，防卡死）
   let stream;
   try { stream = await getMicStream(); }
   catch (e) {
+    voiceStarting = false;
+    if (voicePendingStop) { voicePendingStop = false; return; }
     modal('无法录音', e && e.name === 'NotAllowedError'
       ? '麦克风权限被拒绝。请允许麦克风后重试；若是在推特内打开，可点右上角「···」→「在浏览器打开」再试。'
+      : e && e.name === 'TimeoutError'
+      ? '麦克风响应超时，这个浏览器可能不支持网页录音。请点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 打开再录。'
       : '无法获取麦克风，请确认允许权限后重试。');
     return;
   }
+  voiceStarting = false;
   if (!stream) {
-    modal('无法录音', '这个内置浏览器没有向网页开放麦克风（iOS 推特等 App 的系统限制，网页无法强制开启）。请点右上角「···」→「在浏览器打开」，用 Safari / Chrome 打开即可录音。');
+    modal('无法录音', '这个内置浏览器没有向网页开放麦克风（iOS 推特等 App 的系统限制，网页无法强制开启）。请点右上角「···」→「在浏览器打开」，用 Safari / Chrome / Edge 打开即可录音。');
     return;
   }
+  // 竞态：等待授权期间用户已经松手 → 立即释放，不进入录音
+  if (voicePendingStop) { voicePendingStop = false; stream.getTracks().forEach((t) => t.stop()); return; }
+
   voiceStream = stream;
   voiceStartedAt = Date.now();
   $('voiceBtn').classList.add('recording');
   $('voiceTip').classList.remove('hidden');
   $('voiceTip').textContent = '正在录音… 松开 🎙 发送';
   const autoStop = setTimeout(() => { if (voiceRec || wavProc) stopVoiceRecord(true); }, VOICE_MAX_SEC * 1000);
+
+  // 音量监测（判断是不是采到了静音，安卓部分浏览器会录出全静音）
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) {
+    try {
+      voiceLevelCtx = new AC();
+      const lvlSrc = voiceLevelCtx.createMediaStreamSource(stream);
+      const an = voiceLevelCtx.createAnalyser();
+      an.fftSize = 512;
+      lvlSrc.connect(an);
+      if (voiceLevelCtx.state === 'suspended') voiceLevelCtx.resume().catch(() => {});
+      const buf = new Uint8Array(an.fftSize);
+      const tick = () => {
+        if (!voiceStream) return;
+        an.getByteTimeDomainData(buf);
+        for (let i = 0; i < buf.length; i++) { const d = Math.abs(buf[i] - 128); if (d > voicePeak) voicePeak = d; }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    } catch { voiceLevelCtx = null; }
+  }
+
   // 优先 MediaRecorder
   if (window.MediaRecorder) {
     try {
@@ -646,27 +692,33 @@ async function startVoiceRecord() {
       return;
     } catch { voiceRec = null; }
   }
-  // WAV 降级（无需 MediaRecorder）
+  // WAV 降级（无需 MediaRecorder）：必须 resume AudioContext，否则采到全静音
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
     wavCtx = new AC();
+    if (wavCtx.state === 'suspended') await wavCtx.resume();
     const src = wavCtx.createMediaStreamSource(stream);
     wavProc = wavCtx.createScriptProcessor(4096, 1, 1);
+    wavGain = wavCtx.createGain(); wavGain.gain.value = 0; // 静音输出，避免回声/外放
     wavPcm = [];
     const step = Math.max(1, Math.floor(wavCtx.sampleRate / 16000)); // 降采样到 ~16kHz，控制体积
     wavProc.onaudioprocess = (e) => {
       const d = e.inputBuffer.getChannelData(0);
       for (let i = 0; i < d.length; i += step) wavPcm.push(d[i]);
     };
-    src.connect(wavProc); wavProc.connect(wavCtx.destination);
+    src.connect(wavProc); wavProc.connect(wavGain); wavGain.connect(wavCtx.destination);
+    // 若 resume 期间用户已松手，立即停
+    if (voicePendingStop) { voicePendingStop = false; stopVoiceRecord(true); }
   } catch {
     clearTimeout(autoStop);
     stopVoiceRecord(false);
-    modal('无法录音', '该浏览器无法采集音频，请点右上角「···」→「在浏览器打开」后重试。');
+    modal('无法录音', '该浏览器无法采集音频，请点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 后重试。');
   }
 }
 
+const SILENT_PEAK = 2; // Analyser 字节振幅阈值，低于此视为没采到声音
 function stopVoiceRecord(send = false) {
+  if (voiceStarting) { voicePendingStop = send; return; } // 还在等麦克风授权，标记松手意图
+  const tooQuiet = voicePeak < SILENT_PEAK;
   if (voiceRec && voiceRec.state === 'recording') {
     if (!send) { voiceRec.onstop = null; voiceChunks = []; }
     voiceRec.stop();
@@ -676,23 +728,33 @@ function stopVoiceRecord(send = false) {
     const rate = Math.max(8000, Math.min(16000, wavCtx ? wavCtx.sampleRate : 16000));
     try { wavProc.disconnect(); } catch {}
     wavProc = null; wavPcm = [];
+    if (wavGain) { try { wavGain.disconnect(); } catch {} wavGain = null; }
     if (wavCtx) { wavCtx.close().catch(() => {}); wavCtx = null; }
-    if (send && pcm.length) {
+    if (send && pcm.length && !tooQuiet) {
       blobToDataURL(encodeWav(pcm, rate)).then((d) => sendVoiceData(d, Math.max(1, Math.round((Date.now() - voiceStartedAt) / 1000))));
     }
   }
+  if (voiceLevelCtx) { voiceLevelCtx.close().catch(() => {}); voiceLevelCtx = null; }
   if (voiceStream) { voiceStream.getTracks().forEach((t) => t.stop()); voiceStream = null; }
   voiceRec = null;
   $('voiceBtn').classList.remove('recording');
   $('voiceTip').classList.add('hidden');
+  if (send && tooQuiet) {
+    modal('没录到声音', '麦克风已连接但没检测到声音。可能是该浏览器录音无声，或麦克风被静音/未授权。建议点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 再试。');
+  }
 }
 
 async function sendVoice() {
+  const tooQuiet = voicePeak < SILENT_PEAK;
   if (!voiceChunks.length) { voiceChunks = []; return; }
   const duration = Math.max(1, Math.round((Date.now() - voiceStartedAt) / 1000));
   const type = voiceChunks[0] && voiceChunks[0].type || 'audio/webm';
   const data = await blobToDataURL(new Blob(voiceChunks, { type }));
   voiceChunks = [];
+  if (tooQuiet) {
+    modal('没录到声音', '麦克风已连接但没检测到声音。可能是该浏览器录音无声，建议点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 再试。');
+    return;
+  }
   sendVoiceData(data, duration);
 }
 
@@ -752,14 +814,41 @@ photoInput.type = 'file';
 photoInput.accept = 'image/*';
 photoInput.style.display = 'none';
 document.body.appendChild(photoInput);
-photoInput.onchange = () => {
+// 发送前压缩照片：最长边 1000px / JPEG 0.72，体积从几 MB 压到 ~100KB，消除传输延迟
+function compressImage(file) {
+  return new Promise((resolve) => {
+    const fr = new FileReader();
+    fr.onerror = () => resolve(null);
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(fr.result);
+      img.onload = () => {
+        try {
+          const max = 1000;
+          const scale = Math.min(1, max / Math.max(img.width, img.height));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(c.toDataURL('image/jpeg', 0.72));
+        } catch { resolve(fr.result); }
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+photoInput.onchange = async () => {
   const file = photoInput.files && photoInput.files[0];
+  photoInput.value = '';
   if (!file) return;
-  if (file.size > 1.5 * 1024 * 1024) { modal('照片过大', '请选择 1.5MB 以内的图片。'); return; }
-  const fr = new FileReader();
-  fr.onload = () => {
-    const data = fr.result;
-    if (!canSend()) return;
+  if (file.size > 12 * 1024 * 1024) { modal('照片过大', '请选择 12MB 以内的图片。'); return; }
+  if (!canSend()) return;
+  const data = await compressImage(file);
+  if (!data) { modal('照片读取失败', '请换一张图片重试。'); return; }
+  if (!canSend()) return;
+  {
     const bubble = addPhoto(data, '我', true, 10);
     const status = document.createElement('small');
     status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
@@ -778,9 +867,7 @@ photoInput.onchange = () => {
       if (!err && result && result.ok) status.remove();
       else status.textContent = (result && result.message) || '未送达，请检查连接。';
     });
-  };
-  fr.readAsDataURL(file);
-  photoInput.value = '';
+  }
 };
 $('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('提示', '对方暂时离线，请稍后再试。'); };
 
