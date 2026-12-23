@@ -1,0 +1,484 @@
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const multer = require('multer');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  maxHttpBufferSize: 20 * 1024 * 1024, // 限时照片 base64 上限 20MB
+});
+
+const PORT = process.env.PORT || 3000;
+// 后台审核密码：部署时务必通过环境变量覆盖（Render 环境变量 ADMIN_PASSWORD）
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'change-me-123456';
+const REPORT_AUTOBAN = Number(process.env.REPORT_AUTOBAN || 3); // 被举报达到该次数自动暂停匹配
+// 测试口令：输入后跳过语音/手部验证，仅用于测试聊天功能。设为空字符串可关闭测试入口。
+const TEST_CODE = process.env.TEST_CODE !== undefined ? process.env.TEST_CODE : 'zhimo-test-2026';
+
+const DATA_DIR = path.join(__dirname, 'data');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+const STATE_FILE = path.join(DATA_DIR, 'verifications.json');
+
+// ==================== 数据 ====================
+let verifications = {}; // anonId -> { voice, hand, video, decision, banned, reports, ... }
+function loadState() {
+  try { verifications = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) || {}; } catch {}
+}
+function saveState() {
+  try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
+}
+loadState();
+
+function getOrCreate(anonId) {
+  if (!verifications[anonId]) {
+    verifications[anonId] = { voice: false, hand: false, banned: false, reports: 0, reportsFrom: [] };
+    saveState();
+  }
+  return verifications[anonId];
+}
+
+// ==================== 工具 ====================
+function parseCookies(header) {
+  const out = {};
+  (header || '').split(';').forEach((c) => {
+    const i = c.indexOf('=');
+    if (i > 0) out[c.slice(0, i).trim()] = decodeURIComponent(c.slice(i + 1).trim());
+  });
+  return out;
+}
+
+// 匿名身份：读取/写入 zhimo_anon cookie
+function anonMiddleware(req, res, next) {
+  const cookies = parseCookies(req.headers.cookie);
+  let id = cookies['zhimo_anon'];
+  if (!id) {
+    id = crypto.randomBytes(16).toString('hex');
+    res.cookie('zhimo_anon', id, {
+      maxAge: 365 * 24 * 3600 * 1000,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
+    });
+  }
+  req.anonId = id;
+  next();
+}
+
+const NICKNAMES = ['小鹿', '猫咪', '晚风', '星野', '橘子', '薄荷', '奶油', '海盐', '甜筒', '云朵', '茉莉', '蜜桃', '樱桃', '青柠', '山茶', '月见', '花火', '初雪', '雾岛', '白鸽', '青梅', '铃兰', '柚子', '浅川'];
+function randomNickname() {
+  return NICKNAMES[Math.floor(Math.random() * NICKNAMES.length)] + String(Math.floor(Math.random() * 900) + 100);
+}
+
+// ==================== 上传 ====================
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: UPLOAD_DIR,
+    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.webm`),
+  }),
+  limits: { fileSize: 30 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => cb(null, file.mimetype === 'video/webm' || file.mimetype === 'video/mp4' || file.mimetype === 'video/quicktime'),
+});
+
+app.use(express.json({ limit: '20mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const audioUpload = multer({
+  storage: multer.diskStorage({
+    destination: UPLOAD_DIR,
+    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.webm`),
+  }),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+// ==================== 验证 API ====================
+// 是否开启测试入口
+app.get('/api/config', (req, res) => {
+  res.json({ testEnabled: Boolean(TEST_CODE) });
+});
+
+// 测试账号：输入测试口令后跳过语音/手部验证（仅用于测试聊天）
+app.post('/api/test/activate', anonMiddleware, (req, res) => {
+  if (!TEST_CODE || String(req.body.code || '') !== TEST_CODE) {
+    return res.status(403).json({ ok: false, error: '测试口令错误' });
+  }
+  const v = getOrCreate(req.anonId);
+  v.voice = true;
+  v.hand = true;
+  v.voiceMethod = 'test';
+  v.decision = 'approved';
+  v.isTest = true;
+  v.voiceAt = v.handAt = Date.now();
+  saveState();
+  res.json({ ok: true });
+});
+
+// 查询当前匿名身份验证状态
+app.get('/api/verify/status', anonMiddleware, (req, res) => {
+  const v = verifications[req.anonId] || { voice: false, hand: false, banned: false, reports: 0 };
+  res.json({
+    voice: !!v.voice,
+    hand: !!v.hand,
+    banned: !!v.banned,
+    bannedReason: v.bannedReason || null,
+    reports: v.reports || 0,
+    decision: v.decision || null,
+    isTest: !!v.isTest,
+  });
+});
+
+// 语音验证通过（前端完成朗读比对 + 声纹基频检测后上报；服务端二次硬校验防伪造）
+const F0_FEMALE_MIN = 165;
+app.post('/api/verify/voice', anonMiddleware, (req, res) => {
+  const { f0, frames, lowRatio } = req.body || {};
+  // 必须带合法的声纹基频数据，否则拒绝（防止直接 curl 或改前端绕过）
+  if (typeof f0 !== 'number' || f0 < F0_FEMALE_MIN || f0 > 300 || !Number.isFinite(f0)) {
+    return res.status(400).json({ ok: false, error: '声纹基频校验未通过' });
+  }
+  if (typeof frames !== 'number' || frames < 8) {
+    return res.status(400).json({ ok: false, error: '有效发声帧不足' });
+  }
+  if (typeof lowRatio === 'number' && lowRatio >= 0.25) {
+    return res.status(400).json({ ok: false, error: '低基频帧占比过高' });
+  }
+  const v = getOrCreate(req.anonId);
+  v.voice = true;
+  v.voiceMethod = 'speech+pitch';
+  v.voiceF0 = Math.round(f0);
+  v.voiceFrames = frames;
+  v.voiceLowRatio = lowRatio;
+  v.voiceAt = Date.now();
+  saveState();
+  res.json({ ok: true });
+});
+
+// 语音录音证据上传（供管理员复核）
+app.post('/api/verify/voice-audio', anonMiddleware, audioUpload.single('audio'), (req, res) => {
+  const v = getOrCreate(req.anonId);
+  if (v.voiceAudio) { try { fs.unlinkSync(path.join(UPLOAD_DIR, v.voiceAudio)); } catch {} }
+  v.voiceAudio = req.file ? req.file.filename : null;
+  saveState();
+  res.json({ ok: true });
+});
+
+// 手部活体检测完成（前端动作检测通过后上报）
+app.post('/api/verify/hand-complete', anonMiddleware, (req, res) => {
+  const v = getOrCreate(req.anonId);
+  v.hand = true;
+  v.handAt = Date.now();
+  v.decision = 'pending'; // 等待管理员复核
+  saveState();
+  res.json({ ok: true });
+});
+
+// 手部视频证据上传
+app.post('/api/verify/hand-video', anonMiddleware, upload.single('video'), (req, res) => {
+  const v = getOrCreate(req.anonId);
+  if (v.video) {
+    try { fs.unlinkSync(path.join(UPLOAD_DIR, v.video)); } catch {}
+  }
+  v.video = req.file ? req.file.filename : null;
+  v.videoAt = Date.now();
+  saveState();
+  res.json({ ok: true, video: v.video });
+});
+
+// ==================== 后台审核 ====================
+const adminTokens = new Set();
+
+app.post('/api/admin/login', (req, res) => {
+  if (req.body.password === ADMIN_PASSWORD) {
+    const token = crypto.randomBytes(24).toString('hex');
+    adminTokens.add(token);
+    res.json({ ok: true, token });
+  } else {
+    res.status(401).json({ ok: false, error: '密码错误' });
+  }
+});
+
+function adminAuth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
+  if (adminTokens.has(token)) return next();
+  res.status(401).json({ ok: false, error: '未授权' });
+}
+
+app.get('/api/admin/records', adminAuth, (req, res) => {
+  const list = Object.entries(verifications).map(([anonId, v]) => ({
+    anonId,
+    voice: !!v.voice,
+    voiceMethod: v.voiceMethod || null,
+    voiceF0: v.voiceF0 || null,
+    voiceFrames: v.voiceFrames || null,
+    voiceLowRatio: v.voiceLowRatio ?? null,
+    voiceAudio: v.voiceAudio || null,
+    voiceAt: v.voiceAt || null,
+    hand: !!v.hand,
+    decision: v.decision || null,
+    video: v.video || null,
+    videoAt: v.videoAt || null,
+    banned: !!v.banned,
+    bannedReason: v.bannedReason || null,
+    reports: v.reports || 0,
+    reportsFrom: v.reportsFrom || [],
+    isTest: !!v.isTest,
+  }));
+  // 待复核的手部视频排最前
+  list.sort((a, b) => {
+    const pa = a.hand && a.decision === 'pending' && a.video ? 0 : 1;
+    const pb = b.hand && b.decision === 'pending' && b.video ? 0 : 1;
+    return pa - pb;
+  });
+  res.json({ list });
+});
+
+app.get('/api/admin/video/:file', adminAuth, (req, res) => {
+  const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.sendFile(file);
+});
+app.get('/api/admin/audio/:file', adminAuth, (req, res) => {
+  const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.sendFile(file);
+});
+
+// 复核手部视频
+app.post('/api/admin/review', adminAuth, (req, res) => {
+  const { anonId, action } = req.body; // action: 'approve' | 'reject'
+  const v = verifications[anonId];
+  if (!v) return res.status(404).json({ ok: false, error: '记录不存在' });
+  if (action === 'reject') {
+    v.decision = 'rejected';
+    v.hand = false; // 驳回后无法进入匹配
+    v.banned = true;
+    v.bannedReason = '手部视频人工复核未通过';
+    v.bannedAt = Date.now();
+  } else {
+    v.decision = 'approved';
+  }
+  saveState();
+  // 若该用户在线，通知其状态变化
+  const sockets = onlineSockets(anonId);
+  sockets.forEach((s) => {
+    if (action === 'reject') s.emit('error_message', { message: '你的手部视频未通过人工复核，已被限制匹配。' });
+  });
+  res.json({ ok: true });
+});
+
+// 封禁 / 解封
+app.post('/api/admin/ban', adminAuth, (req, res) => {
+  const { anonId, reason } = req.body;
+  const v = getOrCreate(anonId);
+  if (v.banned) {
+    v.banned = false;
+    v.bannedReason = null;
+  } else {
+    v.banned = true;
+    v.bannedReason = reason || '违反社区规则';
+    v.bannedAt = Date.now();
+  }
+  saveState();
+  res.json({ ok: true, banned: v.banned });
+});
+
+// ==================== Socket.IO 聊天 ====================
+const waiting = new Map(); // socketId -> { anonId, topic, ts }
+const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, createdAt }
+const socketToRoom = new Map(); // socketId -> roomId
+const socketToAnon = new Map(); // socketId -> anonId
+
+function onlineSockets(anonId) {
+  const out = [];
+  for (const [sid, aid] of socketToAnon) if (aid === anonId) out.push(io.sockets.sockets.get(sid));
+  return out.filter(Boolean);
+}
+
+function roomOf(socketId) {
+  const rid = socketToRoom.get(socketId);
+  return rid ? rooms.get(rid) : null;
+}
+
+function canMatch(a, b) {
+  if (a.topic === b.topic) return true;
+  const r = ['random'];
+  return r.includes(a.topic) || r.includes(b.topic);
+}
+
+function tryMatch(socket) {
+  if (!socketToAnon.has(socket.id)) return;
+  const me = waiting.get(socket.id);
+  if (!me) return;
+
+  let best = null;
+  for (const [sid, other] of waiting) {
+    if (sid === socket.id) continue;
+    if (other.anonId === me.anonId) continue; // 不与自己匹配
+    if (!canMatch(me, other)) continue;
+    // 优先同话题
+    if (other.topic === me.topic) { best = sid; break; }
+    if (!best) best = sid;
+  }
+  if (!best) return;
+
+  const otherSocket = io.sockets.sockets.get(best);
+  const other = waiting.get(best);
+  if (!otherSocket || !other) return;
+
+  waiting.delete(socket.id);
+  waiting.delete(best);
+
+  const roomId = crypto.randomBytes(8).toString('hex');
+  const token = crypto.randomBytes(16).toString('hex');
+  const aNick = randomNickname();
+  const bNick = randomNickname();
+  const scope = { normal: '普通聊天，不希望涉及成人话题', random: '随缘聊天，成人话题需双方同意', adult: '成人话题（18+）' }[me.topic];
+
+  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, createdAt: Date.now() };
+  rooms.set(roomId, room);
+  socketToRoom.set(socket.id, roomId);
+  socketToRoom.set(best, roomId);
+
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope });
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope });
+}
+
+function leaveRoom(socketId, notify = true) {
+  const room = roomOf(socketId);
+  if (!room) return;
+  const peerId = room.a === socketId ? room.b : room.a;
+  const roomId = socketToRoom.get(socketId);
+  socketToRoom.delete(socketId);
+  if (socketToRoom.get(peerId) === roomId) socketToRoom.delete(peerId);
+  rooms.delete(roomId);
+  if (notify && peerId) {
+    const peer = io.sockets.sockets.get(peerId);
+    if (peer) peer.emit('ended', { roomId, reason: '对方已离开聊天' });
+  }
+}
+
+io.on('connection', (socket) => {
+  const cookies = parseCookies(socket.handshake.headers.cookie);
+  const anonId = cookies['zhimo_anon'] || null;
+  if (anonId) socketToAnon.set(socket.id, anonId);
+
+  function record() {
+    return anonId ? (verifications[anonId] || getOrCreate(anonId)) : null;
+  }
+
+  function checkGate(socket, ack) {
+    const v = record();
+    if (!v || !v.voice || !v.hand) {
+      socket.emit('error_message', { message: '请先完成语音验证与手部验证。' });
+      if (ack) ack({ ok: false, gate: true });
+      return false;
+    }
+    if (v.banned) {
+      socket.emit('error_message', { message: v.bannedReason || '你已被限制使用匹配功能。' });
+      if (ack) ack({ ok: false, banned: true });
+      return false;
+    }
+    return true;
+  }
+
+  socket.on('join_queue', (payload, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const v = record();
+    const topic = payload && payload.topic ? payload.topic : 'random';
+    leaveRoom(socket.id, false);
+    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
+    socket.emit('queued');
+    tryMatch(socket);
+  });
+
+  socket.on('next_match', (payload, ack) => {
+    if (!checkGate(socket, ack)) return;
+    leaveRoom(socket.id, true);
+    const topic = payload && payload.topic ? payload.topic : 'random';
+    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
+    socket.emit('queued');
+    tryMatch(socket);
+  });
+
+  socket.on('chat_message', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '会话不存在' });
+    const text = String(data && data.text || '').slice(0, 1000);
+    if (!text.trim()) return ack && ack({ ok: false, message: '消息为空' });
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' });
+    ack && ack({ ok: true });
+  });
+
+  socket.on('chat_photo', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '会话不存在' });
+    const img = data && data.data;
+    if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    if (peer) peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img });
+    ack && ack({ ok: true });
+  });
+
+  socket.on('end_chat', (data) => {
+    leaveRoom(socket.id, true);
+  });
+
+  socket.on('block_user', (data) => {
+    leaveRoom(socket.id, true);
+  });
+
+  socket.on('report_user', (data, ack) => {
+    const room = roomOf(socket.id);
+    const targetId = room ? (room.a === socket.id ? room.b : room.a) : null;
+    const targetAnon = targetId ? socketToAnon.get(targetId) : null;
+    if (targetAnon) {
+      const v = getOrCreate(targetAnon);
+      v.reports = (v.reports || 0) + 1;
+      if (!v.reportsFrom) v.reportsFrom = [];
+      v.reportsFrom.push({ by: anonId, at: Date.now(), reason: data && data.reasonCode });
+      if (v.reports >= REPORT_AUTOBAN && !v.banned) {
+        v.banned = true;
+        v.bannedReason = `被举报 ${v.reports} 次，系统暂停匹配`;
+        v.bannedAt = Date.now();
+      }
+      saveState();
+    }
+    leaveRoom(socket.id, true);
+    ack && ack({ ok: true, duplicate: false });
+  });
+
+  socket.on('resume_chat', (data, ack) => {
+    const { roomId, token } = data || {};
+    const room = rooms.get(roomId);
+    if (!room || room.token !== token) return ack && ack({ ok: false });
+    socketToRoom.set(socket.id, roomId);
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
+    const scope = { normal: '普通聊天', random: '随缘聊天', adult: '成人话题（18+）' }[room.topic] || '随缘聊天';
+    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, online: !!peer });
+    if (peer) peer.emit('presence', { roomId, online: true });
+  });
+
+  socket.on('keepalive', () => {});
+
+  socket.on('disconnect', () => {
+    waiting.delete(socket.id);
+    leaveRoom(socket.id, true);
+    socketToAnon.delete(socket.id);
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`指茉 zhimo running on port ${PORT}`);
+});

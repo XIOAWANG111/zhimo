@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>指茉 · 后台审核</title>
+<style>
+:root{--ink:#33302b;--muted:#8a8378;--accent:#3d7a68;--accent2:#e9f1ec;--line:#e8e0d2;--bg:#f6f2ea;--warm:#b3564a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:14px/1.5 -apple-system,"Segoe UI",sans-serif;color:var(--ink)}
+.wrap{max-width:900px;margin:auto;padding:24px 16px}
+h1{font-size:20px;margin:0 0 4px;color:#3a6a5a;font-family:"STSong","Songti SC",serif}h1 small{display:block;font-size:12px;color:var(--muted);font-weight:500;font-family:-apple-system,sans-serif}
+.card{background:#fffdf8;border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 8px 28px #4a3f2c0d}
+.login{max-width:360px;margin:60px auto}.login input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:9px 14px;font-weight:600}
+.primary{background:linear-gradient(135deg,#4a8b78,#3a6a5a);color:#fff}
+.secondary{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.danger{background:#fff;border:1px solid #e7c6c0;color:var(--warm)}
+.good{background:#fff;border:1px solid #bfd7cb;color:var(--accent)}
+.rec{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;background:#fffdf8}
+.rec.pending{border-color:var(--accent);background:#f2f8f5}
+.rec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rec-head .id{font-family:monospace;font-size:12px;color:var(--muted)}
+.badges{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.badge{font-size:12px;border-radius:99px;padding:3px 10px;border:1px solid var(--line);color:#5c5348}
+.badge.ok{color:var(--accent);border-color:#bfd7cb}.badge.no{color:var(--warm);border-color:#e7c6c0}.badge.warn{color:#9a6b2f;border-color:#e0cda8}
+video{max-width:100%;max-height:260px;border-radius:10px;background:#000;display:block;margin:8px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.meta{font-size:12px;color:var(--muted);margin:4px 0}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="loginBox" class="card login">
+    <h1>后台审核<small>指茉 · 手部视频人工复核</small></h1>
+    <input type="password" id="pwd" placeholder="管理员密码" autocomplete="current-password">
+    <button class="primary" id="loginBtn" style="width:100%">登录</button>
+    <p id="loginErr" style="color:var(--warm);font-size:13px"></p>
+  </div>
+
+  <div id="panel" hidden>
+    <h1>后台审核<small>待复核的手部视频优先显示 · 复核/封禁操作实时生效</small></h1>
+    <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('zhimo_admin_token') || '';
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+  return res.json();
+}
+
+$('loginBtn').onclick = async () => {
+  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pwd').value }) });
+  const d = await r.json();
+  if (d.ok) { token = d.token; localStorage.setItem('zhimo_admin_token', token); showPanel(); }
+  else $('loginErr').textContent = '密码错误';
+};
+$('logout').onclick = () => { localStorage.removeItem('zhimo_admin_token'); token = ''; location.reload(); };
+
+function showPanel() { $('loginBox').hidden = true; $('panel').hidden = false; load(); }
+$('refresh').onclick = load;
+
+async function load() {
+  const d = await api('/api/admin/records');
+  if (!d.list) { if (d.error === '未授权') { localStorage.removeItem('zhimo_admin_token'); token = ''; location.reload(); } return; }
+  const pending = d.list.filter((r) => r.hand && r.decision === 'pending' && r.video).length;
+  $('pendingCount').textContent = pending;
+  $('list').innerHTML = '';
+  for (const r of d.list) {
+    const el = document.createElement('div');
+    el.className = 'rec' + (r.hand && r.decision === 'pending' && r.video ? ' pending' : '');
+    const badges = [
+      r.voice ? `<span class="badge ok">语音 ✓ ${r.voiceF0 ? '· ' + r.voiceF0 + 'Hz' : ''}</span>` : '<span class="badge no">语音 ✗</span>',
+      r.hand ? '<span class="badge ok">手部活体 ✓</span>' : '<span class="badge no">手部活体 ✗</span>',
+      r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待定'}</span>` : '<span class="badge">未复核</span>',
+      r.isTest ? '<span class="badge warn">测试号</span>' : '',
+      r.banned ? '<span class="badge no">已封禁</span>' : '',
+      r.reports > 0 ? `<span class="badge warn">举报 ${r.reports}</span>` : '',
+    ].join('');
+    el.innerHTML = `
+      <div class="rec-head"><div class="id">${r.anonId}</div></div>
+      <div class="badges">${badges}</div>
+      ${r.voiceF0 ? `<div class="meta">声纹基频 ${r.voiceF0}Hz · 有效帧 ${r.voiceFrames || '—'} · 低音帧占比 ${r.voiceLowRatio != null ? Math.round(r.voiceLowRatio * 100) + '%' : '—'}（女声线 ≥165Hz）</div>` : ''}
+      ${r.voiceAudio ? '<audio controls preload="none" data-audio="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
+      ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
+      ${r.video ? '<video controls preload="metadata" data-file="' + r.video + '"></video>' : '<div class="meta">无手部视频</div>'}
+      <div class="actions">
+        ${r.voiceAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放语音</button>' : ''}
+        ${r.video ? '<button class="good" data-act="loadvideo" data-file="' + r.video + '">播放视频</button>' : ''}
+        ${r.hand && r.decision === 'pending' ? `<button class="primary" data-act="approve" data-id="${r.anonId}">复核通过</button><button class="danger" data-act="reject" data-id="${r.anonId}">复核拒绝</button>` : ''}
+        <button class="${r.banned ? 'secondary' : 'danger'}" data-act="ban" data-id="${r.anonId}">${r.banned ? '解除封禁' : '封禁用户'}</button>
+      </div>`;
+    $('list').append(el);
+  }
+}
+
+$('list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === 'loadaudio') {
+    const file = btn.dataset.file;
+    const audio = btn.closest('.rec').querySelector('audio');
+    if (audio && audio.src) { audio.play(); return; }
+    const res = await fetch('/api/admin/audio/' + file, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) return alert('语音加载失败');
+    audio.src = URL.createObjectURL(await res.blob());
+    audio.play();
+    return;
+  }
+  if (act === 'loadvideo') {
+    const file = btn.dataset.file;
+    const video = btn.parentElement.previousElementSibling;
+    if (video && video.src) { video.play(); return; }
+    const res = await fetch('/api/admin/video/' + file, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) return alert('视频加载失败');
+    const blob = await res.blob();
+    video.src = URL.createObjectURL(blob);
+    video.play();
+    return;
+  }
+  const id = btn.dataset.id;
+  if (act === 'approve' || act === 'reject') {
+    if (act === 'reject' && !confirm('确认拒绝该用户的手部视频？将同时封禁该用户。')) return;
+    await api('/api/admin/review', { method: 'POST', body: JSON.stringify({ anonId: id, action: act === 'approve' ? 'approve' : 'reject' }) });
+  } else if (act === 'ban') {
+    const reason = prompt('封禁原因（可留空）：', '违反社区规则');
+    await api('/api/admin/ban', { method: 'POST', body: JSON.stringify({ anonId: id, reason }) });
+  }
+  load();
+});
+
+if (token) showPanel();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+:root{--ink:#33302b;--muted:#8a8378;--accent:#3d7a68;--accent2:#e9f1ec;--line:#e8e0d2;--paper:#fffdf8;--bg:#f6f2ea;--warm:#b3564a;--warm2:#f5e7e3;--gold:#c2a15a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 12% 0%,#eef3ea 0,transparent 38%),var(--bg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}button,input,select{font:inherit}button{cursor:pointer}.wrap{max-width:720px;margin:auto;padding:26px 17px 60px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}.brand{font-size:24px;font-weight:800;letter-spacing:4px;color:#3a6a5a;font-family:"STSong","Songti SC","SimSun",serif}.brand small{display:block;font-size:10px;color:var(--muted);font-weight:500;letter-spacing:2px;font-family:-apple-system,sans-serif}.pill{border:1px solid var(--line);border-radius:99px;padding:5px 12px;color:var(--muted);font-size:12px;background:#ffffff99}.hero{text-align:center;padding:18px 10px 24px}.seal{width:46px;height:46px;border-radius:10px;background:var(--warm);color:#fff;display:grid;place-items:center;font-size:24px;font-family:"STSong","Songti SC",serif;margin:0 auto 12px;box-shadow:0 4px 14px #b3564a33}.hero h1{font-size:clamp(26px,6vw,38px);line-height:1.35;margin:10px 0;font-family:"STSong","Songti SC","SimSun",serif;font-weight:700}.hero p{color:var(--muted);margin:0}.card{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 10px 34px #4a3f2c0d;margin:14px 0}.step{display:flex;gap:12px;align-items:center;margin-bottom:12px}.num{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accent2);color:var(--accent);font-weight:800;font-family:"STSong",serif}.step h2{font-size:17px;margin:0;font-family:"STSong","Songti SC",serif}.hint{font-size:13px;color:var(--muted);margin:0 0 15px}.hidden{display:none!important}
+
+/* 语音验证 */
+.voice-script{background:var(--accent2);border:1px solid var(--line);border-radius:14px;padding:16px;font-size:17px;line-height:1.7;margin-bottom:16px;color:#3c4a43;text-align:center;font-family:"STSong","Songti SC",serif}
+.voice-actions{display:flex;gap:10px}.voice-actions button{flex:1}.voice-status{font-size:13px;color:var(--muted);margin:12px 0 6px;min-height:20px}
+.voice-result{margin-top:8px}.voice-result .ok{color:var(--accent);font-weight:700}.voice-result .bad{color:var(--warm);font-weight:700}
+.voice-result .heard{font-size:13px;color:#5c5348;background:#fff;border:1px dashed var(--line);border-radius:10px;padding:8px 12px;margin-top:8px}
+.fallback-box{margin-top:14px;border-top:1px dashed var(--line);padding-top:14px}
+.fallback-box .check{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:#5c5348}
+.fallback-box button{margin-top:10px}
+
+/* 手部验证 */
+.hand-stage{position:relative;border-radius:16px;overflow:hidden;background:#26332e;aspect-ratio:4/3;margin-bottom:14px}
+.hand-stage video{width:100%;height:100%;object-fit:cover;display:block}
+.hand-overlay{position:absolute;inset:0;display:grid;place-items:center;background:#26332ee6}
+.hand-overlay button{min-height:48px}
+.hand-guide{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.hand-task{font-size:14px;color:var(--muted);border:1px solid var(--line);border-radius:12px;padding:10px 12px;transition:all .2s}
+.hand-task.done{color:var(--accent);border-color:#bfd7cb;background:var(--accent2)}
+.hand-task.active{color:var(--accent);border-color:var(--accent);background:#f2f8f5;font-weight:700}
+.hand-actions{display:flex;gap:10px}
+
+/* 主界面 */
+.topics{margin:0 0 18px;padding:0;border:0;min-width:0}
+.topics legend{padding:0;margin:0 0 6px}
+.topics label{display:flex;gap:10px;align-items:center;padding:11px 13px;border:1px solid var(--line);border-radius:14px;margin-top:8px;color:#6b6054;font-size:13px;cursor:pointer}
+.topics label:has(:checked){background:#f2f8f5;border-color:var(--accent)}
+.topics b{display:block;color:var(--ink);font-size:15px}
+.topics input{accent-color:var(--accent);width:17px;height:17px;flex:none;margin:0}
+.safe-title{font-weight:750;margin:0 0 8px}.safety-list{margin:0 0 15px;padding-left:20px;color:#5c5348;font-size:13px}.safety-list li{margin:5px 0}
+.privacy{line-height:1.65;font-size:13px;color:var(--muted)}
+.actions{margin-top:16px}.primary{background:linear-gradient(135deg,#4a8b78,#3a6a5a);color:#fff;border:0;border-radius:12px;padding:13px 16px;font-weight:700;transition:transform .15s ease,box-shadow .15s ease}
+.primary:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 10px 22px #3d7a6833}
+.primary:disabled{opacity:.5;cursor:not-allowed}
+.secondary{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:var(--ink);font-weight:600}
+.danger{background:#fff;border:1px solid #e7c6c0;border-radius:12px;padding:10px 13px;color:var(--warm);font-weight:600}
+.browser-note{font-size:13px;line-height:1.6;color:#6b6054;margin:12px 0 0}
+.status{display:flex;align-items:center;gap:8px}.dot{width:9px;height:9px;border-radius:50%;background:var(--accent);animation:blink 1.2s infinite}@keyframes blink{50%{opacity:.3}}
+.wait-time{margin:5px 0 0 16px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}.tiny{font-size:12px;color:var(--muted)}
+
+/* 聊天 */
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.chat-head button,#chat .chatbar button{min-height:44px;padding:10px 13px}
+#message{font-size:16px}
+#messages{overscroll-behavior:contain;overflow-anchor:none;height:min(48vh,420px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px}
+#messages .bubble{flex:none;max-width:80%;background:var(--accent2);color:#3c4a43;border-radius:14px 14px 14px 4px;padding:9px 13px;font-size:14px;line-height:1.5;align-self:flex-start;word-break:break-word}
+#messages .bubble.me{background:linear-gradient(135deg,#4a8b78,#3a6a5a);color:#fff;border-radius:14px 14px 4px 14px;align-self:flex-end}
+.delivery{display:block;font-size:11px;opacity:.75;margin-top:4px}
+.translated-text{display:block;margin-top:5px;padding-top:5px;border-top:1px dashed #0002;font-size:13px}
+#presence{color:var(--accent);font-size:12px;font-weight:500}#presence.away{color:#9a6b2f}
+.chatbar{display:flex;gap:8px;margin-top:10px}.chatbar input{flex:1;padding:12px 13px;border:1px solid var(--line);border-radius:12px;outline:none}.chatbar input:focus{border-color:var(--accent)}
+.quick-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.quick-actions button{min-height:44px;font-size:14px;padding:8px 4px}
+.control{width:100%;padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);outline:none}.control:focus{border-color:var(--accent);box-shadow:0 0 0 3px #3d7a681a}
+.footer{text-align:center;color:var(--muted);font-size:12px;margin-top:30px;line-height:1.8}
+
+/* 弹窗 */
+.modal{position:fixed;inset:0;background:#26332eb3;display:grid;place-items:center;z-index:99;padding:20px}
+.modal>div{background:var(--paper);border-radius:18px;padding:24px;max-width:400px;width:100%;text-align:center;box-shadow:0 18px 48px #26332e33}
+.modal h3{margin:0 0 10px;font-family:"STSong",serif}.modal p{color:#5c5348;font-size:14px;margin:0 0 18px}.modal button{width:100%}
+
+.test-entry{margin-top:26px;text-align:center}.test-toggle{background:none;border:0;color:var(--muted);font-size:12px;text-decoration:underline;cursor:pointer;padding:8px}
+.test-box{background:var(--paper);border:1px dashed var(--line);border-radius:14px;padding:14px;margin-top:8px;text-align:left}
+.test-row{display:flex;gap:8px;margin-top:10px}.test-row input{flex:1}.test-row button{flex:0 0 auto}
+#testMsg{margin-top:8px}
+
+@media(max-width:520px){.wrap{padding:17px 13px 44px}.card{padding:18px}.voice-script{font-size:15px}#messages{height:min(46vh,360px)}}

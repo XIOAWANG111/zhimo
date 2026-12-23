@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f2ea">
+<title>指茉 · 匿名遇见同频的她</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ============ 验证门 ============ -->
+<main class="wrap" id="gate">
+  <header class="top">
+    <div class="brand">指茉<small>MEET YOUR KIND · 匿名</small></div>
+    <span class="pill">18+ · 匿名聊天</span>
+  </header>
+
+  <section class="hero">
+    <div class="seal">茉</div>
+    <h1>先过两道关<br>再遇见同频的她</h1>
+    <p>为确保站内都是成年女性，进入前需通过语音与手部验证。</p>
+  </section>
+
+  <!-- 第 1 步：语音验证 -->
+  <section class="card step-card" id="stepVoice">
+    <div class="step"><div class="num">壹</div><h2>语音验证</h2></div>
+    <p class="hint">点击下方按钮，<b>用你自己的声音清晰朗读</b>下面这句话。系统会同时校验<b>朗读内容</b>与<b>声纹音高</b>（仅用于本次验证，录音片段仅管理员复核可见）：</p>
+    <div class="voice-script" id="voiceScript">我已年满18周岁，是喜欢女性的女性；我同意遵守社区规则，并已阅读隐私说明</div>
+    <div class="voice-actions">
+      <button class="primary" id="voiceStart">开始朗读</button>
+      <button class="secondary" id="voiceRetry" hidden>重新朗读</button>
+    </div>
+    <p class="voice-status" id="voiceStatus" role="status">点击按钮后开始说话，请一次性完整读完。</p>
+    <div class="voice-result" id="voiceResult"></div>
+  </section>
+
+  <!-- 第 2 步：手部活体验证 -->
+  <section class="card step-card hidden" id="stepHand">
+    <div class="step"><div class="num">贰</div><h2>手部活体验证</h2></div>
+    <p class="hint">把手伸入画面，按提示完成动作（证明是真人实时操作，非图片/录屏）。全程会录制短视频作为复核证据，仅管理员可见。</p>
+    <div class="hand-stage">
+      <video id="handVideo" autoplay playsinline muted></video>
+      <canvas id="handCanvas" hidden></canvas>
+      <div class="hand-overlay" id="handOverlay">
+        <button class="primary" id="handStart">开启摄像头并开始</button>
+      </div>
+    </div>
+    <div class="hand-guide" id="handGuide">
+      <div class="hand-task" data-task="detect">请将一只手完整伸入画面</div>
+      <div class="hand-task" data-task="open">张开手掌（五根手指伸直），保持 1.5 秒</div>
+      <div class="hand-task" data-task="fist">握拳，保持 1.5 秒</div>
+      <div class="hand-task" data-task="open2">再次张开手掌，保持 1 秒</div>
+    </div>
+    <p class="voice-status" id="handStatus" role="status"></p>
+    <div class="hand-actions">
+      <button class="secondary" id="handRetry" hidden>重新验证</button>
+    </div>
+  </section>
+
+  <!-- 完成提示 -->
+  <section class="card step-card hidden" id="stepDone">
+    <div class="step"><div class="num">✓</div><h2>验证完成</h2></div>
+    <p class="hint" id="doneText">语音验证已通过，手部视频已提交，进入匹配后请遵守社区规则。</p>
+    <button class="primary" id="enterBtn">进入匹配</button>
+  </section>
+
+  <!-- 测试入口（仅测试模式开启时显示） -->
+  <section class="test-entry hidden" id="testEntry">
+    <button class="test-toggle" id="testToggle">测试入口（跳过验证，仅用于测试聊天）</button>
+    <div class="test-box hidden" id="testBox">
+      <p class="tiny">输入测试口令后，当前浏览器将跳过语音与手部验证，可直接进入匹配。开两个窗口/无痕模式各输一次口令，即可互相匹配测试聊天。</p>
+      <div class="test-row">
+        <input class="control" id="testCode" placeholder="测试口令" autocomplete="off">
+        <button class="secondary" id="testActivate">激活</button>
+      </div>
+      <p class="tiny" id="testMsg"></p>
+    </div>
+  </section>
+</main>
+
+<!-- ============ 主界面（验证通过后显示） ============ -->
+<main class="wrap hidden" id="main">
+  <header class="top">
+    <div class="brand">指茉<small>MEET YOUR KIND · 匿名</small></div>
+    <span class="pill">18+ · 匿名聊天</span>
+  </header>
+
+  <section class="hero">
+    <div class="seal">茉</div>
+    <h1>以一瓣茉莉<br>遇见同频的她</h1>
+    <p>想说的话，可以只说给她听</p>
+  </section>
+
+  <section id="setup">
+    <div class="card setup-card">
+      <fieldset class="topics">
+        <legend class="setup-title">选择聊天偏好</legend>
+        <label><input type="radio" autocomplete="off" name="topic" value="normal"><span><b>普通聊天</b>不希望涉及成人话题。</span></label>
+        <label><input type="radio" autocomplete="off" name="topic" value="random" checked><span><b>随缘聊天</b>话题不限，成人话题需双方同意。</span></label>
+        <label><input type="radio" autocomplete="off" name="topic" value="adult"><span><b>成人话题（18+）</b>希望匹配同样有相关意向或不排斥的用户。</span></label>
+      </fieldset>
+      <p class="safe-title">开始前请确认</p>
+      <ul class="safety-list">
+        <li>仅限年满18周岁的成年用户。</li>
+        <li>请勿骚扰、威胁、泄露他人身份信息或发送违法内容。</li>
+        <li>谨慎分享联系方式和真实身份；聊天正文不会写入磁盘。</li>
+      </ul>
+      <div class="privacy">本网站不收集你的真实地址信息，聊天记录和照片不会写入服务器存储。请勿轻信陌生人，谨防上当受骗。</div>
+      <div class="actions"><button class="primary" id="start">立即开始匹配</button></div>
+      <p class="browser-note">建议使用系统默认浏览器打开本站。切换浏览器将中断当前聊天，且无法找回聊天对象。</p>
+    </div>
+  </section>
+
+  <section id="matching" class="card hidden">
+    <div class="status"><span class="dot"></span><strong id="statusText">正在寻找在线用户…</strong></div>
+    <p class="wait-time" id="waitTime">已等待 0 秒</p>
+    <p class="tiny" id="matchHint">请保持页面打开。匹配成功后会自动进入匿名聊天室。</p>
+    <div class="actions"><button class="secondary" id="cancel">取消寻找</button></div>
+  </section>
+
+  <section id="chat" class="card hidden">
+    <div class="chat-head">
+      <div class="status"><div><strong id="nickname">一位匿名用户</strong><div id="presence" role="status">连接中…</div></div></div>
+    </div>
+    <div class="chatbox" id="messages" aria-live="polite"></div>
+    <div class="chatbar">
+      <input class="control" id="message" maxlength="1000" enterkeyhint="send" placeholder="输入消息…" aria-label="输入消息">
+      <button class="primary" id="send" style="flex:0 0 auto">发送</button>
+    </div>
+    <div class="quick-actions">
+      <button class="secondary" id="next">换一个人</button>
+      <button class="danger" id="end">结束聊天</button>
+      <button class="secondary" id="report">举报疑似男性</button>
+      <button class="secondary" id="block">拉黑并结束</button>
+    </div>
+  </section>
+
+  <div class="footer">指茉 · 一个让相遇自然发生的地方<br>请保护个人隐私，谨慎分享联系方式与真实身份。</div>
+</main>
+
+<div class="modal hidden" id="modal">
+  <div><h3 id="modalTitle">提示</h3><p id="modalText"></p><button class="primary" id="modalClose">我知道了</button></div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="/app.js"></script>
+<script src="/hand.js"></script>
+</body>
+</html>

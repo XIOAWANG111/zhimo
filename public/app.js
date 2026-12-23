@@ -1,0 +1,435 @@
+const $ = (id) => document.getElementById(id);
+
+// ==================== 语音验证 ====================
+const VOICE_TARGET = '我已年满18周岁，是喜欢女性的女性；我同意遵守社区规则，并已阅读隐私说明';
+const VOICE_TARGET_NORM = normalize(VOICE_TARGET);
+
+function normalize(s) {
+  return (s || '').replace(/[\s，。；、！？,.!?;:：""''“”‘’()（）]/g, '').toLowerCase();
+}
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return Math.max(m, n);
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[m][n];
+}
+function similarity(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  return 1 - levenshtein(a, b) / Math.max(m, n);
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voicePassed = false;
+
+// ---------- 声纹基频（F0）采集：YIN 算法 ----------
+// 成年女性基频约 165–255Hz，成年男性约 85–155Hz；取 165Hz 为通过线，宁可误拒不可误放
+const F0_FEMALE_MIN = 165;
+const F0_YIN_THRESHOLD = 0.15;
+
+function yinF0(buf, sampleRate) {
+  const N = buf.length;
+  const half = Math.floor(N / 2);
+  const minLag = Math.floor(sampleRate / 300); // 上限 300Hz
+  const maxLag = Math.min(Math.floor(sampleRate / 75), half - 1); // 下限 75Hz
+  if (maxLag <= minLag) return null;
+  let rms = 0;
+  for (let i = 0; i < N; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / N);
+  if (rms < 0.015) return null; // 静音帧
+
+  const diff = new Float32Array(maxLag + 1);
+  for (let tau = 1; tau <= maxLag; tau++) {
+    let s = 0;
+    for (let j = 0; j < half; j++) { const d = buf[j] - buf[j + tau]; s += d * d; }
+    diff[tau] = s;
+  }
+  const cmnd = new Float32Array(maxLag + 1);
+  cmnd[0] = 1;
+  let running = 0;
+  for (let tau = 1; tau <= maxLag; tau++) {
+    running += diff[tau];
+    cmnd[tau] = running > 0 ? (diff[tau] * tau) / running : 1;
+  }
+  let tauEst = -1;
+  for (let tau = minLag; tau <= maxLag; tau++) {
+    if (cmnd[tau] < F0_YIN_THRESHOLD) {
+      while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) tau++;
+      tauEst = tau;
+      break;
+    }
+  }
+  if (tauEst === -1) return null;
+  const s0 = cmnd[tauEst - 1], s1 = cmnd[tauEst], s2 = cmnd[tauEst + 1] ?? s1;
+  const denom = 2 * (2 * s1 - s2 - s0);
+  const delta = denom !== 0 ? (s2 - s0) / denom : 0;
+  const f0 = sampleRate / (tauEst + delta);
+  return (f0 >= 75 && f0 <= 300) ? f0 : null;
+}
+
+let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
+
+async function startPitchCapture() {
+  pitchStream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  pitchCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = pitchCtx.createMediaStreamSource(pitchStream);
+  const analyser = pitchCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  src.connect(analyser);
+  const buf = new Float32Array(analyser.fftSize);
+  pitchSamples = [];
+  pitchTimer = setInterval(() => {
+    analyser.getFloatTimeDomainData(buf);
+    const f0 = yinF0(buf, pitchCtx.sampleRate);
+    if (f0) pitchSamples.push(f0);
+  }, 40);
+  // 录一份音频证据供后台复核
+  audioChunks = [];
+  try {
+    audioRecorder = new MediaRecorder(pitchStream);
+    audioRecorder.ondataavailable = (e) => { if (e.data && e.data.size) audioChunks.push(e.data); };
+    audioRecorder.start();
+  } catch { audioRecorder = null; }
+}
+
+function stopPitchCapture() {
+  clearInterval(pitchTimer); pitchTimer = null;
+  if (audioRecorder && audioRecorder.state !== 'inactive') audioRecorder.stop();
+  if (pitchStream) { pitchStream.getTracks().forEach((t) => t.stop()); pitchStream = null; }
+  if (pitchCtx) { pitchCtx.close().catch(() => {}); pitchCtx = null; }
+}
+
+function summarizePitch(samples) {
+  if (samples.length < 8) return { ok: false, f0: 0, frames: samples.length, reason: '有效发声帧太少，请靠近麦克风清晰朗读' };
+  const sorted = [...samples].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const lowRatio = samples.filter((x) => x < 150).length / samples.length;
+  const pass = median >= F0_FEMALE_MIN && lowRatio < 0.25;
+  return { ok: pass, f0: Math.round(median), frames: samples.length, lowRatio: Number(lowRatio.toFixed(2)), reason: pass ? '' : '声纹音高判定未通过（疑似男声或发声异常）' };
+}
+
+async function uploadVoiceAudio() {
+  if (!audioChunks.length) return;
+  const blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
+  const fd = new FormData();
+  fd.append('audio', blob, 'voice.webm');
+  try { await fetch('/api/verify/voice-audio', { method: 'POST', body: fd }); } catch {}
+}
+
+async function voiceRecognize() {
+  if (!SR) {
+    $('voiceStatus').textContent = '当前浏览器不支持语音识别，请使用 Chrome / Edge 并允许麦克风后重试。';
+    return;
+  }
+  $('voiceStatus').textContent = '正在采集声纹并聆听，请一次性完整朗读…';
+  $('voiceStart').disabled = true;
+  $('voiceStart').textContent = '请朗读…';
+  $('voiceResult').innerHTML = '';
+
+  try { await startPitchCapture(); }
+  catch (e) {
+    $('voiceStatus').textContent = '麦克风被拒绝或无法访问，请允许麦克风权限后重试。';
+    resetVoiceBtn();
+    return;
+  }
+
+  const rec = new SR();
+  rec.lang = 'zh-CN';
+  rec.interimResults = true;
+  rec.continuous = false;
+  let finalText = '', running = false;
+
+  rec.onresult = (e) => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finalText += t; else interim += t;
+    }
+    $('voiceResult').innerHTML = `<div class="heard">已识别：${(finalText + interim) || '…'}</div>`;
+  };
+  rec.onerror = (e) => {
+    if (running) return;
+    running = true;
+    stopPitchCapture();
+    $('voiceStatus').textContent = e.error === 'no-speech' ? '未听到声音，请靠近麦克风重试。' : '识别出错：' + e.error;
+    resetVoiceBtn();
+  };
+  rec.onend = async () => {
+    if (voicePassed || running) return;
+    running = true;
+    stopPitchCapture();
+    const pitch = summarizePitch(pitchSamples);
+    const norm = normalize(finalText);
+    const sim = similarity(norm, VOICE_TARGET_NORM);
+    const hasFemale = norm.includes('女性');
+    const hasKey = norm.includes('隐私') || norm.includes('社区');
+    const textOk = sim >= 0.55 && hasFemale && hasKey;
+    const detail = `声纹基频 ${pitch.f0 || '—'} Hz（女声线 ≥${F0_FEMALE_MIN}Hz，有效帧 ${pitch.frames}）· 朗读相似度 ${Math.round(sim * 100)}%`;
+
+    if (pitch.ok && textOk) {
+      await uploadVoiceAudio();
+      onVoicePass(pitch);
+    } else {
+      const why = !pitch.ok ? pitch.reason : '朗读内容不符，请完整清晰朗读指定文字。';
+      $('voiceResult').innerHTML += `<div class="bad">${why}</div><div class="heard">${detail}</div>`;
+      $('voiceStatus').textContent = '未通过，请重新朗读。';
+      resetVoiceBtn();
+      $('voiceRetry').hidden = false;
+    }
+  };
+  rec.start();
+}
+
+function resetVoiceBtn() {
+  $('voiceStart').disabled = false;
+  $('voiceStart').textContent = '开始朗读';
+}
+
+async function onVoicePass(pitch) {
+  voicePassed = true;
+  $('voiceResult').innerHTML = `<div class="ok">✓ 语音与声纹验证通过（基频 ${pitch.f0} Hz）</div>`;
+  $('voiceStatus').textContent = '语音验证通过。';
+  $('voiceStart').hidden = true;
+  $('voiceRetry').hidden = true;
+  try {
+    await fetch('/api/verify/voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'speech+pitch', f0: pitch.f0, frames: pitch.frames, lowRatio: pitch.lowRatio }),
+    });
+  } catch {}
+  showStep('stepHand');
+  setTimeout(() => window.HandVerify && window.HandVerify.prepare(), 100);
+}
+
+$('voiceStart').onclick = voiceRecognize;
+$('voiceRetry').onclick = voiceRecognize;
+
+// ==================== 流程编排 ====================
+function showStep(id) {
+  ['stepVoice', 'stepHand', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// 手部活体完成后由 hand.js 调用
+window.handVerified = async function () {
+  try {
+    await fetch('/api/verify/hand-complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+  } catch {}
+  showStep('stepDone');
+};
+
+$('enterBtn').onclick = () => {
+  $('gate').classList.add('hidden');
+  $('main').classList.remove('hidden');
+  window.scrollTo({ top: 0 });
+};
+
+// ==================== 测试入口 ====================
+async function initTestEntry() {
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    if (cfg.testEnabled) $('testEntry').classList.remove('hidden');
+  } catch {}
+  // 若当前浏览器已通过验证（含测试账号），直接跳到完成页
+  try {
+    const s = await (await fetch('/api/verify/status', { cache: 'no-store' })).json();
+    if (s.voice && s.hand && !s.banned) {
+      $('voiceStart').hidden = true;
+      $('doneText').textContent = s.isTest
+        ? '当前为测试账号，已跳过验证。进入匹配后可测试聊天功能。'
+        : '你已完成验证，可直接进入匹配。';
+      showStep('stepDone');
+    }
+  } catch {}
+}
+$('testToggle').onclick = () => $('testBox').classList.toggle('hidden');
+$('testActivate').onclick = async () => {
+  const code = $('testCode').value.trim();
+  const msg = $('testMsg');
+  if (!code) { msg.textContent = '请输入测试口令。'; return; }
+  try {
+    const res = await fetch('/api/test/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const d = await res.json();
+    if (!res.ok || !d.ok) { msg.textContent = d.error || '激活失败。'; return; }
+    voicePassed = true;
+    $('voiceStart').hidden = true;
+    $('doneText').textContent = '测试账号已激活，已跳过语音与手部验证。进入匹配后可测试聊天功能。';
+    showStep('stepDone');
+  } catch { msg.textContent = '网络错误，请重试。'; }
+};
+initTestEntry();
+
+// ==================== 聊天 ====================
+let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0;
+let session = null, reconnecting = false, watchdog, retryLimit;
+
+function modal(t, m) {
+  $('modalTitle').textContent = t;
+  $('modalText').textContent = m;
+  $('modal').classList.remove('hidden');
+}
+$('modalClose').onclick = () => $('modal').classList.add('hidden');
+
+function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const tick = () => { $('waitTime').textContent = `已等待 ${Math.floor((Date.now() - waitStartedAt) / 1000)} 秒`; }; tick(); waitTimer = setInterval(tick, 1000); }
+function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
+
+function show(id) {
+  ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+}
+
+function updatePresence() {
+  const ready = socket && socket.connected && !reconnecting;
+  $('presence').textContent = !ready ? '本机连接中断，正在重连…' : (session && session.online ? '对方在线' : '对方暂时离线，等待重连…');
+  $('presence').classList.toggle('away', !ready || !(session && session.online));
+  $('send').disabled = !ready || !(session && session.online);
+  $('next').disabled = $('block').disabled = !ready;
+}
+
+function finish(reason) {
+  clearTimeout(watchdog); clearTimeout(retryLimit);
+  session = null; matched = queued = reconnecting = false;
+  stopWaitTimer();
+  $('messages').replaceChildren(); $('message').value = '';
+  $('report').disabled = false;
+  show('setup');
+  if (reason) modal('聊天已结束', reason);
+}
+
+function watch() {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    if (matched || queued) {
+      if (!reconnecting) { reconnecting = true; clearTimeout(watchdog); retryLimit = setTimeout(() => { finish(); socket.disconnect(); modal('连接已断开', '无法恢复，请重新匹配。'); }, 35000); }
+      if (matched) updatePresence();
+      else $('statusText').textContent = '连接中断，正在重新连接…';
+    }
+  }, 20000);
+}
+
+function payload() {
+  return { topic: document.querySelector('input[name="topic"]:checked').value };
+}
+
+function getSocket() {
+  if (socket) return socket;
+  socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'], timeout: 10000, reconnectionDelayMax: 3000 });
+  socket.on('connect', () => {
+    if (matched && session) {
+      const previous = session, connection = socket.id;
+      socket.timeout(10000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
+        if (!socket.connected || connection !== socket.id || session !== previous) return;
+        if (err || !result) { finish('原会话已结束或无法恢复，请重新匹配。'); socket.disconnect(); return; }
+        session = result; reconnecting = false; watch(); updatePresence();
+      });
+    } else if (queued) { socket.emit('join_queue', payload()); watch(); }
+  });
+  socket.on('connect_error', () => watch());
+  socket.on('disconnect', (reason) => { if (reason === 'io server disconnect' && (queued || matched)) finish('连接已断开，请重新匹配。'); });
+  socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
+  socket.on('matched', (data) => {
+    if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
+    session = data; queued = false; matched = true; reconnecting = false; stopWaitTimer();
+    $('nickname').textContent = data.peerNickname || '匿名用户';
+    $('messages').replaceChildren(); $('message').value = '';
+    addMessage('系统', data.scope, false);
+    show('chat'); updatePresence();
+  });
+  socket.on('message', (data, ack) => {
+    if (!matched || session.roomId !== data.roomId) return ack(false);
+    addMessage(data.nickname, data.text, false);
+    ack(true);
+  });
+  socket.on('photo', (data, ack) => {
+    if (!matched || session.roomId !== data.roomId) return ack(false);
+    addPhoto(data.data, data.nickname);
+    ack(true);
+  });
+  socket.on('ended', (data) => { if (data.roomId === session.roomId) finish(data.reason); });
+  socket.on('presence', (data) => { if (session && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
+  socket.on('error_message', (data) => { if (queued) finish(); modal('提示', data.message); });
+  return socket;
+}
+
+function begin(next = false) {
+  const s = getSocket(), roomId = session && session.roomId;
+  finish(); queued = true; show('matching'); startWaitTimer();
+  $('statusText').textContent = '正在连接聊天服务…';
+  watch();
+  if (s.connected) s.emit(next ? 'next_match' : 'join_queue', { ...payload(), roomId });
+  else s.connect();
+}
+
+$('start').onclick = () => begin();
+$('cancel').onclick = () => { finish(); if (socket) socket.disconnect(); };
+
+function addMessage(nickname, text, me) {
+  const b = document.createElement('div');
+  b.className = 'bubble' + (me ? ' me' : '');
+  b.textContent = me ? text : (nickname + '：' + text);
+  $('messages').append(b);
+  b.scrollIntoView({ block: 'end' });
+  return b;
+}
+function addPhoto(data, nickname) {
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  const img = document.createElement('img');
+  img.src = data; img.style.cssText = 'max-width:220px;border-radius:8px;display:block';
+  b.append(document.createTextNode(nickname + '：'), img);
+  $('messages').append(b);
+  b.scrollIntoView({ block: 'end' });
+}
+
+function canSend() { return matched && socket && socket.connected && !reconnecting && session && session.online; }
+function send() {
+  const text = $('message').value.trim();
+  if (!text || !canSend()) return;
+  const roomId = session.roomId;
+  const bubble = addMessage('我', text, true);
+  const status = document.createElement('small');
+  status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
+  $('message').value = '';
+  socket.timeout(9000).emit('chat_message', { roomId, text }, (err, result) => {
+    if (roomId !== session.roomId) return;
+    if (!err && result && result.ok) status.remove();
+    else status.textContent = (result && result.message) || '未确认送达，请检查连接。';
+  });
+}
+$('send').onclick = send;
+$('message').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) send(); });
+
+$('end').onclick = () => {
+  if (!window.confirm('确定结束这次聊天吗？结束后将无法找回对方。')) return;
+  if (socket.connected && !reconnecting) socket.emit('end_chat', { roomId: session.roomId });
+  else socket.disconnect();
+  finish('你已结束聊天。');
+};
+$('next').onclick = () => { if (matched && socket.connected && !reconnecting) begin(true); };
+$('report').onclick = () => {
+  if (!matched || $('report').disabled) return;
+  if (!socket.connected || reconnecting) return modal('连接中断', '请在连接恢复后重试。');
+  if (!window.confirm('举报对方疑似男性？提交后本次聊天将结束。')) return;
+  $('report').disabled = true;
+  const roomId = session.roomId;
+  socket.timeout(12000).emit('report_user', { reasonCode: 'ineligible', roomId }, (err, result) => {
+    if (session.roomId !== roomId) return;
+    $('report').disabled = false;
+    if (err || !result || !result.ok) { modal('未能确认举报结果', '请检查连接后再试。'); return; }
+    finish();
+    modal('举报已提交', '感谢反馈，聊天已结束。');
+  });
+};
+$('block').onclick = () => { if (socket.connected && session && !reconnecting) { socket.emit('block_user', { roomId: session.roomId }); finish('你已拉黑对方并结束聊天。'); } };
+
+window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });

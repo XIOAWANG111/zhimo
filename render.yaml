@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: zhimo
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: TEST_CODE
+        sync: false
+      - key: REPORT_AUTOBAN
+        value: "3"

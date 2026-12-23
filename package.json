@@ -1,0 +1,17 @@
+{
+  "name": "zhimo",
+  "version": "1.0.0",
+  "description": "指茉 · 匿名遇见同频的她 - 语音验证 + 手部活体验证 + 匿名匹配聊天",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "multer": "^2.0.1",
+    "socket.io": "^4.7.5"
+  }
+}
