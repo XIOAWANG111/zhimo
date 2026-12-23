@@ -459,7 +459,7 @@ function joinGroup() {
     if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
     groupNick = res.nickname; groupCount = res.count;
     $('messages').replaceChildren();
-    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。照片点击后可见，10 秒后焚毁。', false, true);
+    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。照片点击后即可查看。', false, true);
     showIcebreaker(); updatePresence();
   });
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
@@ -509,8 +509,7 @@ function addVoice(data, nickname, duration, me) {
   scrollChat();
   return b;
 }
-let photoViewerSrc = null; // 当前全屏预览的照片 src，焚毁时同步销毁
-let burnTimer = null;      // 点击查看后启动的焚毁计时器
+let photoViewerSrc = null;
 function addPhoto(data, nickname, me, ttl) {
   const b = document.createElement('div');
   b.className = 'bubble photo-msg' + (me ? ' me' : '');
@@ -520,48 +519,33 @@ function addPhoto(data, nickname, me, ttl) {
     label.textContent = nickname + ' 发来一张照片';
     b.append(label);
   }
-  // 点击前不加载真实图片：用遮罩占位块，完全看不到照片内容
+  // 点击前不加载真实图片：用遮罩占位块，完全看不到照片内容；点开后解锁、一直显示
   let cachedData = data;
   const thumb = document.createElement('button');
   thumb.type = 'button';
   thumb.className = 'photo-locked';
-  thumb.dataset.burned = '';
   thumb.innerHTML = '<span class="photo-lock-ico">🔒</span><span class="photo-lock-txt">点击查看照片</span>';
-  const badge = document.createElement('span');
-  badge.className = 'burn-badge';
-  badge.textContent = '👆 点击查看';
-  b.style.position = 'relative';
   thumb.onclick = () => {
-    if (thumb.dataset.burned === '1' || !cachedData || photoViewerSrc === cachedData) return;
-    openPhotoViewer(cachedData, thumb, badge, () => { cachedData = null; });
+    if (!cachedData) return;
+    const img = document.createElement('img');
+    img.src = cachedData;
+    img.className = 'chat-photo';
+    img.alt = '照片';
+    img.onclick = () => openPhotoViewer(cachedData);
+    thumb.replaceWith(img);
+    openPhotoViewer(cachedData);
+    cachedData = null;
   };
-  b.append(badge);
   b.append(thumb);
   $('messages').append(b);
   scrollChat();
   return b;
 }
 
-function openPhotoViewer(data, thumb, badge, onBurn) {
+function openPhotoViewer(data) {
   photoViewerSrc = data;
   $('pvImg').src = data;
   $('photoViewer').classList.remove('hidden');
-  // 点开后才开始 10 秒阅后即焚，到点销毁占位块并关闭大图
-  clearInterval(burnTimer);
-  let left = 10;
-  if (badge) badge.textContent = '10s';
-  burnTimer = setInterval(() => {
-    left--;
-    if (left <= 0) {
-      clearInterval(burnTimer); burnTimer = null;
-      if (thumb) { thumb.dataset.burned = '1'; thumb.classList.add('burned'); thumb.innerHTML = '🕯 已焚毁'; }
-      if (badge) badge.textContent = '🕯 已焚毁';
-      if (onBurn) onBurn();
-      closePhotoViewer();
-    } else if (badge) {
-      badge.textContent = left + 's';
-    }
-  }, 1000);
 }
 function closePhotoViewer() {
   photoViewerSrc = null;
@@ -979,18 +963,18 @@ function detectInApp() {
   const ua = navigator.userAgent || '';
   if (/Twitter|FxiOS\/|TwitterAndroid/i.test(ua)) return 'X（推特）';
   if (/MicroMessenger/i.test(ua)) return '微信';
-  if (/QQ\//i.test(ua) || /MQQBrowser/i.test(ua)) return 'QQ';
+  if (/QQ\//i.test(ua) && !/MQQBrowser/i.test(ua)) return 'QQ';
   if (/Weibo/i.test(ua)) return '微博';
-  if (/Douyin|aweme|ByteLocale/i.test(ua)) return '抖音';
+  if (/Douyin|aweme/i.test(ua)) return '抖音';
   if (/AlipayClient/i.test(ua)) return '支付宝';
   if (/DingTalk/i.test(ua)) return '钉钉';
   if (/Instagram|FBAN|FBAV/i.test(ua)) return 'Instagram / Facebook';
-  if (/UCBrowser|Quark|baiduboxapp/i.test(ua)) return '内置浏览器';
+  // UC / 夸克 / 百度 / QQ浏览器 等是完整第三方浏览器，能正常录音，不拦截
   return null;
 }
 const inAppName = detectInApp();
 if (inAppName) {
-  $('inappText').textContent = `你在「${inAppName}」内打开，可直接按住 🎙 试录音；若系统不给麦克风权限，点右上角「···」→「在浏览器打开」即可。`;
+  $('inappText').textContent = `你在「${inAppName}」内打开，可点 🎙 试录音；若系统不给麦克风权限，点右上角「···」→「在浏览器打开」即可。`;
   $('inappBanner').classList.remove('hidden');
 }
 $('inappClose').onclick = () => $('inappBanner').classList.add('hidden');

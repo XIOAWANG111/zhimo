@@ -175,13 +175,12 @@ button,input{font:inherit}button{cursor:pointer}
 .photo-locked{width:150px;height:150px;border-radius:12px;border:1px solid var(--line);
   background:linear-gradient(135deg,rgba(63,141,118,.22),rgba(229,137,147,.18));
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
-  cursor:zoom-in;color:var(--ink);margin-top:2px;transition:filter .4s,opacity .4s}
+  cursor:zoom-in;color:var(--ink);margin-top:2px}
 .photo-locked .photo-lock-ico{font-size:26px;line-height:1}
 .photo-locked .photo-lock-txt{font-size:11px;opacity:.85}
-.photo-locked.burned{filter:blur(4px);opacity:.45;cursor:default;font-size:13px}
+.chat-photo{max-width:150px;max-height:150px;width:auto;height:auto;object-fit:cover;border-radius:12px;
+  display:block;margin-top:2px;cursor:zoom-in}
 .photo-msg .vlabel{font-size:11px;opacity:.8;margin-bottom:2px}
-.burn-badge{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;
-  border-radius:8px;padding:2px 8px;letter-spacing:.5px;pointer-events:none}
 
 /* 照片全屏预览 */
 .photo-viewer{position:fixed;inset:0;z-index:120;background:rgba(4,8,11,.94);display:flex;
