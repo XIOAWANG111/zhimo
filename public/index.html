@@ -136,7 +136,10 @@
         </ul>
       </div>
       <div class="privacy">本网站不收集真实地址信息，聊天内容与语音不会写入服务器存储。请勿轻信陌生人。</div>
-      <div class="actions"><button class="primary" id="start">开始匹配</button></div>
+      <div class="actions">
+        <button class="primary" id="start">开始一对一匹配</button>
+        <button class="secondary group-entry" id="groupBtn">👥 进入群聊大厅 <small>多人实时 · 按话题分群</small></button>
+      </div>
       <p class="browser-note">建议使用系统默认浏览器。切换浏览器会中断当前聊天，且无法找回对方。</p>
     </div>
   </section>
@@ -171,6 +174,7 @@
       <button class="danger" id="end">结束聊天</button>
       <button class="secondary" id="report">举报疑似男性</button>
       <button class="secondary" id="block">拉黑并结束</button>
+      <button class="danger hidden" id="leaveGroup">离开群聊</button>
     </div>
   </section>
 

@@ -282,6 +282,7 @@ initTestEntry();
 // ==================== 聊天 ====================
 let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0;
 let session = null, reconnecting = false, watchdog, retryLimit;
+let groupMode = false, groupTopic = 'random', groupCount = 1, groupNick = '';
 
 function modal(t, m) {
   $('modalTitle').textContent = t;
@@ -299,10 +300,20 @@ function show(id) {
 }
 
 function updatePresence() {
+  if (groupMode) {
+    const ok = socket && socket.connected;
+    $('nickname').textContent = '群聊大厅 · ' + (groupTopic === 'adult' ? '成人话题 18+' : groupTopic === 'normal' ? '浅浅闲聊' : '随缘夜话');
+    $('presence').textContent = ok ? ('群内 ' + Math.max(1, groupCount) + ' 人在线') : '正在重连…';
+    $('presence').classList.remove('away');
+    $('send').disabled = !ok;
+    $('voiceBtn').disabled = !ok;
+    return;
+  }
   const ready = socket && socket.connected && !reconnecting;
-  $('presence').textContent = !ready ? '本机连接中断，正在重连…' : (session && session.online ? '对方在线' : '对方暂时离线，等待重连…');
-  $('presence').classList.toggle('away', !ready || !(session && session.online));
-  const can = ready && session && session.online;
+  const online = session && (session.isBot || session.online); // 机器人房间永不算掉线
+  $('presence').textContent = !ready ? '本机连接中断，正在重连…' : (online ? '对方在线' : '对方暂时离线，等待重连…');
+  $('presence').classList.toggle('away', !ready || !online);
+  const can = ready && online;
   $('send').disabled = !can;
   $('voiceBtn').disabled = !can;
   $('next').disabled = $('block').disabled = !ready;
@@ -311,7 +322,12 @@ function updatePresence() {
 function finish(reason) {
   clearTimeout(watchdog); clearTimeout(retryLimit);
   stopVoiceRecord(); closePhotoViewer();
-  session = null; matched = queued = reconnecting = false;
+  if (groupMode && socket && socket.connected) socket.emit('leave_group');
+  session = null; matched = queued = reconnecting = false; groupMode = false;
+  $('voiceBtn').classList.add('hidden');
+  $('next').classList.remove('hidden'); $('end').classList.remove('hidden');
+  $('report').classList.remove('hidden'); $('block').classList.remove('hidden');
+  $('leaveGroup').classList.add('hidden');
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
   $('report').disabled = false;
@@ -386,10 +402,70 @@ function getSocket() {
     ack(true);
   });
   socket.on('ended', (data) => { if (data.roomId === session.roomId) finish(data.reason); });
-  socket.on('presence', (data) => { if (session && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
-  socket.on('error_message', (data) => { if (queued) finish(); modal('提示', data.message); });
+  socket.on('presence', (data) => { if (session && !session.isBot && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
+  socket.on('error_message', (data) => {
+    finish();
+    if (data && data.code === 'gate') {
+      // 服务端验证记录失效（如 Render 重启清空数据）：回到验证门，给用户验证入口/测试入口
+      $('gate').classList.remove('hidden');
+      $('main').classList.add('hidden');
+      voicePassed = false;
+      $('voiceStart').hidden = false;
+      $('voiceRetry').hidden = true;
+      initTestEntry();
+      modal('需要重新验证', data.message);
+    } else {
+      modal('提示', data.message);
+    }
+  });
+
+  // ---------- 群聊事件 ----------
+  socket.on('group_count', (data) => {
+    if (groupMode && data.topic === groupTopic) { groupCount = data.count; updatePresence(); }
+  });
+  socket.on('group_system', (data) => {
+    if (groupMode && data.topic === groupTopic) addMessage('系统', data.text, false, true);
+  });
+  socket.on('group_message', (data) => {
+    if (!groupMode || data.topic !== groupTopic) return;
+    addMessage(data.nickname, data.text, false);
+    updatePresence();
+  });
+  socket.on('group_photo', (data) => {
+    if (!groupMode || data.topic !== groupTopic) return;
+    addPhoto(data.data, data.nickname, false, data.ttl);
+  });
+  socket.on('group_voice', (data) => {
+    if (!groupMode || data.topic !== groupTopic) return;
+    addVoice(data.data, data.nickname, data.duration, false);
+  });
   return socket;
 }
+
+function joinGroup() {
+  const s = getSocket(), topic = payload().topic;
+  finish(); queued = false; groupMode = true; groupTopic = topic; groupCount = 1;
+  $('nickname').textContent = '群聊大厅 · ' + { normal: '浅浅闲聊', random: '随缘夜话', adult: '成人话题 18+' }[topic];
+  $('chatScope').textContent = '群聊';
+  $('messages').replaceChildren(); $('message').value = '';
+  $('voiceBtn').classList.remove('hidden');
+  $('next').classList.add('hidden'); $('end').classList.add('hidden');
+  $('report').classList.add('hidden'); $('block').classList.add('hidden');
+  $('leaveGroup').classList.remove('hidden');
+  addMessage('系统', '正在进入群聊大厅…', false, true);
+  show('chat');
+  const doJoin = () => s.timeout(10000).emit('join_group', { topic }, (err, res) => {
+    if (!groupMode) return;
+    if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
+    groupNick = res.nickname; groupCount = res.count;
+    $('messages').replaceChildren();
+    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。发了就能看见，点照片查看 10 秒后焚毁。', false, true);
+    showIcebreaker(); updatePresence();
+  });
+  if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
+}
+$('groupBtn').onclick = joinGroup;
+$('leaveGroup').onclick = () => { finish(); };
 
 function begin(next = false) {
   const s = getSocket(), roomId = session && session.roomId;
@@ -434,35 +510,55 @@ function addVoice(data, nickname, duration, me) {
   return b;
 }
 let photoViewerSrc = null; // 当前全屏预览的照片 src，焚毁时同步销毁
+let burnTimer = null;      // 点击查看后启动的焚毁计时器
 function addPhoto(data, nickname, me, ttl) {
   const b = document.createElement('div');
   b.className = 'bubble photo-msg' + (me ? ' me' : '');
   if (!me) {
     const label = document.createElement('div');
     label.className = 'vlabel';
-    label.textContent = nickname + ' 发来一张照片（10 秒后焚毁）';
+    label.textContent = nickname + ' 发来一张照片';
     b.append(label);
   }
   const img = document.createElement('img');
   img.src = data;
   img.className = 'chat-photo';
-  img.title = '点击查看大图';
+  img.title = '点击查看大图（点开后 10 秒焚毁）';
   img.dataset.burned = '';
+  const badge = document.createElement('span');
+  badge.className = 'burn-badge';
+  badge.textContent = '👆 点击查看';
+  b.style.position = 'relative';
+  b.append(badge);
   img.onclick = () => {
-    if (img.dataset.burned === '1') return;
-    openPhotoViewer(data);
+    if (img.dataset.burned === '1' || photoViewerSrc === data) return;
+    openPhotoViewer(data, img, badge);
   };
   b.append(img);
   $('messages').append(b);
   scrollChat();
-  if (ttl > 0) burnPhoto(img, b, ttl, data);
   return b;
 }
 
-function openPhotoViewer(data) {
+function openPhotoViewer(data, thumbImg, badge) {
   photoViewerSrc = data;
   $('pvImg').src = data;
   $('photoViewer').classList.remove('hidden');
+  // 点开后才开始 10 秒阅后即焚，到点销毁缩略图并关闭大图
+  clearInterval(burnTimer);
+  let left = 10;
+  if (badge) badge.textContent = '10s';
+  burnTimer = setInterval(() => {
+    left--;
+    if (left <= 0) {
+      clearInterval(burnTimer); burnTimer = null;
+      if (thumbImg) { thumbImg.dataset.burned = '1'; thumbImg.classList.add('burned'); thumbImg.removeAttribute('src'); }
+      if (badge) badge.textContent = '🕯 已焚毁';
+      closePhotoViewer();
+    } else if (badge) {
+      badge.textContent = left + 's';
+    }
+  }, 1000);
 }
 function closePhotoViewer() {
   photoViewerSrc = null;
@@ -471,29 +567,6 @@ function closePhotoViewer() {
 }
 $('pvClose').onclick = closePhotoViewer;
 $('photoViewer').onclick = (e) => { if (e.target === $('photoViewer') || e.target === $('pvImg')) closePhotoViewer(); };
-
-// 阅后即焚：倒计时 ttl 秒后模糊并销毁照片（含正在放大的预览）
-function burnPhoto(img, bubble, ttl, data) {
-  const badge = document.createElement('span');
-  badge.className = 'burn-badge';
-  let left = ttl;
-  badge.textContent = left + 's';
-  bubble.style.position = 'relative';
-  bubble.append(badge);
-  const timer = setInterval(() => {
-    left--;
-    if (left <= 0) {
-      clearInterval(timer);
-      img.dataset.burned = '1';
-      img.classList.add('burned');
-      img.removeAttribute('src');
-      badge.textContent = '🕯 已焚毁';
-      if (data && photoViewerSrc === data) closePhotoViewer();
-    } else {
-      badge.textContent = left + 's';
-    }
-  }, 1000);
-}
 
 // ---------- 18+ 语音消息录制 ----------
 let voiceRec = null, voiceChunks = [], voiceStartedAt = 0, voiceStream = null;
@@ -558,11 +631,20 @@ async function sendVoice() {
   const type = voiceChunks[0] && voiceChunks[0].type || 'audio/webm';
   const data = await blobToDataURL(new Blob(voiceChunks, { type }));
   voiceChunks = [];
-  if (!session || !matched) return;
-  const roomId = session.roomId;
   const bubble = addVoice(data, '我', duration, true);
   const status = document.createElement('small');
   status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
+  if (groupMode) {
+    if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
+    socket.timeout(12000).emit('group_voice', { data, duration }, (err, result) => {
+      if (!groupMode) return;
+      if (!err && result && result.ok) status.remove();
+      else status.textContent = (result && result.message) || '未送达，请检查连接。';
+    });
+    return;
+  }
+  if (!session || !matched) return;
+  const roomId = session.roomId;
   socket.timeout(12000).emit('chat_voice', { roomId, data, duration }, (err, result) => {
     if (roomId !== session.roomId) return;
     if (!err && result && result.ok) status.remove();
@@ -599,10 +681,19 @@ photoInput.onchange = () => {
   fr.onload = () => {
     const data = fr.result;
     if (!canSend()) return;
-    const roomId = session.roomId;
     const bubble = addPhoto(data, '我', true, 10);
     const status = document.createElement('small');
     status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
+    if (groupMode) {
+      if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
+      socket.timeout(12000).emit('group_photo', { data }, (err, result) => {
+        if (!groupMode) return;
+        if (!err && result && result.ok) status.remove();
+        else status.textContent = (result && result.message) || '未送达，请检查连接。';
+      });
+      return;
+    }
+    const roomId = session.roomId;
     socket.timeout(12000).emit('chat_photo', { roomId, data }, (err, result) => {
       if (roomId !== session.roomId) return;
       if (!err && result && result.ok) status.remove();
@@ -614,15 +705,27 @@ photoInput.onchange = () => {
 };
 $('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('提示', '对方暂时离线，请稍后再试。'); };
 
-function canSend() { return matched && socket && socket.connected && !reconnecting && session && session.online; }
+function canSend() {
+  if (groupMode) return socket && socket.connected;
+  return matched && socket && socket.connected && !reconnecting && session && (session.isBot || session.online);
+}
 function send() {
   const text = $('message').value.trim();
   if (!text || !canSend()) return;
-  const roomId = session.roomId;
   const bubble = addMessage('我', text, true);
   const status = document.createElement('small');
   status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
   $('message').value = '';
+  if (groupMode) {
+    if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
+    socket.timeout(9000).emit('group_message', { text }, (err, result) => {
+      if (!groupMode) return;
+      if (!err && result && result.ok) status.remove();
+      else status.textContent = (result && result.message) || '未确认送达，请检查连接。';
+    });
+    return;
+  }
+  const roomId = session.roomId;
   socket.timeout(9000).emit('chat_message', { roomId, text }, (err, result) => {
     if (roomId !== session.roomId) return;
     if (!err && result && result.ok) status.remove();

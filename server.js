@@ -515,6 +515,97 @@ function botRespond(socket, room, text) {
   }, delay);
 }
 
+// ==================== 群聊大厅 ====================
+// 每个话题一个固定群，群内多人实时广播；配一个常驻机器人营造人气、兜底回复
+const GROUP_TOPICS = {
+  normal: '浅浅闲聊',
+  random: '随缘夜话',
+  adult: '成人话题 18+',
+};
+const GROUP_MAX = 12;
+const groups = new Map(); // topic -> { topic, members: Map<socketId, {nickname, anonId}>, botNick, botTimer }
+const socketToGroup = new Map(); // socketId -> topic
+
+function getGroup(topic) {
+  let g = groups.get(topic);
+  if (!g) {
+    g = { topic, members: new Map(), botNick: randomBotNick(), botTimer: null };
+    groups.set(topic, g);
+  }
+  return g;
+}
+function groupCount(topic) {
+  const g = groups.get(topic);
+  return g ? g.members.size + 1 : 1; // +1 群内机器人
+}
+function broadcastGroupCount(topic) {
+  const g = groups.get(topic);
+  if (!g) return;
+  const count = groupCount(topic);
+  for (const sid of g.members.keys()) {
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit('group_count', { topic, count });
+  }
+}
+function broadcastGroupSystem(topic, text) {
+  const g = groups.get(topic);
+  if (!g) return;
+  for (const sid of g.members.keys()) {
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit('group_system', { topic, text });
+  }
+}
+function groupEmit(topic, event, payload, exceptSid) {
+  const g = groups.get(topic);
+  if (!g) return;
+  for (const sid of g.members.keys()) {
+    if (sid === exceptSid) continue;
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit(event, payload);
+  }
+}
+function scheduleGroupBot(topic) {
+  const g = groups.get(topic);
+  if (!g) return;
+  clearTimeout(g.botTimer);
+  // 群里有真人时，机器人偶尔冒泡说话，避免冷场
+  g.botTimer = setTimeout(() => {
+    const cur = groups.get(topic);
+    if (!cur || cur.members.size === 0) return;
+    const lines = [
+      '大家今晚都在聊什么呀～',
+      '潜水好久了，来冒个泡 🌙',
+      '有没有想聊的话题，我起个头？',
+      '深夜还醒着的小伙伴，举个手～',
+    ];
+    groupEmit(topic, 'group_message', { topic, nickname: cur.botNick, text: pick(lines), bot: true });
+    scheduleGroupBot(topic);
+  }, 28000 + Math.random() * 22000);
+}
+function groupBotReply(topic, text) {
+  const g = groups.get(topic);
+  if (!g) return;
+  const reply = botReply(text, topic);
+  const delay = 700 + Math.random() * 1200;
+  setTimeout(() => {
+    const cur = groups.get(topic);
+    if (!cur || cur.members.size === 0) return;
+    groupEmit(topic, 'group_message', { topic, nickname: cur.botNick, text: reply, bot: true });
+  }, delay);
+}
+function leaveGroup(socketId) {
+  const topic = socketToGroup.get(socketId);
+  if (!topic) return;
+  socketToGroup.delete(socketId);
+  const g = groups.get(topic);
+  if (!g) return;
+  const info = g.members.get(socketId);
+  g.members.delete(socketId);
+  if (g.members.size === 0) clearTimeout(g.botTimer);
+  else if (info) broadcastGroupSystem(topic, info.nickname + ' 离开了群聊');
+  broadcastGroupCount(topic);
+}
+
 function leaveRoom(socketId, notify = true) {
   const room = roomOf(socketId);
   if (!room) return;
@@ -542,12 +633,12 @@ io.on('connection', (socket) => {
   function checkGate(socket, ack) {
     const v = record();
     if (!v || !v.voice || !v.hand) {
-      socket.emit('error_message', { message: '请先完成语音验证与手部验证。' });
+      socket.emit('error_message', { message: '验证状态已失效，请重新完成验证后再进入。', code: 'gate' });
       if (ack) ack({ ok: false, gate: true });
       return false;
     }
     if (v.banned) {
-      socket.emit('error_message', { message: v.bannedReason || '你已被限制使用匹配功能。' });
+      socket.emit('error_message', { message: v.bannedReason || '你已被限制使用匹配功能。', code: 'banned' });
       if (ack) ack({ ok: false, banned: true });
       return false;
     }
@@ -559,6 +650,7 @@ io.on('connection', (socket) => {
     const v = record();
     const topic = payload && payload.topic ? payload.topic : 'random';
     leaveRoom(socket.id, false);
+    leaveGroup(socket.id);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
     scheduleBot(socket);
     socket.emit('queued');
@@ -568,6 +660,7 @@ io.on('connection', (socket) => {
   socket.on('next_match', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
     leaveRoom(socket.id, true);
+    leaveGroup(socket.id);
     const topic = payload && payload.topic ? payload.topic : 'random';
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
     scheduleBot(socket);
@@ -616,6 +709,66 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true });
   });
 
+  // ---------- 群聊大厅 ----------
+  socket.on('join_group', (payload, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const topic = GROUP_TOPICS[payload && payload.topic] ? payload.topic : 'random';
+    const g = getGroup(topic);
+    // 离开一对一房间/排队，避免串台
+    waiting.delete(socket.id);
+    clearBotTimer(socket.id);
+    leaveRoom(socket.id, false);
+    leaveGroup(socket.id);
+    if (g.members.size >= GROUP_MAX) return ack && ack({ ok: false, message: '该群已满，换个话题试试。' });
+    const nickname = randomNickname();
+    g.members.set(socket.id, { nickname, anonId: anonId || socket.id });
+    socketToGroup.set(socket.id, topic);
+    const members = [...g.members.values()].map((m) => m.nickname);
+    ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname, members, count: groupCount(topic) });
+    broadcastGroupSystem(topic, nickname + ' 加入了群聊');
+    broadcastGroupCount(topic);
+    scheduleGroupBot(topic);
+  });
+
+  socket.on('group_message', (data, ack) => {
+    const topic = socketToGroup.get(socket.id);
+    const g = groups.get(topic);
+    if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
+    const text = String(data && data.text || '').slice(0, 1000);
+    if (!text.trim()) return ack && ack({ ok: false });
+    const nickname = g.members.get(socket.id).nickname;
+    groupEmit(topic, 'group_message', { topic, nickname, text }, socket.id);
+    ack && ack({ ok: true });
+    groupBotReply(topic, text);
+  });
+
+  socket.on('group_photo', (data, ack) => {
+    const topic = socketToGroup.get(socket.id);
+    const g = groups.get(topic);
+    if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
+    const img = data && data.data;
+    if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
+    const nickname = g.members.get(socket.id).nickname;
+    groupEmit(topic, 'group_photo', { topic, nickname, data: img, ttl: 10 }, socket.id);
+    ack && ack({ ok: true });
+  });
+
+  socket.on('group_voice', (data, ack) => {
+    const topic = socketToGroup.get(socket.id);
+    const g = groups.get(topic);
+    if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
+    const audio = data && data.data;
+    const duration = Number(data && data.duration) || 0;
+    if (typeof audio !== 'string' || !audio.startsWith('data:audio/') || audio.length > 3 * 1024 * 1024) {
+      return ack && ack({ ok: false, message: '语音过大或格式错误' });
+    }
+    const nickname = g.members.get(socket.id).nickname;
+    groupEmit(topic, 'group_voice', { topic, nickname, data: audio, duration }, socket.id);
+    ack && ack({ ok: true });
+  });
+
+  socket.on('leave_group', () => { leaveGroup(socket.id); });
+
   socket.on('end_chat', (data) => {
     leaveRoom(socket.id, true);
   });
@@ -663,6 +816,7 @@ io.on('connection', (socket) => {
     waiting.delete(socket.id);
     clearBotTimer(socket.id);
     leaveRoom(socket.id, true);
+    leaveGroup(socket.id);
     socketToAnon.delete(socket.id);
     broadcastOnline();
   });
