@@ -1,0 +1,17 @@
+name: keepalive
+
+on:
+  schedule:
+    # 每 5 分钟 ping 一次，防止 Render 免费实例因无访问而休眠（15 分钟休眠阈值）
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping zhimo to keep Render awake
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 https://zhimo.onrender.com/)
+          echo "HTTP $code"
+          exit 0
