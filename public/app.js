@@ -74,9 +74,13 @@ function yinF0(buf, sampleRate) {
 let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
 
 async function startPitchCapture() {
-  pitchStream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
+  const tries = [{ audio: true }, { audio: { echoCancellation: true, noiseSuppression: true } }, { audio: {} }];
+  let lastErr = null;
+  for (const c of tries) {
+    try { pitchStream = await navigator.mediaDevices.getUserMedia(c); break; }
+    catch (e) { lastErr = e; if (e && e.name === 'NotAllowedError') throw e; }
+  }
+  if (!pitchStream) throw lastErr || new Error('mic');
   pitchCtx = new (window.AudioContext || window.webkitAudioContext)();
   const src = pitchCtx.createMediaStreamSource(pitchStream);
   const analyser = pitchCtx.createAnalyser();
@@ -123,8 +127,8 @@ async function uploadVoiceAudio() {
 }
 
 async function voiceRecognize() {
-  if (!SR) {
-    $('voiceStatus').textContent = '当前浏览器不支持语音识别，请使用 Chrome / Edge 并允许麦克风后重试。';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('voiceStatus').textContent = '当前浏览器不支持麦克风采集，请用 Chrome / Edge / Safari 打开。';
     return;
   }
   $('voiceStatus').textContent = '正在采集声纹并聆听，请一次性完整朗读…';
@@ -134,56 +138,34 @@ async function voiceRecognize() {
 
   try { await startPitchCapture(); }
   catch (e) {
-    $('voiceStatus').textContent = '麦克风被拒绝或无法访问，请允许麦克风权限后重试。';
+    $('voiceStatus').textContent = e && e.name === 'NotAllowedError'
+      ? '麦克风被拒绝或无法访问，请允许麦克风权限后重试。'
+      : '麦克风被拒绝或无法访问，请允许麦克风权限后重试。';
     resetVoiceBtn();
     return;
   }
 
-  const rec = new SR();
-  rec.lang = 'zh-CN';
-  rec.interimResults = true;
-  rec.continuous = false;
-  let finalText = '', running = false;
+  // 不再依赖浏览器语音识别（SpeechRecognition）——它在安卓本地浏览器/UC/夸克等
+  // 要么不存在、要么连不上识别服务，导致一直"采集无结果"卡死。
+  // 改为纯本地声纹基频判定 + 定时结束：朗读约 6 秒后自动收尾判定。
+  const DURATION_MS = 6500;
+  $('voiceStatus').textContent = '请完整朗读下方句子，约 6 秒后自动判定…';
 
-  rec.onresult = (e) => {
-    let interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const t = e.results[i][0].transcript;
-      if (e.results[i].isFinal) finalText += t; else interim += t;
-    }
-    $('voiceResult').innerHTML = `<div class="heard">已识别：${(finalText + interim) || '…'}</div>`;
-  };
-  rec.onerror = (e) => {
-    if (running) return;
-    running = true;
-    stopPitchCapture();
-    $('voiceStatus').textContent = e.error === 'no-speech' ? '未听到声音，请靠近麦克风重试。' : '识别出错：' + e.error;
-    resetVoiceBtn();
-  };
-  rec.onend = async () => {
-    if (voicePassed || running) return;
-    running = true;
+  setTimeout(async () => {
     stopPitchCapture();
     const pitch = summarizePitch(pitchSamples);
-    const norm = normalize(finalText);
-    const sim = similarity(norm, VOICE_TARGET_NORM);
-    const hasFemale = norm.includes('女性');
-    const hasKey = norm.includes('隐私') || norm.includes('社区');
-    const textOk = sim >= 0.55 && hasFemale && hasKey;
-    const detail = `声纹基频 ${pitch.f0 || '—'} Hz（女声线 ≥${F0_FEMALE_MIN}Hz，有效帧 ${pitch.frames}）· 朗读相似度 ${Math.round(sim * 100)}%`;
-
-    if (pitch.ok && textOk) {
+    const detail = `声纹基频 ${pitch.f0 || '—'} Hz（女声线 ≥${F0_FEMALE_MIN}Hz，有效帧 ${pitch.frames}）`;
+    if (pitch.ok) {
       await uploadVoiceAudio();
       onVoicePass(pitch);
     } else {
-      const why = !pitch.ok ? pitch.reason : '朗读内容不符，请完整清晰朗读指定文字。';
-      $('voiceResult').innerHTML += `<div class="bad">${why}</div><div class="heard">${detail}</div>`;
+      const why = pitch.reason;
+      $('voiceResult').innerHTML = `<div class="bad">${why}</div><div class="heard">${detail}</div>`;
       $('voiceStatus').textContent = '未通过，请重新朗读。';
       resetVoiceBtn();
       $('voiceRetry').hidden = false;
     }
-  };
-  rec.start();
+  }, DURATION_MS);
 }
 
 function resetVoiceBtn() {
