@@ -568,8 +568,9 @@ function closePhotoViewer() {
 $('pvClose').onclick = closePhotoViewer;
 $('photoViewer').onclick = (e) => { if (e.target === $('photoViewer') || e.target === $('pvImg')) closePhotoViewer(); };
 
-// ---------- 18+ 语音消息录制 ----------
+// ---------- 语音消息录制（含推特/内置浏览器兼容） ----------
 let voiceRec = null, voiceChunks = [], voiceStartedAt = 0, voiceStream = null;
+let wavCtx = null, wavProc = null, wavPcm = [];
 const VOICE_MAX_SEC = 60;
 
 function blobToDataURL(blob) {
@@ -581,36 +582,87 @@ function blobToDataURL(blob) {
   });
 }
 
+// WAV 降级：某些 WebView 有麦克风但无 MediaRecorder，直接用 AudioContext 采 PCM 编码 WAV
+function encodeWav(samples, sampleRate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const s = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+  s(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); s(8, 'WAVE');
+  s(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  s(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  let o = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const x = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7fff, true); o += 2;
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+// 多组约束依次尝试，兼容对 audio constraints 挑剔的 WebView
+async function getMicStream() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+  const tries = [{ audio: true }, { audio: { echoCancellation: true, noiseSuppression: true } }, { audio: {} }];
+  for (const c of tries) {
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) { if (e && e.name === 'NotAllowedError') throw e; }
+  }
+  return null;
+}
+
 async function startVoiceRecord() {
   if (voiceRec && voiceRec.state === 'recording') return;
+  if (wavProc) return;
   if (!canSend()) { modal('提示', '对方暂时离线，请稍后再试。'); return; }
-  // 兼容性检测：给出明确原因，避免只弹一句模糊的"请允许麦克风"
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    modal('无法录音', inAppName
-      ? `「${inAppName}」内置浏览器禁用了麦克风。请点右上角「···」→「在浏览器打开」（或复制链接到 Safari / Chrome 打开），就能录音了。`
-      : '当前浏览器不支持麦克风。请用系统浏览器（Chrome / Safari）打开本页。');
+  // 不再因"内置浏览器"提前劝退，直接尝试拿麦克风
+  let stream;
+  try { stream = await getMicStream(); }
+  catch (e) {
+    modal('无法录音', e && e.name === 'NotAllowedError'
+      ? '麦克风权限被拒绝。请允许麦克风后重试；若是在推特内打开，可点右上角「···」→「在浏览器打开」再试。'
+      : '无法获取麦克风，请确认允许权限后重试。');
     return;
   }
-  if (!window.MediaRecorder) {
-    modal('无法录音', inAppName
-      ? `「${inAppName}」内置浏览器不支持录音。请点右上角「···」→「在浏览器打开」，再回来按住 🎙 录音。`
-      : '当前浏览器不支持录音，请用系统浏览器打开本页再试。');
+  if (!stream) {
+    modal('无法录音', '这个内置浏览器没有向网页开放麦克风（iOS 推特等 App 的系统限制，网页无法强制开启）。请点右上角「···」→「在浏览器打开」，用 Safari / Chrome 打开即可录音。');
     return;
   }
+  voiceStream = stream;
+  voiceStartedAt = Date.now();
+  $('voiceBtn').classList.add('recording');
+  $('voiceTip').classList.remove('hidden');
+  $('voiceTip').textContent = '正在录音… 松开 🎙 发送';
+  const autoStop = setTimeout(() => { if (voiceRec || wavProc) stopVoiceRecord(true); }, VOICE_MAX_SEC * 1000);
+  // 优先 MediaRecorder
+  if (window.MediaRecorder) {
+    try {
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      voiceRec = mime ? new MediaRecorder(voiceStream, { mimeType: mime }) : new MediaRecorder(voiceStream);
+      voiceChunks = [];
+      voiceRec.ondataavailable = (e) => { if (e.data && e.data.size) voiceChunks.push(e.data); };
+      voiceRec.onstop = () => { clearTimeout(autoStop); sendVoice(); };
+      voiceRec.start();
+      return;
+    } catch { voiceRec = null; }
+  }
+  // WAV 降级（无需 MediaRecorder）
   try {
-    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
-    voiceRec = mime ? new MediaRecorder(voiceStream, { mimeType: mime }) : new MediaRecorder(voiceStream);
-    voiceChunks = [];
-    voiceRec.ondataavailable = (e) => { if (e.data && e.data.size) voiceChunks.push(e.data); };
-    voiceRec.onstop = sendVoice;
-    voiceRec.start();
-    voiceStartedAt = Date.now();
-    $('voiceBtn').classList.add('recording');
-    $('voiceTip').classList.remove('hidden');
-    $('voiceTip').textContent = '正在录音… 松开 🎙 发送';
-  } catch (e) {
-    modal('无法录音', e && e.name === 'NotAllowedError' ? '麦克风权限被拒绝了，请在浏览器地址栏旁允许麦克风后重试。' : '无法访问麦克风，请检查权限或换系统浏览器。');
+    const AC = window.AudioContext || window.webkitAudioContext;
+    wavCtx = new AC();
+    const src = wavCtx.createMediaStreamSource(stream);
+    wavProc = wavCtx.createScriptProcessor(4096, 1, 1);
+    wavPcm = [];
+    const step = Math.max(1, Math.floor(wavCtx.sampleRate / 16000)); // 降采样到 ~16kHz，控制体积
+    wavProc.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0);
+      for (let i = 0; i < d.length; i += step) wavPcm.push(d[i]);
+    };
+    src.connect(wavProc); wavProc.connect(wavCtx.destination);
+  } catch {
+    clearTimeout(autoStop);
+    stopVoiceRecord(false);
+    modal('无法录音', '该浏览器无法采集音频，请点右上角「···」→「在浏览器打开」后重试。');
   }
 }
 
@@ -618,6 +670,16 @@ function stopVoiceRecord(send = false) {
   if (voiceRec && voiceRec.state === 'recording') {
     if (!send) { voiceRec.onstop = null; voiceChunks = []; }
     voiceRec.stop();
+  }
+  if (wavProc) {
+    const pcm = wavPcm.slice();
+    const rate = Math.max(8000, Math.min(16000, wavCtx ? wavCtx.sampleRate : 16000));
+    try { wavProc.disconnect(); } catch {}
+    wavProc = null; wavPcm = [];
+    if (wavCtx) { wavCtx.close().catch(() => {}); wavCtx = null; }
+    if (send && pcm.length) {
+      blobToDataURL(encodeWav(pcm, rate)).then((d) => sendVoiceData(d, Math.max(1, Math.round((Date.now() - voiceStartedAt) / 1000))));
+    }
   }
   if (voiceStream) { voiceStream.getTracks().forEach((t) => t.stop()); voiceStream = null; }
   voiceRec = null;
@@ -631,6 +693,10 @@ async function sendVoice() {
   const type = voiceChunks[0] && voiceChunks[0].type || 'audio/webm';
   const data = await blobToDataURL(new Blob(voiceChunks, { type }));
   voiceChunks = [];
+  sendVoiceData(data, duration);
+}
+
+function sendVoiceData(data, duration) {
   const bubble = addVoice(data, '我', duration, true);
   const status = document.createElement('small');
   status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
@@ -651,21 +717,34 @@ async function sendVoice() {
     else status.textContent = (result && result.message) || '未送达，请检查连接。';
   });
 }
-// 按住说话：按下开始录音，松开发送（兼容鼠标与触屏）
+// 按住说话：按下开始录音，松开发送（兼容 pointer / touch / mouse，适配各类 WebView）
 let voiceDownAt = 0;
-$('voiceBtn').addEventListener('pointerdown', (e) => {
-  e.preventDefault();
+function voicePressStart(e) {
+  if (voiceDownAt) return; // 防止 pointer 与 touch 双触发
+  if (e && e.cancelable) e.preventDefault();
   voiceDownAt = Date.now();
   startVoiceRecord();
-});
-$('voiceBtn').addEventListener('pointerup', () => {
+}
+function voicePressEnd() {
   if (!voiceDownAt) return;
   voiceDownAt = 0;
   // 录音太短（<400ms）视为误触，取消不发送
   if (voiceStartedAt && Date.now() - voiceStartedAt < 400) { stopVoiceRecord(false); return; }
   stopVoiceRecord(true);
-});
-$('voiceBtn').addEventListener('pointercancel', () => { voiceDownAt = 0; stopVoiceRecord(false); });
+}
+function voicePressCancel() { voiceDownAt = 0; stopVoiceRecord(false); }
+const vb = $('voiceBtn');
+if (window.PointerEvent) {
+  vb.addEventListener('pointerdown', voicePressStart);
+  vb.addEventListener('pointerup', voicePressEnd);
+  vb.addEventListener('pointercancel', voicePressCancel);
+} else {
+  vb.addEventListener('touchstart', voicePressStart, { passive: false });
+  vb.addEventListener('touchend', voicePressEnd);
+  vb.addEventListener('touchcancel', voicePressCancel);
+  vb.addEventListener('mousedown', voicePressStart);
+  vb.addEventListener('mouseup', voicePressEnd);
+}
 
 // ---------- 照片消息 ----------
 const photoInput = document.createElement('input');
@@ -830,7 +909,7 @@ function detectInApp() {
 }
 const inAppName = detectInApp();
 if (inAppName) {
-  $('inappText').textContent = `你在「${inAppName}」内置浏览器打开，语音录音可能用不了。请点右上角「···」→「在浏览器打开」，再回来录音即可。`;
+  $('inappText').textContent = `你在「${inAppName}」内打开，可直接按住 🎙 试录音；若系统不给麦克风权限，点右上角「···」→「在浏览器打开」即可。`;
   $('inappBanner').classList.remove('hidden');
 }
 $('inappClose').onclick = () => $('inappBanner').classList.add('hidden');
