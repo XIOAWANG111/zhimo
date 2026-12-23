@@ -147,9 +147,9 @@ async function voiceRecognize() {
 
   // 不再依赖浏览器语音识别（SpeechRecognition）——它在安卓本地浏览器/UC/夸克等
   // 要么不存在、要么连不上识别服务，导致一直"采集无结果"卡死。
-  // 改为纯本地声纹基频判定 + 定时结束：朗读约 6 秒后自动收尾判定。
-  const DURATION_MS = 6500;
-  $('voiceStatus').textContent = '请完整朗读下方句子，约 6 秒后自动判定…';
+  // 改为纯本地声纹基频判定 + 定时结束：朗读约 10 秒后自动收尾判定。
+  const DURATION_MS = 10000;
+  $('voiceStatus').textContent = '请完整朗读下方句子，约 10 秒后自动判定…';
 
   setTimeout(async () => {
     stopPitchCapture();
