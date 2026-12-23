@@ -520,21 +520,19 @@ function addPhoto(data, nickname, me, ttl) {
     b.append(label);
   }
   // 点击前不加载真实图片：用遮罩占位块，完全看不到照片内容；点开后解锁、一直显示
-  let cachedData = data;
   const thumb = document.createElement('button');
   thumb.type = 'button';
   thumb.className = 'photo-locked';
   thumb.innerHTML = '<span class="photo-lock-ico">🔒</span><span class="photo-lock-txt">点击查看照片</span>';
   thumb.onclick = () => {
-    if (!cachedData) return;
+    // 解锁：把遮罩块替换为真实照片缩略图，一直显示；点缩略图可反复看大图
     const img = document.createElement('img');
-    img.src = cachedData;
+    img.src = data;
     img.className = 'chat-photo';
     img.alt = '照片';
-    img.onclick = () => openPhotoViewer(cachedData);
+    img.onclick = () => openPhotoViewer(data);
     thumb.replaceWith(img);
-    openPhotoViewer(cachedData);
-    cachedData = null;
+    openPhotoViewer(data);
   };
   b.append(thumb);
   $('messages').append(b);
