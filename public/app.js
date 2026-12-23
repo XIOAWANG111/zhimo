@@ -186,8 +186,7 @@ async function onVoicePass(pitch) {
       body: JSON.stringify({ method: 'speech+pitch', f0: pitch.f0, frames: pitch.frames, lowRatio: pitch.lowRatio }),
     });
   } catch {}
-  showStep('stepHand');
-  setTimeout(() => window.HandVerify && window.HandVerify.prepare(), 100);
+  showStep('stepDone');
 }
 
 $('voiceStart').onclick = voiceRecognize;
@@ -195,8 +194,8 @@ $('voiceRetry').onclick = voiceRecognize;
 
 // ==================== 流程编排 ====================
 function showStep(id) {
-  ['stepVoice', 'stepHand', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
-  const order = ['stepVoice', 'stepHand', 'stepDone'];
+  ['stepVoice', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  const order = ['stepVoice', 'stepDone'];
   const idx = order.indexOf(id);
   document.querySelectorAll('#gateSteps .step-pill').forEach((p) => {
     const i = order.indexOf(p.dataset.step);
@@ -205,14 +204,6 @@ function showStep(id) {
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-
-// 手部活体完成后由 hand.js 调用
-window.handVerified = async function () {
-  try {
-    await fetch('/api/verify/hand-complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
-  } catch {}
-  showStep('stepDone');
-};
 
 $('enterBtn').onclick = () => {
   $('gate').classList.add('hidden');
@@ -255,7 +246,7 @@ $('testActivate').onclick = async () => {
     if (!res.ok || !d.ok) { msg.textContent = d.error || '激活失败。'; return; }
     voicePassed = true;
     $('voiceStart').hidden = true;
-    $('doneText').textContent = '测试账号已激活，已跳过语音与手部验证。进入匹配后可测试聊天功能。';
+    $('doneText').textContent = '测试账号已激活，已跳过语音验证。进入匹配后可测试聊天功能。';
     showStep('stepDone');
   } catch { msg.textContent = '网络错误，请重试。'; }
 };

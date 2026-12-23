@@ -23,21 +23,19 @@
   <nav class="steps" id="gateSteps">
     <div class="step-pill active" data-step="stepVoice"><i>1</i> 声纹</div>
     <div class="step-line"></div>
-    <div class="step-pill" data-step="stepHand"><i>2</i> 活体</div>
-    <div class="step-line"></div>
     <div class="step-pill" data-step="stepDone"><i>✓</i> 进入</div>
   </nav>
 
   <section class="hero">
     <div class="hero-glow">茉</div>
     <h1>夜色很轻<br>只说给同频的她</h1>
-    <p>两道验证，守住这片只属于成年女性的安静角落。</p>
+    <p>一次声纹验证，守住这片只属于成年女性的安静角落。</p>
   </section>
 
   <!-- 第 1 步：语音验证 -->
   <section class="card step-card" id="stepVoice">
     <div class="step"><div class="num">01</div><h2>声纹确认</h2></div>
-    <p class="hint">点击下方按钮，<b>用你自己的声音清晰朗读</b>下面这句话。系统同时校验<b>朗读内容</b>与<b>声纹音高</b>（仅用于本次验证，不公开录音）：</p>
+    <p class="hint">点击下方按钮，<b>用你自己的声音清晰朗读</b>下面这句话。系统校验<b>声纹音高</b>（女声线，仅用于本次验证，不公开录音）：</p>
     <div class="voice-script" id="voiceScript">我已年满18周岁，是喜欢女性的女性；我同意遵守社区规则，并已阅读隐私说明</div>
     <div class="voice-actions">
       <button class="primary" id="voiceStart">开始朗读</button>
@@ -47,33 +45,10 @@
     <div class="voice-result" id="voiceResult"></div>
   </section>
 
-  <!-- 第 2 步：手部活体验证 -->
-  <section class="card step-card hidden" id="stepHand">
-    <div class="step"><div class="num">02</div><h2>手部活体</h2></div>
-    <p class="hint">把手伸入画面，按提示完成动作（证明是真人实时操作，非图片/录屏）。全程录制短视频作为复核证据，仅管理员可见。</p>
-    <div class="hand-stage">
-      <video id="handVideo" autoplay playsinline muted></video>
-      <canvas id="handCanvas" hidden></canvas>
-      <div class="hand-overlay" id="handOverlay">
-        <button class="primary" id="handStart">开启摄像头并开始</button>
-      </div>
-    </div>
-    <div class="hand-guide" id="handGuide">
-      <div class="hand-task" data-task="detect">请将一只手完整伸入画面</div>
-      <div class="hand-task" data-task="open">张开手掌（五根手指伸直），保持 1.5 秒</div>
-      <div class="hand-task" data-task="fist">握拳，保持 1.5 秒</div>
-      <div class="hand-task" data-task="open2">再次张开手掌，保持 1 秒</div>
-    </div>
-    <p class="voice-status" id="handStatus" role="status"></p>
-    <div class="hand-actions">
-      <button class="secondary" id="handRetry" hidden>重新验证</button>
-    </div>
-  </section>
-
   <!-- 完成提示 -->
   <section class="card step-card hidden" id="stepDone">
     <div class="step"><div class="num">✓</div><h2>验证完成</h2></div>
-    <p class="hint" id="doneText">语音验证已通过，手部视频已提交，进入匹配后请遵守社区规则。</p>
+    <p class="hint" id="doneText">声纹验证已通过，进入匹配后请遵守社区规则。</p>
     <button class="primary" id="enterBtn">进入夜话</button>
   </section>
 
@@ -217,8 +192,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
 <script src="/app.js"></script>
-<script src="/hand.js"></script>
 </body>
 </html>

@@ -162,6 +162,10 @@ app.post('/api/verify/voice', anonMiddleware, (req, res) => {
   v.voiceFrames = frames;
   v.voiceLowRatio = lowRatio;
   v.voiceAt = Date.now();
+  // 已去除手部活体验证：语音通过即完成全部验证
+  v.hand = true;
+  v.handAt = Date.now();
+  v.decision = 'approved';
   saveState();
   res.json({ ok: true });
 });
