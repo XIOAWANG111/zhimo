@@ -179,8 +179,11 @@ button,input{font:inherit}button{cursor:pointer}
 .photo-locked .photo-lock-ico{font-size:26px;line-height:1}
 .photo-locked .photo-lock-txt{font-size:11px;opacity:.85}
 .chat-photo{max-width:150px;max-height:150px;width:auto;height:auto;object-fit:cover;border-radius:12px;
-  display:block;margin-top:2px;cursor:zoom-in}
+  display:block;margin-top:2px;cursor:zoom-in;transition:filter .4s,opacity .4s}
+.chat-photo.burned{filter:blur(14px);opacity:.35;cursor:default}
 .photo-msg .vlabel{font-size:11px;opacity:.8;margin-bottom:2px}
+.burn-badge{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;
+  border-radius:8px;padding:2px 8px;letter-spacing:.5px;pointer-events:none}
 
 /* 照片全屏预览 */
 .photo-viewer{position:fixed;inset:0;z-index:120;background:rgba(4,8,11,.94);display:flex;

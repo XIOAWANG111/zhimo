@@ -353,7 +353,7 @@ function tryMatch(socket) {
   const token = crypto.randomBytes(16).toString('hex');
   const aNick = randomNickname();
   const bNick = randomNickname();
-  const scope = { normal: '普通聊天，不希望涉及成人话题', random: '随缘聊天，成人话题需双方同意', adult: '成人话题（18+）' }[me.topic];
+  const scope = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[me.topic];
 
   // 语音消息对所有房间开放
   const voiceEnabled = true;
@@ -370,8 +370,8 @@ function tryMatch(socket) {
 // 每个话题一个固定群，群内多人实时广播（纯真人）
 const GROUP_TOPICS = {
   normal: '浅浅闲聊',
-  random: '随缘夜话',
-  adult: '成人话题 18+',
+  random: '间接聊颜',
+  adult: '直接聊颜',
 };
 const GROUP_MAX = 12;
 const groups = new Map(); // topic -> { topic, members: Map<socketId, {nickname, anonId}> }
@@ -620,7 +620,7 @@ io.on('connection', (socket) => {
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
-    const scope = { normal: '普通聊天', random: '随缘聊天', adult: '成人话题（18+）' }[room.topic] || '随缘聊天';
+    const scope = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[room.topic] || '间接聊颜';
     ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, voiceEnabled: !!room.voiceEnabled, online: !!peer });
     if (peer) peer.emit('presence', { roomId, online: true });
   });

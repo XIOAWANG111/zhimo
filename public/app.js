@@ -498,6 +498,7 @@ function addVoice(data, nickname, duration, me) {
   return b;
 }
 let photoViewerSrc = null;
+let burnTimer = null;
 function addPhoto(data, nickname, me, ttl) {
   const b = document.createElement('div');
   b.className = 'bubble photo-msg' + (me ? ' me' : '');
@@ -507,25 +508,50 @@ function addPhoto(data, nickname, me, ttl) {
     label.textContent = nickname + ' 发来一张照片';
     b.append(label);
   }
-  // 点击前不加载真实图片：用遮罩占位块，完全看不到照片内容；点开后解锁、一直显示
+  // 点击前不加载真实图片：遮罩占位看不到内容；点开后解锁并开始 10 秒阅后即焚
   const thumb = document.createElement('button');
   thumb.type = 'button';
   thumb.className = 'photo-locked';
   thumb.innerHTML = '<span class="photo-lock-ico">🔒</span><span class="photo-lock-txt">点击查看照片</span>';
+  const badge = document.createElement('span');
+  badge.className = 'burn-badge';
+  badge.textContent = '👆 点击查看';
+  b.style.position = 'relative';
   thumb.onclick = () => {
-    // 解锁：把遮罩块替换为真实照片缩略图，一直显示；点缩略图可反复看大图
+    if (thumb.dataset.burned === '1' || !data) return;
     const img = document.createElement('img');
     img.src = data;
     img.className = 'chat-photo';
     img.alt = '照片';
-    img.onclick = () => openPhotoViewer(data);
+    img.onclick = () => { if (img.dataset.burned !== '1') openPhotoViewer(data); };
     thumb.replaceWith(img);
     openPhotoViewer(data);
+    startBurn(img, badge);
   };
+  b.append(badge);
   b.append(thumb);
   $('messages').append(b);
   scrollChat();
   return b;
+}
+
+// 阅后即焚：点开后倒计时 10 秒，到点模糊销毁缩略图并关闭大图（重复点开不重置计时）
+function startBurn(img, badge) {
+  let left = 10;
+  if (badge) badge.textContent = left + 's';
+  const timer = setInterval(() => {
+    left--;
+    if (left <= 0) {
+      clearInterval(timer);
+      img.dataset.burned = '1';
+      img.classList.add('burned');
+      img.removeAttribute('src');
+      if (badge) badge.textContent = '🕯 已焚毁';
+      closePhotoViewer();
+    } else if (badge) {
+      badge.textContent = left + 's';
+    }
+  }, 1000);
 }
 
 function openPhotoViewer(data) {
