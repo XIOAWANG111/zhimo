@@ -295,6 +295,7 @@ function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = 
 
 function show(id) {
   ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  document.body.classList.toggle('chatting', id === 'chat');
 }
 
 function updatePresence() {
@@ -309,7 +310,7 @@ function updatePresence() {
 
 function finish(reason) {
   clearTimeout(watchdog); clearTimeout(retryLimit);
-  stopVoiceRecord();
+  stopVoiceRecord(); closePhotoViewer();
   session = null; matched = queued = reconnecting = false;
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
@@ -402,12 +403,17 @@ function begin(next = false) {
 $('start').onclick = () => begin();
 $('cancel').onclick = () => { finish(); if (socket) socket.disconnect(); };
 
+function scrollChat() {
+  const m = $('messages');
+  if (m) m.scrollTop = m.scrollHeight;
+}
+
 function addMessage(nickname, text, me, sys) {
   const b = document.createElement('div');
   b.className = 'bubble' + (sys ? ' sys' : (me ? ' me' : ''));
   b.textContent = sys ? text : (me ? text : (nickname + '：' + text));
   $('messages').append(b);
-  b.scrollIntoView({ block: 'end' });
+  scrollChat();
   return b;
 }
 function addVoice(data, nickname, duration, me) {
@@ -424,9 +430,10 @@ function addVoice(data, nickname, duration, me) {
   audio.src = data;
   b.append(audio);
   $('messages').append(b);
-  b.scrollIntoView({ block: 'end' });
+  scrollChat();
   return b;
 }
+let photoViewerSrc = null; // 当前全屏预览的照片 src，焚毁时同步销毁
 function addPhoto(data, nickname, me, ttl) {
   const b = document.createElement('div');
   b.className = 'bubble photo-msg' + (me ? ' me' : '');
@@ -439,15 +446,34 @@ function addPhoto(data, nickname, me, ttl) {
   const img = document.createElement('img');
   img.src = data;
   img.className = 'chat-photo';
+  img.title = '点击查看大图';
+  img.dataset.burned = '';
+  img.onclick = () => {
+    if (img.dataset.burned === '1') return;
+    openPhotoViewer(data);
+  };
   b.append(img);
   $('messages').append(b);
-  b.scrollIntoView({ block: 'end' });
-  if (ttl > 0) burnPhoto(img, b, ttl);
+  scrollChat();
+  if (ttl > 0) burnPhoto(img, b, ttl, data);
   return b;
 }
 
-// 阅后即焚：倒计时 ttl 秒后模糊并销毁照片
-function burnPhoto(img, bubble, ttl) {
+function openPhotoViewer(data) {
+  photoViewerSrc = data;
+  $('pvImg').src = data;
+  $('photoViewer').classList.remove('hidden');
+}
+function closePhotoViewer() {
+  photoViewerSrc = null;
+  $('pvImg').removeAttribute('src');
+  $('photoViewer').classList.add('hidden');
+}
+$('pvClose').onclick = closePhotoViewer;
+$('photoViewer').onclick = (e) => { if (e.target === $('photoViewer') || e.target === $('pvImg')) closePhotoViewer(); };
+
+// 阅后即焚：倒计时 ttl 秒后模糊并销毁照片（含正在放大的预览）
+function burnPhoto(img, bubble, ttl, data) {
   const badge = document.createElement('span');
   badge.className = 'burn-badge';
   let left = ttl;
@@ -458,9 +484,11 @@ function burnPhoto(img, bubble, ttl) {
     left--;
     if (left <= 0) {
       clearInterval(timer);
+      img.dataset.burned = '1';
       img.classList.add('burned');
       img.removeAttribute('src');
       badge.textContent = '🕯 已焚毁';
+      if (data && photoViewerSrc === data) closePhotoViewer();
     } else {
       badge.textContent = left + 's';
     }
@@ -485,11 +513,15 @@ async function startVoiceRecord() {
   if (!canSend()) { modal('提示', '对方暂时离线，请稍后再试。'); return; }
   // 兼容性检测：给出明确原因，避免只弹一句模糊的"请允许麦克风"
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    modal('无法录音', '当前浏览器不支持麦克风。请用系统浏览器（Chrome / Safari）打开本页，而不是微信或 QQ 内置浏览器。');
+    modal('无法录音', inAppName
+      ? `「${inAppName}」内置浏览器禁用了麦克风。请点右上角「···」→「在浏览器打开」（或复制链接到 Safari / Chrome 打开），就能录音了。`
+      : '当前浏览器不支持麦克风。请用系统浏览器（Chrome / Safari）打开本页。');
     return;
   }
   if (!window.MediaRecorder) {
-    modal('无法录音', '当前浏览器不支持录音（常见于微信内置浏览器）。请改用系统浏览器打开本页再试。');
+    modal('无法录音', inAppName
+      ? `「${inAppName}」内置浏览器不支持录音。请点右上角「···」→「在浏览器打开」，再回来按住 🎙 录音。`
+      : '当前浏览器不支持录音，请用系统浏览器打开本页再试。');
     return;
   }
   try {
@@ -677,3 +709,31 @@ $('shareX').onclick = () => window.open('https://twitter.com/intent/tweet?text='
 $('shareWeibo').onclick = () => window.open('https://service.weibo.com/share/share.php?title=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
 $('shareQzone').onclick = () => window.open('https://sns.qzone.qq.com/cgi-bin/qzshare/cgi_qzshare_onekey?title=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
 $('shareClose').onclick = () => $('shareModal').classList.add('hidden');
+
+// ==================== 内置浏览器检测（推特/微信/QQ 等无法稳定录音） ====================
+// 这些 App 的内置 WebView 普遍禁用或限制 getUserMedia / MediaRecorder，导致录音用不了
+function detectInApp() {
+  const ua = navigator.userAgent || '';
+  if (/Twitter|FxiOS\/|TwitterAndroid/i.test(ua)) return 'X（推特）';
+  if (/MicroMessenger/i.test(ua)) return '微信';
+  if (/QQ\//i.test(ua) || /MQQBrowser/i.test(ua)) return 'QQ';
+  if (/Weibo/i.test(ua)) return '微博';
+  if (/Douyin|aweme|ByteLocale/i.test(ua)) return '抖音';
+  if (/AlipayClient/i.test(ua)) return '支付宝';
+  if (/DingTalk/i.test(ua)) return '钉钉';
+  if (/Instagram|FBAN|FBAV/i.test(ua)) return 'Instagram / Facebook';
+  if (/UCBrowser|Quark|baiduboxapp/i.test(ua)) return '内置浏览器';
+  return null;
+}
+const inAppName = detectInApp();
+if (inAppName) {
+  $('inappText').textContent = `你在「${inAppName}」内置浏览器打开，语音录音可能用不了。请点右上角「···」→「在浏览器打开」，再回来录音即可。`;
+  $('inappBanner').classList.remove('hidden');
+}
+$('inappClose').onclick = () => $('inappBanner').classList.add('hidden');
+$('inappCopy').onclick = () => {
+  const u = shareUrl();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(u).then(() => modal('链接已复制', '把它粘贴到系统浏览器（Safari / Chrome）打开，就能正常录音了。'), () => fallbackCopy(u));
+  } else fallbackCopy(u);
+};

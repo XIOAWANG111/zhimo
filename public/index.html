@@ -181,6 +181,23 @@
   <div><h3 id="modalTitle">提示</h3><p id="modalText"></p><button class="primary" id="modalClose">我知道了</button></div>
 </div>
 
+<!-- 内置浏览器引导条（推特/微信/QQ 等打开时显示，引导跳系统浏览器以使用录音） -->
+<div class="inapp-banner hidden" id="inappBanner">
+  <div class="inapp-body">
+    <span id="inappText"></span>
+    <div class="inapp-actions">
+      <button id="inappCopy">复制链接</button>
+      <button id="inappClose" aria-label="关闭">×</button>
+    </div>
+  </div>
+</div>
+
+<!-- 照片全屏预览 -->
+<div class="photo-viewer hidden" id="photoViewer">
+  <img id="pvImg" alt="照片大图">
+  <button class="pv-close" id="pvClose" aria-label="关闭预览">✕ 关闭</button>
+</div>
+
 <div class="modal hidden" id="shareModal">
   <div class="share-box">
     <h3>分享指茉</h3>
