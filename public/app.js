@@ -74,22 +74,35 @@ function yinF0(buf, sampleRate) {
 let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
 
 async function startPitchCapture() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no media');
+  const AC = window.AudioContext || window.webkitAudioContext;
+  // iOS Safari 要求 AudioContext 在用户手势栈内创建并 resume，否则保持 suspended 采到全静音。
+  // voiceRecognize 由点击直接调用，此处同步开头仍在手势栈内。
+  pitchCtx = AC ? new AC() : null;
+  if (pitchCtx && pitchCtx.state === 'suspended') pitchCtx.resume().catch(() => {});
   const tries = [{ audio: true }, { audio: { echoCancellation: true, noiseSuppression: true } }, { audio: {} }];
   let lastErr = null;
   for (const c of tries) {
-    try { pitchStream = await navigator.mediaDevices.getUserMedia(c); break; }
+    try { pitchStream = await withTimeout(navigator.mediaDevices.getUserMedia(c), 8000); break; }
     catch (e) { lastErr = e; if (e && e.name === 'NotAllowedError') throw e; }
   }
   if (!pitchStream) throw lastErr || new Error('mic');
-  pitchCtx = new (window.AudioContext || window.webkitAudioContext)();
+  // 授权后再补一次 resume（幂等），确保音频上下文处于 running
+  if (pitchCtx) { try { await withTimeout(pitchCtx.resume(), 3000); } catch {} }
   const src = pitchCtx.createMediaStreamSource(pitchStream);
   const analyser = pitchCtx.createAnalyser();
   analyser.fftSize = 2048;
   src.connect(analyser);
   const buf = new Float32Array(analyser.fftSize);
+  const byteBuf = new Uint8Array(analyser.fftSize);
   pitchSamples = [];
   pitchTimer = setInterval(() => {
-    analyser.getFloatTimeDomainData(buf);
+    // 旧版 iOS Safari 只有 getByteTimeDomainData，做兼容降级
+    if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
+    else {
+      analyser.getByteTimeDomainData(byteBuf);
+      for (let i = 0; i < buf.length; i++) buf[i] = (byteBuf[i] - 128) / 128;
+    }
     const f0 = yinF0(buf, pitchCtx.sampleRate);
     if (f0) pitchSamples.push(f0);
   }, 40);
@@ -159,7 +172,9 @@ async function voiceRecognize() {
       await uploadVoiceAudio();
       onVoicePass(pitch);
     } else {
-      const why = pitch.reason;
+      const why = pitch.frames === 0
+        ? '没有采集到任何声音：麦克风可能被系统暂停或被其他应用占用。请再试一次；若连续出现，请换 Chrome / Edge / Safari 打开。'
+        : pitch.reason;
       $('voiceResult').innerHTML = `<div class="bad">${why}</div><div class="heard">${detail}</div>`;
       $('voiceStatus').textContent = '未通过，请重新朗读。';
       resetVoiceBtn();
