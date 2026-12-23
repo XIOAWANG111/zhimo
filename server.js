@@ -98,7 +98,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const audioUpload = multer({
   storage: multer.diskStorage({
     destination: UPLOAD_DIR,
-    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.webm`),
+    filename: (req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${file.mimetype === 'audio/wav' ? '.wav' : '.webm'}`),
   }),
   limits: { fileSize: 10 * 1024 * 1024 },
 });
@@ -160,10 +160,10 @@ app.post('/api/verify/voice', anonMiddleware, (req, res) => {
   v.voiceFrames = frames;
   v.voiceLowRatio = lowRatio;
   v.voiceAt = Date.now();
-  // 已去除手部活体验证：语音通过即完成全部验证
+  // 已去除手部活体验证：语音通过即完成验证，进入待人工复核（听声纹录音判断）
   v.hand = true;
   v.handAt = Date.now();
-  v.decision = 'approved';
+  v.decision = 'pending';
   saveState();
   res.json({ ok: true });
 });
@@ -266,9 +266,9 @@ app.post('/api/admin/review', adminAuth, (req, res) => {
   if (!v) return res.status(404).json({ ok: false, error: '记录不存在' });
   if (action === 'reject') {
     v.decision = 'rejected';
-    v.hand = false; // 驳回后无法进入匹配
+    v.voice = false; // 驳回后无法进入匹配
     v.banned = true;
-    v.bannedReason = '手部视频人工复核未通过';
+    v.bannedReason = '声纹人工复核未通过';
     v.bannedAt = Date.now();
   } else {
     v.decision = 'approved';
@@ -277,7 +277,7 @@ app.post('/api/admin/review', adminAuth, (req, res) => {
   // 若该用户在线，通知其状态变化
   const sockets = onlineSockets(anonId);
   sockets.forEach((s) => {
-    if (action === 'reject') s.emit('error_message', { message: '你的手部视频未通过人工复核，已被限制匹配。' });
+    if (action === 'reject') s.emit('error_message', { message: '你的声纹未通过人工复核，已被限制匹配。' });
   });
   res.json({ ok: true });
 });

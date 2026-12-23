@@ -32,14 +32,14 @@ a{color:var(--accent)}
 <body>
 <div class="wrap">
   <div id="loginBox" class="card login">
-    <h1>后台审核<small>指茉 · 手部视频人工复核</small></h1>
+    <h1>后台审核<small>指茉 · 声纹录音人工复核</small></h1>
     <input type="password" id="pwd" placeholder="管理员密码" autocomplete="current-password">
     <button class="primary" id="loginBtn" style="width:100%">登录</button>
     <p id="loginErr" style="color:var(--warm);font-size:13px"></p>
   </div>
 
   <div id="panel" hidden>
-    <h1>后台审核<small>待复核的手部视频优先显示 · 复核/封禁操作实时生效</small></h1>
+    <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
     <div id="list"></div>
   </div>
@@ -68,16 +68,15 @@ $('refresh').onclick = load;
 async function load() {
   const d = await api('/api/admin/records');
   if (!d.list) { if (d.error === '未授权') { localStorage.removeItem('zhimo_admin_token'); token = ''; location.reload(); } return; }
-  const pending = d.list.filter((r) => r.hand && r.decision === 'pending' && r.video).length;
+  const pending = d.list.filter((r) => r.decision === 'pending').length;
   $('pendingCount').textContent = pending;
   $('list').innerHTML = '';
   for (const r of d.list) {
     const el = document.createElement('div');
-    el.className = 'rec' + (r.hand && r.decision === 'pending' && r.video ? ' pending' : '');
+    el.className = 'rec' + (r.decision === 'pending' ? ' pending' : '');
     const badges = [
       r.voice ? `<span class="badge ok">语音 ✓ ${r.voiceF0 ? '· ' + r.voiceF0 + 'Hz' : ''}</span>` : '<span class="badge no">语音 ✗</span>',
-      r.hand ? '<span class="badge ok">手部活体 ✓</span>' : '<span class="badge no">手部活体 ✗</span>',
-      r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待定'}</span>` : '<span class="badge">未复核</span>',
+      r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待复核'}</span>` : '<span class="badge">未复核</span>',
       r.isTest ? '<span class="badge warn">测试号</span>' : '',
       r.banned ? '<span class="badge no">已封禁</span>' : '',
       r.reports > 0 ? `<span class="badge warn">举报 ${r.reports}</span>` : '',
@@ -88,10 +87,8 @@ async function load() {
       ${r.voiceF0 ? `<div class="meta">声纹基频 ${r.voiceF0}Hz · 有效帧 ${r.voiceFrames || '—'} · 低音帧占比 ${r.voiceLowRatio != null ? Math.round(r.voiceLowRatio * 100) + '%' : '—'}（女声线 ≥165Hz）</div>` : ''}
       ${r.voiceAudio ? '<audio controls preload="none" data-audio="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
-      ${r.video ? '<video controls preload="metadata" data-file="' + r.video + '"></video>' : '<div class="meta">无手部视频</div>'}
       <div class="actions">
         ${r.voiceAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放语音</button>' : ''}
-        ${r.video ? '<button class="good" data-act="loadvideo" data-file="' + r.video + '">播放视频</button>' : ''}
         ${r.hand && r.decision === 'pending' ? `<button class="primary" data-act="approve" data-id="${r.anonId}">复核通过</button><button class="danger" data-act="reject" data-id="${r.anonId}">复核拒绝</button>` : ''}
         <button class="${r.banned ? 'secondary' : 'danger'}" data-act="ban" data-id="${r.anonId}">${r.banned ? '解除封禁' : '封禁用户'}</button>
       </div>`;
@@ -126,7 +123,7 @@ $('list').addEventListener('click', async (e) => {
   }
   const id = btn.dataset.id;
   if (act === 'approve' || act === 'reject') {
-    if (act === 'reject' && !confirm('确认拒绝该用户的手部视频？将同时封禁该用户。')) return;
+    if (act === 'reject' && !confirm('确认拒绝该用户的声纹？将同时封禁该用户。')) return;
     await api('/api/admin/review', { method: 'POST', body: JSON.stringify({ anonId: id, action: act === 'approve' ? 'approve' : 'reject' }) });
   } else if (act === 'ban') {
     const reason = prompt('封禁原因（可留空）：', '违反社区规则');

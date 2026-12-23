@@ -72,6 +72,7 @@ function yinF0(buf, sampleRate) {
 }
 
 let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
+let pitchPcm = [], voiceSampleRate = 48000;
 
 async function startPitchCapture() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no media');
@@ -96,6 +97,8 @@ async function startPitchCapture() {
   const buf = new Float32Array(analyser.fftSize);
   const byteBuf = new Uint8Array(analyser.fftSize);
   pitchSamples = [];
+  pitchPcm = [];
+  voiceSampleRate = pitchCtx.sampleRate;
   pitchTimer = setInterval(() => {
     // 旧版 iOS Safari 只有 getByteTimeDomainData，做兼容降级
     if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
@@ -103,6 +106,7 @@ async function startPitchCapture() {
       analyser.getByteTimeDomainData(byteBuf);
       for (let i = 0; i < buf.length; i++) buf[i] = (byteBuf[i] - 128) / 128;
     }
+    for (let i = 0; i < buf.length; i++) pitchPcm.push(buf[i]);
     const f0 = yinF0(buf, pitchCtx.sampleRate);
     if (f0) pitchSamples.push(f0);
   }, 40);
@@ -132,10 +136,16 @@ function summarizePitch(samples) {
 }
 
 async function uploadVoiceAudio() {
-  if (!audioChunks.length) return;
-  const blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
+  let blob = null, name = 'voice.webm';
+  if (audioChunks.length) {
+    blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
+  } else if (pitchPcm.length) {
+    blob = encodeWav(pitchPcm, voiceSampleRate);
+    name = 'voice.wav';
+  }
+  if (!blob) return;
   const fd = new FormData();
-  fd.append('audio', blob, 'voice.webm');
+  fd.append('audio', blob, name);
   try { await fetch('/api/verify/voice-audio', { method: 'POST', body: fd }); } catch {}
 }
 
