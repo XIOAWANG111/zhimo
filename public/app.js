@@ -298,7 +298,7 @@ function updatePresence() {
     return;
   }
   const ready = socket && socket.connected && !reconnecting;
-  const online = session && (session.isBot || session.online); // 机器人房间永不算掉线
+  const online = session && session.online;
   $('presence').textContent = !ready ? '本机连接中断，正在重连…' : (online ? '对方在线' : '对方暂时离线，等待重连…');
   $('presence').classList.toggle('away', !ready || !online);
   const can = ready && online;
@@ -390,7 +390,7 @@ function getSocket() {
     ack(true);
   });
   socket.on('ended', (data) => { if (data.roomId === session.roomId) finish(data.reason); });
-  socket.on('presence', (data) => { if (session && !session.isBot && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
+  socket.on('presence', (data) => { if (session && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
   socket.on('error_message', (data) => {
     finish();
     if (data && data.code === 'gate') {
@@ -837,7 +837,7 @@ $('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('�
 
 function canSend() {
   if (groupMode) return socket && socket.connected;
-  return matched && socket && socket.connected && !reconnecting && session && (session.isBot || session.online);
+  return matched && socket && socket.connected && !reconnecting && session && session.online;
 }
 function send() {
   const text = $('message').value.trim();
