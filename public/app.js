@@ -214,6 +214,13 @@ $('voiceRetry').onclick = voiceRecognize;
 // ==================== 流程编排 ====================
 function showStep(id) {
   ['stepVoice', 'stepHand', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  const order = ['stepVoice', 'stepHand', 'stepDone'];
+  const idx = order.indexOf(id);
+  document.querySelectorAll('#gateSteps .step-pill').forEach((p) => {
+    const i = order.indexOf(p.dataset.step);
+    p.classList.toggle('active', i === idx);
+    p.classList.toggle('done', i < idx);
+  });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -292,12 +299,15 @@ function updatePresence() {
   const ready = socket && socket.connected && !reconnecting;
   $('presence').textContent = !ready ? '本机连接中断，正在重连…' : (session && session.online ? '对方在线' : '对方暂时离线，等待重连…');
   $('presence').classList.toggle('away', !ready || !(session && session.online));
-  $('send').disabled = !ready || !(session && session.online);
+  const can = ready && session && session.online;
+  $('send').disabled = !can;
+  $('voiceBtn').disabled = !can;
   $('next').disabled = $('block').disabled = !ready;
 }
 
 function finish(reason) {
   clearTimeout(watchdog); clearTimeout(retryLimit);
+  stopVoiceRecord();
   session = null; matched = queued = reconnecting = false;
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
@@ -341,13 +351,20 @@ function getSocket() {
     if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
     session = data; queued = false; matched = true; reconnecting = false; stopWaitTimer();
     $('nickname').textContent = data.peerNickname || '匿名用户';
+    $('chatScope').textContent = data.scope || '匿名夜话';
+    $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
     $('messages').replaceChildren(); $('message').value = '';
-    addMessage('系统', data.scope, false);
+    addMessage('系统', data.scope, false, true);
     show('chat'); updatePresence();
   });
   socket.on('message', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
     addMessage(data.nickname, data.text, false);
+    ack(true);
+  });
+  socket.on('voice', (data, ack) => {
+    if (!matched || session.roomId !== data.roomId) return ack(false);
+    addVoice(data.data, data.nickname, data.duration, false);
     ack(true);
   });
   socket.on('photo', (data, ack) => {
@@ -373,23 +390,93 @@ function begin(next = false) {
 $('start').onclick = () => begin();
 $('cancel').onclick = () => { finish(); if (socket) socket.disconnect(); };
 
-function addMessage(nickname, text, me) {
+function addMessage(nickname, text, me, sys) {
   const b = document.createElement('div');
-  b.className = 'bubble' + (me ? ' me' : '');
-  b.textContent = me ? text : (nickname + '：' + text);
+  b.className = 'bubble' + (sys ? ' sys' : (me ? ' me' : ''));
+  b.textContent = sys ? text : (me ? text : (nickname + '：' + text));
   $('messages').append(b);
   b.scrollIntoView({ block: 'end' });
   return b;
 }
-function addPhoto(data, nickname) {
+function addVoice(data, nickname, duration, me) {
   const b = document.createElement('div');
-  b.className = 'bubble';
-  const img = document.createElement('img');
-  img.src = data; img.style.cssText = 'max-width:220px;border-radius:8px;display:block';
-  b.append(document.createTextNode(nickname + '：'), img);
+  b.className = 'bubble voice-msg' + (me ? ' me' : '');
+  if (!me) {
+    const label = document.createElement('div');
+    label.className = 'vlabel';
+    label.textContent = nickname + ' 发来一段语音';
+    b.append(label);
+  }
+  const audio = document.createElement('audio');
+  audio.controls = true;
+  audio.src = data;
+  b.append(audio);
   $('messages').append(b);
   b.scrollIntoView({ block: 'end' });
+  return b;
 }
+
+// ---------- 18+ 语音消息录制 ----------
+let voiceRec = null, voiceChunks = [], voiceStartedAt = 0, voiceStream = null;
+const VOICE_MAX_SEC = 60;
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = reject;
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function toggleVoiceRecord() {
+  if (voiceRec && voiceRec.state === 'recording') { stopVoiceRecord(true); return; }
+  if (!canSend()) return;
+  try {
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    voiceRec = mime ? new MediaRecorder(voiceStream, { mimeType: mime }) : new MediaRecorder(voiceStream);
+    voiceChunks = [];
+    voiceRec.ondataavailable = (e) => { if (e.data && e.data.size) voiceChunks.push(e.data); };
+    voiceRec.onstop = sendVoice;
+    voiceRec.start();
+    voiceStartedAt = Date.now();
+    $('voiceBtn').classList.add('recording');
+    $('voiceTip').classList.remove('hidden');
+    setTimeout(() => { if (voiceRec && voiceRec.state === 'recording') stopVoiceRecord(true); }, VOICE_MAX_SEC * 1000);
+  } catch {
+    modal('无法录音', '请允许麦克风权限后重试。');
+  }
+}
+
+function stopVoiceRecord(send = false) {
+  if (voiceRec && voiceRec.state === 'recording') {
+    if (!send) { voiceRec.onstop = null; voiceChunks = []; }
+    voiceRec.stop();
+  }
+  if (voiceStream) { voiceStream.getTracks().forEach((t) => t.stop()); voiceStream = null; }
+  voiceRec = null;
+  $('voiceBtn').classList.remove('recording');
+  $('voiceTip').classList.add('hidden');
+}
+
+async function sendVoice() {
+  const duration = Math.max(1, Math.round((Date.now() - voiceStartedAt) / 1000));
+  const type = voiceChunks[0] && voiceChunks[0].type || 'audio/webm';
+  const data = await blobToDataURL(new Blob(voiceChunks, { type }));
+  voiceChunks = [];
+  if (!session || !matched) return;
+  const roomId = session.roomId;
+  const bubble = addVoice(data, '我', duration, true);
+  const status = document.createElement('small');
+  status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
+  socket.timeout(12000).emit('chat_voice', { roomId, data, duration }, (err, result) => {
+    if (roomId !== session.roomId) return;
+    if (!err && result && result.ok) status.remove();
+    else status.textContent = (result && result.message) || '未送达，请检查连接。';
+  });
+}
+$('voiceBtn').onclick = toggleVoiceRecord;
 
 function canSend() { return matched && socket && socket.connected && !reconnecting && session && session.online; }
 function send() {

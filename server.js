@@ -344,13 +344,15 @@ function tryMatch(socket) {
   const bNick = randomNickname();
   const scope = { normal: '普通聊天，不希望涉及成人话题', random: '随缘聊天，成人话题需双方同意', adult: '成人话题（18+）' }[me.topic];
 
-  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, createdAt: Date.now() };
+  // 18+ 房间（任一方选择成人话题）才开放语音消息
+  const voiceEnabled = me.topic === 'adult' || other.topic === 'adult';
+  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now() };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
 
-  socket.emit('matched', { roomId, token, peerNickname: bNick, scope });
-  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope });
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, voiceEnabled });
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope, voiceEnabled });
 }
 
 function leaveRoom(socketId, notify = true) {
@@ -434,6 +436,23 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true });
   });
 
+  // 语音消息（仅 18+ 房间开放）
+  socket.on('chat_voice', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '会话不存在' });
+    if (!room.voiceEnabled) return ack && ack({ ok: false, message: '仅 18+ 话题可发送语音' });
+    const audio = data && data.data;
+    const duration = Number(data && data.duration) || 0;
+    if (typeof audio !== 'string' || !audio.startsWith('data:audio/') || audio.length > 3 * 1024 * 1024) {
+      return ack && ack({ ok: false, message: '语音过大或格式错误' });
+    }
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    if (peer) peer.emit('voice', { roomId: socketToRoom.get(socket.id), nickname, data: audio, duration });
+    ack && ack({ ok: true });
+  });
+
   socket.on('end_chat', (data) => {
     leaveRoom(socket.id, true);
   });
@@ -471,7 +490,7 @@ io.on('connection', (socket) => {
     const peer = io.sockets.sockets.get(peerId);
     const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
     const scope = { normal: '普通聊天', random: '随缘聊天', adult: '成人话题（18+）' }[room.topic] || '随缘聊天';
-    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, online: !!peer });
+    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, voiceEnabled: !!room.voiceEnabled, online: !!peer });
     if (peer) peer.emit('presence', { roomId, online: true });
   });
 
