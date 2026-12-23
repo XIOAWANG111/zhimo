@@ -13,11 +13,16 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
-// 后台审核密码：部署时务必通过环境变量覆盖（Render 环境变量 ADMIN_PASSWORD）
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'change-me-123456';
+// 后台审核密码 / 测试口令：优先用环境变量；若仍是初版占位值 123456 或未设置，则回退到本地默认。
+// 这样以后在 Render 改成强密码可正常生效，不会被锁死。
+function pickEnv(key, fallback) {
+  const v = process.env[key];
+  return (!v || v === '123456') ? fallback : v;
+}
+const ADMIN_PASSWORD = pickEnv('ADMIN_PASSWORD', 'change-me-123456');
 const REPORT_AUTOBAN = Number(process.env.REPORT_AUTOBAN || 3); // 被举报达到该次数自动暂停匹配
 // 测试口令：输入后跳过语音/手部验证，仅用于测试聊天功能。设为空字符串可关闭测试入口。
-const TEST_CODE = process.env.TEST_CODE !== undefined ? process.env.TEST_CODE : 'zhimo-test-2026';
+const TEST_CODE = pickEnv('TEST_CODE', 'zhimo-test-2026');
 
 const DATA_DIR = path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');

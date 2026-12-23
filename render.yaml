@@ -7,8 +7,8 @@ services:
     startCommand: node server.js
     envVars:
       - key: ADMIN_PASSWORD
-        sync: false
+        value: change-me-123456
       - key: TEST_CODE
-        sync: false
+        value: zhimo-test-2026
       - key: REPORT_AUTOBAN
         value: "3"
