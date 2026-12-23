@@ -433,7 +433,7 @@ function matchBot(socket) {
     if (socket.connected && socketToRoom.get(socket.id) === roomId) {
       socket.emit('message', { roomId, nickname: bNick, text: botGreeting(me.topic) });
     }
-  }, 1200);
+  }, 800);
 }
 
 function scheduleBot(socket) {
@@ -448,7 +448,7 @@ function clearBotTimer(socketId) {
 // 机器人回复（延迟模拟打字）
 function botRespond(socket, room, text) {
   const reply = botReply(text, room.topic);
-  const delay = 1200 + Math.random() * 1800;
+  const delay = 700 + Math.random() * 1100;
   const roomId = socketToRoom.get(socket.id);
   setTimeout(() => {
     if (!socket.connected) return;

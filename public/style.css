@@ -165,6 +165,11 @@ button,input{font:inherit}button{cursor:pointer}
 .chatbar input{flex:1;min-width:0}
 .voice-btn{width:46px;height:46px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
   background:var(--glass);color:var(--ink);font-size:19px;display:grid;place-items:center}
+.photo-btn{width:46px;height:46px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
+  background:var(--glass);color:var(--ink);font-size:19px;display:grid;place-items:center}
+.photo-btn:hover{border-color:var(--mint)}
+.chat-photo{max-width:100%;max-height:220px;border-radius:12px;display:block;margin-top:2px}
+.photo-msg .vlabel{font-size:11px;opacity:.8;margin-bottom:2px}
 .voice-btn.recording{background:rgba(229,137,147,.2);border-color:var(--danger);color:var(--danger);animation:pulse 1.2s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(229,137,147,.12)}}
 .voice-tip{font-size:12px;color:var(--danger);text-align:center;margin:8px 0 0}

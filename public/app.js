@@ -322,6 +322,7 @@ function watch() {
   clearTimeout(watchdog);
   watchdog = setTimeout(() => {
     if (matched || queued) {
+      if (session && session.isBot) return; // 机器人房间不会断线，跳过 20 秒误判
       if (!reconnecting) { reconnecting = true; clearTimeout(watchdog); retryLimit = setTimeout(() => { finish(); socket.disconnect(); modal('连接已断开', '无法恢复，请重新匹配。'); }, 35000); }
       if (matched) updatePresence();
       else $('statusText').textContent = '连接中断，正在重新连接…';
@@ -355,30 +356,34 @@ function getSocket() {
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
-    session = data; queued = false; matched = true; reconnecting = false; stopWaitTimer();
+    session = data; session.online = true; queued = false; matched = true; reconnecting = false; stopWaitTimer();
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
     $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
-    $('report').disabled = !!data.isBot;
     $('messages').replaceChildren(); $('message').value = '';
     addMessage('系统', data.scope, false, true);
-    if (data.isBot) addMessage('系统', '暂无真人用户在线，已接入智能陪聊「' + (data.peerNickname || '她') + '」，可先体验聊天。', false, true);
     showIcebreaker();
-    show('chat'); updatePresence();
+    show('chat'); updatePresence(); watch();
   });
   socket.on('message', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
     addMessage(data.nickname, data.text, false);
+    if (session) { session.online = true; updatePresence(); }
+    watch();
     ack(true);
   });
   socket.on('voice', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
     addVoice(data.data, data.nickname, data.duration, false);
+    if (session) { session.online = true; updatePresence(); }
+    watch();
     ack(true);
   });
   socket.on('photo', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
     addPhoto(data.data, data.nickname);
+    if (session) { session.online = true; updatePresence(); }
+    watch();
     ack(true);
   });
   socket.on('ended', (data) => { if (data.roomId === session.roomId) finish(data.reason); });
@@ -420,6 +425,23 @@ function addVoice(data, nickname, duration, me) {
   audio.controls = true;
   audio.src = data;
   b.append(audio);
+  $('messages').append(b);
+  b.scrollIntoView({ block: 'end' });
+  return b;
+}
+function addPhoto(data, nickname, me) {
+  const b = document.createElement('div');
+  b.className = 'bubble photo-msg' + (me ? ' me' : '');
+  if (!me) {
+    const label = document.createElement('div');
+    label.className = 'vlabel';
+    label.textContent = nickname + ' 发来一张照片';
+    b.append(label);
+  }
+  const img = document.createElement('img');
+  img.src = data;
+  img.className = 'chat-photo';
+  b.append(img);
   $('messages').append(b);
   b.scrollIntoView({ block: 'end' });
   return b;
@@ -486,6 +508,35 @@ async function sendVoice() {
   });
 }
 $('voiceBtn').onclick = toggleVoiceRecord;
+
+// ---------- 照片消息 ----------
+const photoInput = document.createElement('input');
+photoInput.type = 'file';
+photoInput.accept = 'image/*';
+photoInput.style.display = 'none';
+document.body.appendChild(photoInput);
+photoInput.onchange = () => {
+  const file = photoInput.files && photoInput.files[0];
+  if (!file) return;
+  if (file.size > 1.5 * 1024 * 1024) { modal('照片过大', '请选择 1.5MB 以内的图片。'); return; }
+  const fr = new FileReader();
+  fr.onload = () => {
+    const data = fr.result;
+    if (!canSend()) return;
+    const roomId = session.roomId;
+    const bubble = addPhoto(data, '我', true);
+    const status = document.createElement('small');
+    status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
+    socket.timeout(12000).emit('chat_photo', { roomId, data }, (err, result) => {
+      if (roomId !== session.roomId) return;
+      if (!err && result && result.ok) status.remove();
+      else status.textContent = (result && result.message) || '未送达，请检查连接。';
+    });
+  };
+  fr.readAsDataURL(file);
+  photoInput.value = '';
+};
+$('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('提示', '对方暂时离线，请稍后再试。'); };
 
 function canSend() { return matched && socket && socket.connected && !reconnecting && session && session.online; }
 function send() {
