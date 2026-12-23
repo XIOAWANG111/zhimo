@@ -30,6 +30,12 @@ button,input{font:inherit}button{cursor:pointer}
 .brand-text small{display:block;font-size:9px;color:var(--dim);font-weight:500;letter-spacing:2px;font-family:-apple-system,sans-serif}
 .pill{border:1px solid var(--line);border-radius:99px;padding:5px 12px;color:var(--muted);font-size:11px;
   background:var(--glass);backdrop-filter:blur(10px)}
+.top-right{display:flex;align-items:center;gap:8px}
+.online-pill{color:var(--mint2)}
+.online-pill b{color:var(--mint);font-weight:800}
+.share-btn{border:1px solid var(--line);border-radius:99px;padding:5px 13px;color:var(--ink);font-size:12px;
+  background:var(--glass);backdrop-filter:blur(10px);white-space:nowrap}
+.share-btn:hover{border-color:var(--mint);color:var(--mint2)}
 
 /* 步骤条 */
 .steps{display:flex;align-items:center;gap:6px;margin:0 0 20px}
@@ -149,6 +155,12 @@ button,input{font:inherit}button{cursor:pointer}
 #messages .bubble.sys{background:rgba(217,138,160,.1);border-color:rgba(217,138,160,.25);
   color:var(--rose);align-self:center;font-size:12px;text-align:center;border-radius:99px;padding:6px 14px}
 .delivery{display:block;font-size:10px;opacity:.7;margin-top:4px}
+.icebreaker{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 12px;
+  background:rgba(127,209,180,.07);border:1px dashed rgba(127,209,180,.28);border-radius:12px}
+.ib-label{font-size:11px;color:var(--mint);white-space:nowrap;flex:none}
+.ib-text{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--mint2);
+  font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;cursor:pointer}
+.ib-text:hover{text-decoration:underline}
 .chatbar{display:flex;gap:8px;margin-top:10px;align-items:center}
 .chatbar input{flex:1;min-width:0}
 .voice-btn{width:46px;height:46px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
@@ -174,5 +186,10 @@ button,input{font:inherit}button{cursor:pointer}
 .modal>div{background:linear-gradient(160deg,#16222a,#111a20);border:1px solid var(--line);border-radius:18px;
   padding:24px;max-width:380px;width:100%;text-align:center;box-shadow:var(--shadow)}
 .modal h3{margin:0 0 10px;font-family:"STSong",serif}.modal p{color:var(--muted);font-size:14px;margin:0 0 18px}.modal button{width:100%}
+.share-desc{color:var(--muted);font-size:13px;margin:0 0 16px}
+.share-btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.share-item{border:1px solid var(--line);border-radius:12px;padding:12px 10px;background:var(--glass);
+  color:var(--ink);font-size:13.5px;font-weight:600}
+.share-item:hover{border-color:var(--mint);color:var(--mint2)}
 
 @media(max-width:520px){.wrap{padding:16px 12px 44px}.card{padding:17px}.voice-script{font-size:14.5px}#messages{height:min(46vh,360px)}}

@@ -235,6 +235,8 @@ window.handVerified = async function () {
 $('enterBtn').onclick = () => {
   $('gate').classList.add('hidden');
   $('main').classList.remove('hidden');
+  const s = getSocket();
+  if (!s.connected) s.connect();
   window.scrollTo({ top: 0 });
 };
 
@@ -346,6 +348,10 @@ function getSocket() {
   });
   socket.on('connect_error', () => watch());
   socket.on('disconnect', (reason) => { if (reason === 'io server disconnect' && (queued || matched)) finish('连接已断开，请重新匹配。'); });
+  socket.on('online_count', (data) => {
+    const el = $('onlineCount');
+    if (el && data && typeof data.online === 'number') el.textContent = data.online;
+  });
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
@@ -353,8 +359,11 @@ function getSocket() {
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
     $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
+    $('report').disabled = !!data.isBot;
     $('messages').replaceChildren(); $('message').value = '';
     addMessage('系统', data.scope, false, true);
+    if (data.isBot) addMessage('系统', '暂无真人用户在线，已接入智能陪聊「' + (data.peerNickname || '她') + '」，可先体验聊天。', false, true);
+    showIcebreaker();
     show('chat'); updatePresence();
   });
   socket.on('message', (data, ack) => {
@@ -520,3 +529,56 @@ $('report').onclick = () => {
 $('block').onclick = () => { if (socket.connected && session && !reconnecting) { socket.emit('block_user', { roomId: session.roomId }); finish('你已拉黑对方并结束聊天。'); } };
 
 window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });
+
+// ==================== 破冰话题（参考匿名聊天站） ====================
+const ICEBREAKERS = [
+  '最近有什么让你开心的小事吗？',
+  '你喜欢什么样的天气？',
+  '如果现在能去任何地方，你想去哪儿？',
+  '最近单曲循环的歌是什么？',
+  '深夜的时候，你最容易想起什么？',
+  '有没有一直想做但还没做的事？',
+  '你是个怎样的人呀？',
+  '今天过得怎么样？',
+];
+function showIcebreaker() {
+  const el = $('ibText');
+  if (!el) return;
+  el.textContent = ICEBREAKERS[Math.floor(Math.random() * ICEBREAKERS.length)];
+  $('icebreaker').classList.remove('hidden');
+}
+$('ibText').onclick = () => {
+  $('message').value = $('ibText').textContent;
+  $('message').focus();
+};
+
+// ==================== 分享本站 ====================
+const SHARE_TEXT = '指茉 · 匿名遇见同频的她｜深夜来一场只属于成年女性的匿名夜话';
+const shareUrl = () => location.origin + '/';
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); modal('已复制', '链接和文案已复制，去粘贴分享吧。'); }
+  catch { modal('复制失败', '请手动复制：' + text); }
+  document.body.removeChild(ta);
+}
+function copyShare() {
+  const text = SHARE_TEXT + ' ' + shareUrl();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => modal('已复制', '链接和文案已复制，去粘贴分享吧。'), () => fallbackCopy(text));
+  } else fallbackCopy(text);
+}
+function showShare() {
+  if (navigator.share) {
+    navigator.share({ title: '指茉 · 匿名夜话', text: SHARE_TEXT, url: shareUrl() }).catch(() => {});
+    return;
+  }
+  $('shareModal').classList.remove('hidden');
+}
+document.querySelectorAll('.share-btn').forEach((b) => { b.onclick = showShare; });
+$('shareCopy').onclick = copyShare;
+$('shareX').onclick = () => window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
+$('shareWeibo').onclick = () => window.open('https://service.weibo.com/share/share.php?title=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
+$('shareQzone').onclick = () => window.open('https://sns.qzone.qq.com/cgi-bin/qzshare/cgi_qzshare_onekey?title=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
+$('shareClose').onclick = () => $('shareModal').classList.add('hidden');

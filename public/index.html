@@ -14,7 +14,10 @@
 <main class="wrap" id="gate">
   <header class="top">
     <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
-    <span class="pill">18+ · 女性专属</span>
+    <div class="top-right">
+      <span class="pill">18+ 女性专属</span>
+      <button class="share-btn" title="分享本站" aria-label="分享本站">分享</button>
+    </div>
   </header>
 
   <nav class="steps" id="gateSteps">
@@ -92,7 +95,10 @@
 <main class="wrap hidden" id="main">
   <header class="top">
     <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
-    <span class="pill">18+ · 女性专属</span>
+    <div class="top-right">
+      <span class="pill online-pill">🌙 在线 <b id="onlineCount">…</b> 人</span>
+      <button class="share-btn" title="分享本站" aria-label="分享本站">分享</button>
+    </div>
   </header>
 
   <section class="hero compact">
@@ -149,6 +155,10 @@
       <span class="chat-scope" id="chatScope">匿名夜话</span>
     </div>
     <div class="chatbox" id="messages" aria-live="polite"></div>
+    <div class="icebreaker" id="icebreaker">
+      <span class="ib-label">💡 试试这样开场</span>
+      <button class="ib-text" id="ibText" title="点击填入输入框">…</button>
+    </div>
     <div class="chatbar">
       <button class="voice-btn hidden" id="voiceBtn" title="按住或点击录制语音" aria-label="发送语音">🎙</button>
       <input class="control" id="message" maxlength="1000" enterkeyhint="send" placeholder="输入消息…" aria-label="输入消息">
@@ -168,6 +178,20 @@
 
 <div class="modal hidden" id="modal">
   <div><h3 id="modalTitle">提示</h3><p id="modalText"></p><button class="primary" id="modalClose">我知道了</button></div>
+</div>
+
+<div class="modal hidden" id="shareModal">
+  <div class="share-box">
+    <h3>分享指茉</h3>
+    <p class="share-desc">把这片只属于成年女性的匿名夜话，分享给想遇见的人。</p>
+    <div class="share-btns">
+      <button class="share-item" id="shareCopy">🔗 复制链接</button>
+      <button class="share-item" id="shareX">𝕏 分享到 X</button>
+      <button class="share-item" id="shareWeibo">分享到微博</button>
+      <button class="share-item" id="shareQzone">分享到 QQ 空间</button>
+    </div>
+    <button class="primary" id="shareClose">关闭</button>
+  </div>
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
