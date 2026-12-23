@@ -575,8 +575,10 @@ $('photoViewer').onclick = (e) => { if (e.target === $('photoViewer') || e.targe
 let voiceRec = null, voiceChunks = [], voiceStartedAt = 0, voiceStream = null;
 let wavCtx = null, wavProc = null, wavPcm = [], wavGain = null;
 let voiceStarting = false, voicePendingStop = false, voiceLevelCtx = null, voicePeak = 0;
+let voiceInitWatchdog = null;
 const VOICE_MAX_SEC = 60;
 const MIC_TIMEOUT_MS = 8000;
+const INIT_TIMEOUT_MS = 3000;
 
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {
@@ -656,8 +658,16 @@ async function startVoiceRecord() {
   voiceStartedAt = Date.now();
   $('voiceBtn').classList.add('recording');
   $('voiceTip').classList.remove('hidden');
-  $('voiceTip').textContent = '正在录音… 松开 🎙 发送';
+  $('voiceTip').textContent = '正在录音… 再点一下 🎙 结束发送';
   const autoStop = setTimeout(() => { if (voiceRec || wavProc) stopVoiceRecord(true); }, VOICE_MAX_SEC * 1000);
+  // 初始化看门狗：3 秒内必须进入录音态（voiceRec 或 wavProc 建立），否则复位并提示，防 resume/初始化卡死
+  clearTimeout(voiceInitWatchdog);
+  voiceInitWatchdog = setTimeout(() => {
+    if (!voiceRec && !wavProc) {
+      stopVoiceRecord(false);
+      modal('无法录音', '录音初始化超时，这个浏览器可能不支持网页录音。请点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 再试。');
+    }
+  }, INIT_TIMEOUT_MS);
 
   // 音量监测（判断是不是采到了静音，安卓部分浏览器会录出全静音）
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -688,14 +698,15 @@ async function startVoiceRecord() {
       voiceChunks = [];
       voiceRec.ondataavailable = (e) => { if (e.data && e.data.size) voiceChunks.push(e.data); };
       voiceRec.onstop = () => { clearTimeout(autoStop); sendVoice(); };
-      voiceRec.start();
+      voiceRec.start(1000); // 每 1s 收集一次，保证 ondataavailable 持续触发
+      clearTimeout(voiceInitWatchdog);
       return;
     } catch { voiceRec = null; }
   }
   // WAV 降级（无需 MediaRecorder）：必须 resume AudioContext，否则采到全静音
   try {
     wavCtx = new AC();
-    if (wavCtx.state === 'suspended') await wavCtx.resume();
+    if (wavCtx.state === 'suspended') await withTimeout(wavCtx.resume(), INIT_TIMEOUT_MS);
     const src = wavCtx.createMediaStreamSource(stream);
     wavProc = wavCtx.createScriptProcessor(4096, 1, 1);
     wavGain = wavCtx.createGain(); wavGain.gain.value = 0; // 静音输出，避免回声/外放
@@ -706,10 +717,12 @@ async function startVoiceRecord() {
       for (let i = 0; i < d.length; i += step) wavPcm.push(d[i]);
     };
     src.connect(wavProc); wavProc.connect(wavGain); wavGain.connect(wavCtx.destination);
+    clearTimeout(voiceInitWatchdog);
     // 若 resume 期间用户已松手，立即停
     if (voicePendingStop) { voicePendingStop = false; stopVoiceRecord(true); }
   } catch {
     clearTimeout(autoStop);
+    clearTimeout(voiceInitWatchdog);
     stopVoiceRecord(false);
     modal('无法录音', '该浏览器无法采集音频，请点右上角「···」→「在浏览器打开」，用 Edge / Chrome / Safari 后重试。');
   }
@@ -779,34 +792,15 @@ function sendVoiceData(data, duration) {
     else status.textContent = (result && result.message) || '未送达，请检查连接。';
   });
 }
-// 按住说话：按下开始录音，松开发送（兼容 pointer / touch / mouse，适配各类 WebView）
-let voiceDownAt = 0;
-function voicePressStart(e) {
-  if (voiceDownAt) return; // 防止 pointer 与 touch 双触发
-  if (e && e.cancelable) e.preventDefault();
-  voiceDownAt = Date.now();
+// 点击式录音：点一下开始（首次会弹授权，授权后自动开始），再点一下结束并发送。
+// 不用"按住说话"，因为首次授权弹窗会让按住→松开的时序失效，导致录不上。
+function toggleVoiceRecord() {
+  if (voiceRec && voiceRec.state === 'recording') { stopVoiceRecord(true); return; }
+  if (wavProc) { stopVoiceRecord(true); return; }
   startVoiceRecord();
 }
-function voicePressEnd() {
-  if (!voiceDownAt) return;
-  voiceDownAt = 0;
-  // 录音太短（<400ms）视为误触，取消不发送
-  if (voiceStartedAt && Date.now() - voiceStartedAt < 400) { stopVoiceRecord(false); return; }
-  stopVoiceRecord(true);
-}
-function voicePressCancel() { voiceDownAt = 0; stopVoiceRecord(false); }
 const vb = $('voiceBtn');
-if (window.PointerEvent) {
-  vb.addEventListener('pointerdown', voicePressStart);
-  vb.addEventListener('pointerup', voicePressEnd);
-  vb.addEventListener('pointercancel', voicePressCancel);
-} else {
-  vb.addEventListener('touchstart', voicePressStart, { passive: false });
-  vb.addEventListener('touchend', voicePressEnd);
-  vb.addEventListener('touchcancel', voicePressCancel);
-  vb.addEventListener('mousedown', voicePressStart);
-  vb.addEventListener('mouseup', voicePressEnd);
-}
+vb.addEventListener('click', toggleVoiceRecord);
 
 // ---------- 照片消息 ----------
 const photoInput = document.createElement('input');
