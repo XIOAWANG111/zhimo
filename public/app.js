@@ -320,12 +320,10 @@ function finish(reason) {
 
 function watch() {
   clearTimeout(watchdog);
+  // 仅用于排队等待时的提示；真正的断线交给 socket.io 的 disconnect/重连机制处理
   watchdog = setTimeout(() => {
-    if (matched || queued) {
-      if (session && session.isBot) return; // 机器人房间不会断线，跳过 20 秒误判
-      if (!reconnecting) { reconnecting = true; clearTimeout(watchdog); retryLimit = setTimeout(() => { finish(); socket.disconnect(); modal('连接已断开', '无法恢复，请重新匹配。'); }, 35000); }
-      if (matched) updatePresence();
-      else $('statusText').textContent = '连接中断，正在重新连接…';
+    if (queued && !matched) {
+      $('statusText').textContent = '连接可能不稳，请稍候…';
     }
   }, 20000);
 }
@@ -381,7 +379,7 @@ function getSocket() {
   });
   socket.on('photo', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
-    addPhoto(data.data, data.nickname);
+    addPhoto(data.data, data.nickname, false, data.ttl);
     if (session) { session.online = true; updatePresence(); }
     watch();
     ack(true);
@@ -429,13 +427,13 @@ function addVoice(data, nickname, duration, me) {
   b.scrollIntoView({ block: 'end' });
   return b;
 }
-function addPhoto(data, nickname, me) {
+function addPhoto(data, nickname, me, ttl) {
   const b = document.createElement('div');
   b.className = 'bubble photo-msg' + (me ? ' me' : '');
   if (!me) {
     const label = document.createElement('div');
     label.className = 'vlabel';
-    label.textContent = nickname + ' 发来一张照片';
+    label.textContent = nickname + ' 发来一张照片（10 秒后焚毁）';
     b.append(label);
   }
   const img = document.createElement('img');
@@ -444,7 +442,29 @@ function addPhoto(data, nickname, me) {
   b.append(img);
   $('messages').append(b);
   b.scrollIntoView({ block: 'end' });
+  if (ttl > 0) burnPhoto(img, b, ttl);
   return b;
+}
+
+// 阅后即焚：倒计时 ttl 秒后模糊并销毁照片
+function burnPhoto(img, bubble, ttl) {
+  const badge = document.createElement('span');
+  badge.className = 'burn-badge';
+  let left = ttl;
+  badge.textContent = left + 's';
+  bubble.style.position = 'relative';
+  bubble.append(badge);
+  const timer = setInterval(() => {
+    left--;
+    if (left <= 0) {
+      clearInterval(timer);
+      img.classList.add('burned');
+      img.removeAttribute('src');
+      badge.textContent = '🕯 已焚毁';
+    } else {
+      badge.textContent = left + 's';
+    }
+  }, 1000);
 }
 
 // ---------- 18+ 语音消息录制 ----------
@@ -524,7 +544,7 @@ photoInput.onchange = () => {
     const data = fr.result;
     if (!canSend()) return;
     const roomId = session.roomId;
-    const bubble = addPhoto(data, '我', true);
+    const bubble = addPhoto(data, '我', true, 10);
     const status = document.createElement('small');
     status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
     socket.timeout(12000).emit('chat_photo', { roomId, data }, (err, result) => {

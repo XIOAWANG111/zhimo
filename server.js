@@ -357,8 +357,8 @@ function tryMatch(socket) {
   const bNick = randomNickname();
   const scope = { normal: '普通聊天，不希望涉及成人话题', random: '随缘聊天，成人话题需双方同意', adult: '成人话题（18+）' }[me.topic];
 
-  // 18+ 房间（任一方选择成人话题）才开放语音消息
-  const voiceEnabled = me.topic === 'adult' || other.topic === 'adult';
+  // 语音消息对所有房间开放
+  const voiceEnabled = true;
   const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now() };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
@@ -378,31 +378,89 @@ function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 // 机器人回复库（规则 + 随机，模拟温柔女性网友，得体不露骨）
 const BOT_REPLIES = {
   greet: ['嗨～你来啦 🌙', '在呢，刚忙完躺下，你呢？', '你好呀，今晚想聊点什么？', '哈喽～第一次来这个站吗？', 'hi，我正想找人说话呢', '晚上好呀，这个点还没睡呢'],
+  bot: ['哈哈我当然是真人呀，怎么会是机器人', '你见过这么会聊天的机器人吗～', '我是真人啦，只是用了匿名昵称', '放心，是个活人，不然谁陪你熬夜呀'],
+  gender: ['当然是女生呀，不然怎么进得来这个站', '我是女生呀，你呢？', '这个站不都是女生吗哈哈'],
   where: ['我在南方的城市，你呢？', '坐标就不细说啦，反正是个爱下雨的地方～', '我在二线城市，普普通通的生活', '我们可能隔得挺远的，但不妨碍聊天呀'],
   age: ['我呀，二十出头，你呢？', '反正是能进这个站的年纪啦哈哈', '快 30 了，单身，所以来这儿逛逛', '你猜猜看？猜对了有奖励'],
+  body: ['身高体重嘛……保密，反正不矮也不胖哈哈', '长相就见仁见智啦，我觉得自己还行', '比起外表，我更在意聊不聊得来'],
+  zodiac: ['我狮子座，你呢？', '你猜我什么星座？猜对告诉你', '我不太信星座，不过挺好玩'],
   love: ['单身，一个人久了偶尔会想找人说话', '感情这事儿随缘吧，你呢？', '谈过，现在一个人，觉得这样也挺自在', '我不急，想等一个真正懂我的人'],
+  type: ['我喜欢温柔、真诚的人，不要太会来事', '聊得来最重要，别的都是加分项', '我喜欢有分寸感的人，你呢？'],
+  ex: ['过去的事就让它过去啦，向前看～', '不想提前任，聊点开心的吧', '分开说明不合适，现在一个人挺好'],
   hobby: ['喜欢听歌、看电影，最近在追一部老剧', '周末喜欢窝在家里，偶尔出门走走', '我喜欢做饭，最近在学烘焙～', '平时画画、拍照，记录生活的小瞬间', '爱运动，也爱躺着，很矛盾吧哈哈'],
-  name: ['名字不重要啦，匿名聊天不就是为了这个嘛', '就叫我现在的昵称好啦', '你叫我「她」就行啦'],
   work: ['普通上班族，朝九晚五', '还在读书，最近有点忙', '做设计相关的工作，你呢？', '刚下班，累得只想躺着'],
+  food: ['刚吃过啦，你呢，吃了吗？', '还没吃，突然有点饿，你推荐点什么？', '随便对付了一口，晚上不想吃太撑'],
+  sleep: ['还没呢，夜猫子体质哈哈', '快了，聊会儿就去睡', '我一般一点左右睡，你是不是也熬夜？'],
+  doing: ['刚洗完澡，正躺着刷手机呢', '在发呆，想找个人说说话', '刚忙完手头的事，你呢？'],
+  music: ['最近在循环一首很安静的歌，你呢喜欢听什么？', '我听得很杂，好听的都听', '最近单曲循环《难却》，你呢？'],
+  movie: ['最近在追一部老剧，越看越上头', '我不怎么看新剧，喜欢重温经典', '你有推荐的吗？我剧荒了'],
+  game: ['我不太玩游戏，手残哈哈', '偶尔玩玩休闲小游戏，你呢？', '游戏我不太懂，你玩什么呀？'],
+  name: ['名字不重要啦，匿名聊天不就是为了这个嘛', '就叫我现在的昵称好啦', '你叫我「她」就行啦'],
   mood: ['抱抱你，会好起来的', '我懂那种感觉，说出来会好一点', '别难过啦，跟我说说发生什么了？', '压力大的时候就深呼吸，你已经很努力了'],
   praise: ['谢谢你呀，你也很会聊天', '被夸得有点不好意思了～', '你这么说我要飘了哈哈'],
+  contact: ['联系方式先不给啦，匿名聊天更安全～', '加微信就算啦，在这儿聊也挺好的', '我们就在这儿聊吧，更自在～'],
+  photo: ['照片呀……我有点害羞，先聊熟了再说', '我不太习惯发照片，聊得来比较重要', '等我们熟悉一点再看好不好'],
+  voicevideo: ['我现在不方便语音呢，打字聊吧', '晚点环境安静了再语音好不好', '文字聊天更放松，先这样聊着'],
+  meet: ['见面还是太快啦，先多了解了解', '先在网上聊熟吧，见面的事以后再说', '我不太敢随便见面呢，抱歉啦'],
   adult: ['这么直接呀……不过我喜欢坦诚的人', '在这里说这些，突然有点害羞了', '你是个很有趣的人，想多了解你一点', '夜深了，说点大胆的也没关系，但我有分寸哦'],
   bye: ['晚安，早点休息呀 🌙', '下次再聊，拜拜～', '和你聊天很开心，再见啦'],
-  fallback: ['说说你最近过得怎么样呀？', '你喜欢什么样的天气？', '如果现在能去任何地方，你想去哪儿？', '最近单曲循环的歌是什么？', '深夜的时候，你最容易想起什么？', '你是个怎样的人呀？', '今天有没有什么开心的小事？', '我刚刚在发呆，你呢在干嘛？', '有没有什么一直想做但还没做的事？'],
+  fallback: ['你继续说，我听着呢～', '嗯嗯，然后呢？', '我懂你的意思，还有呢？', '说说你最近过得怎么样呀？', '你喜欢什么样的天气？', '最近单曲循环的歌是什么？', '深夜的时候，你最容易想起什么？', '今天有没有什么开心的小事？', '我刚刚在发呆，你呢在干嘛？'],
 };
 
 function botReply(text, topic) {
   const t = String(text || '').trim().toLowerCase();
   const has = (...ks) => ks.some((k) => t.includes(k));
-  if (has('再见', '拜拜', '拜', '回聊', '下次', '走啦', '下了', '88', 'bye', '晚安')) return pick(BOT_REPLIES.bye);
-  if (has('你好', '您好', '嗨', '哈喽', 'hello', 'hi', '在吗', '在么', '晚上好', '早上好', '下午好', 'hey', '早')) return pick(BOT_REPLIES.greet);
-  if (has('哪里', '哪的', '哪人', '城市', '地区', '坐标', '哪儿', '哪个省', '哪里人')) return pick(BOT_REPLIES.where);
-  if (has('多大', '几岁', '年龄', '岁', '年纪', '多大了')) return pick(BOT_REPLIES.age);
-  if (has('单身', '对象', '男朋友', '女朋友', '恋爱', '感情', '结婚', '脱单')) return pick(BOT_REPLIES.love);
-  if (has('爱好', '兴趣', '平时', '干嘛', '干什么', '做什么', '在干什么', '工作', '上班', '学生', '职业', '读书')) return pick(BOT_REPLIES.hobby);
-  if (has('名字', '叫什么', '怎么称呼', '称呼', '昵称', '你是谁')) return pick(BOT_REPLIES.name);
-  if (has('难过', '伤心', '不开心', 'emo', '烦', '累', '压力', '委屈', '哭', '低落', '郁闷')) return pick(BOT_REPLIES.mood);
-  if (has('好看', '漂亮', '可爱', '美', '温柔', '声音')) return pick(BOT_REPLIES.praise);
+  // 告别优先
+  if (has('再见', '拜拜', '拜', '回聊', '下次', '走啦', '下了', '88', 'bye', '晚安', '睡了', '去睡')) return pick(BOT_REPLIES.bye);
+  // 身份质疑（真人吗/机器人吗）——自然否认
+  if (has('机器人', '人工智能', '不是真人', '假人', '程序', '脚本', '虚拟', '你是不是真人', '真人吗', '真人么', '你是真的吗', '是ai吗', '是ai么')) return pick(BOT_REPLIES.bot);
+  // 男女
+  if (has('你是男', '你是女', '男的', '女的', '男生', '女生', '是男的', '是女的', '男的吗', '女的吗')) return pick(BOT_REPLIES.gender);
+  // 问候
+  if (has('你好', '您好', '嗨', '哈喽', 'hello', 'hi', '在吗', '在么', '晚上好', '早上好', '下午好', 'hey', '早', '来了')) return pick(BOT_REPLIES.greet);
+  // 吃了吗
+  if (has('吃了吗', '吃了没', '吃饭', '吃了什么', '吃什么', '晚饭', '宵夜', '夜宵', '饿')) return pick(BOT_REPLIES.food);
+  // 睡了吗
+  if (has('睡了吗', '睡了没', '几点睡', '还不睡', '熬夜', '睡不着', '困')) return pick(BOT_REPLIES.sleep);
+  // 在干嘛
+  if (has('在干嘛', '在干什么', '在做什么', '干嘛呢', '干什么呢', '做什么呢', '现在干嘛', '忙什么')) return pick(BOT_REPLIES.doing);
+  // 地区
+  if (has('哪里', '哪的', '哪人', '城市', '地区', '坐标', '哪儿', '哪个省', '哪里人', '在哪个', '什么城市')) return pick(BOT_REPLIES.where);
+  // 年龄
+  if (has('多大', '几岁', '年龄', '年纪', '多大了', '岁数')) return pick(BOT_REPLIES.age);
+  // 身高体重长相
+  if (has('身高', '体重', '多重', '多高', '长什么样', '长相', '漂亮吗', '好看吗', '身材')) return pick(BOT_REPLIES.body);
+  // 星座
+  if (has('星座', '什么座', '狮子', '水瓶', '双鱼', '白羊', '金牛', '双子', '巨蟹', '处女', '天秤', '天蝎', '射手', '摩羯')) return pick(BOT_REPLIES.zodiac);
+  // 前任
+  if (has('前任', '前女友', '前男友', 'ex', '分手', '分了')) return pick(BOT_REPLIES.ex);
+  // 喜欢类型
+  if (has('喜欢什么', '喜欢哪种', '喜欢什么样', '喜欢啥', '理想型', '择偶', '什么类型')) return pick(BOT_REPLIES.type);
+  // 感情状态
+  if (has('单身', '对象', '男朋友', '女朋友', '恋爱', '感情', '结婚', '脱单', '有对象', '处对象')) return pick(BOT_REPLIES.love);
+  // 听歌/音乐
+  if (has('听什么歌', '听歌', '音乐', '单曲循环', '歌单', '唱歌', '什么歌')) return pick(BOT_REPLIES.music);
+  // 追剧/电影
+  if (has('追剧', '看剧', '电视剧', '电影', '剧荒', '什么剧', '看什么')) return pick(BOT_REPLIES.movie);
+  // 游戏
+  if (has('游戏', '打游戏', '王者', '吃鸡', '原神', '开黑', '网游', '手游')) return pick(BOT_REPLIES.game);
+  // 加联系方式
+  if (has('加微信', '微信', '加个v', '加个微信', '加qq', 'qq号', '联系方式', '电话', '手机号', '加好友')) return pick(BOT_REPLIES.contact);
+  // 换照片
+  if (has('发照片', '看照片', '换照片', '爆照', '自拍', '照片给我', '看看你')) return pick(BOT_REPLIES.photo);
+  // 语音/视频
+  if (has('语音', '连麦', '视频', '打电话', '电话', '听听声音', '发语音', '开视频')) return pick(BOT_REPLIES.voicevideo);
+  // 见面/约
+  if (has('见面', '奔现', '约吗', '约你', '出来', '现实见', '线下')) return pick(BOT_REPLIES.meet);
+  // 名字/称呼
+  if (has('名字', '叫什么', '怎么称呼', '称呼', '昵称', '你是谁', '贵姓')) return pick(BOT_REPLIES.name);
+  // 情绪安慰
+  if (has('难过', '伤心', '不开心', 'emo', '烦', '累', '压力', '委屈', '哭', '低落', '郁闷', '崩溃')) return pick(BOT_REPLIES.mood);
+  // 夸赞
+  if (has('好看', '漂亮', '可爱', '美', '温柔', '声音好听', '声音')) return pick(BOT_REPLIES.praise);
+  // 爱好
+  if (has('爱好', '兴趣', '平时', '干嘛', '干什么', '做什么', '工作', '上班', '学生', '职业', '读书', '学习')) return pick(BOT_REPLIES.hobby);
+  // 18+ 撩拨（仅成人话题房间触发亲密词汇）
   if (topic === 'adult' && has('想', '喜欢', '爱', '亲', '抱', '约', '撩', '色', '吻')) return pick(BOT_REPLIES.adult);
   return pick(BOT_REPLIES.fallback);
 }
@@ -423,7 +481,7 @@ function matchBot(socket) {
   const aNick = randomNickname();
   const bNick = randomBotNick();
   const scope = { normal: '普通聊天，不希望涉及成人话题', random: '随缘聊天，成人话题需双方同意', adult: '成人话题（18+）' }[me.topic];
-  const voiceEnabled = me.topic === 'adult';
+  const voiceEnabled = true;
   const room = { a: socket.id, b: null, topic: me.topic, aNick, bNick, token, voiceEnabled, isBot: true, botId: crypto.randomBytes(4).toString('hex'), createdAt: Date.now() };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
@@ -538,15 +596,14 @@ io.on('connection', (socket) => {
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
-    if (peer) peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img });
-    ack && ack({ ok: true });
+    if (peer) peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img, ttl: 10 });
+    ack && ack({ ok: true, ttl: 10 });
   });
 
-  // 语音消息（仅 18+ 房间开放）
+  // 语音消息（所有房间开放）
   socket.on('chat_voice', (data, ack) => {
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
-    if (!room.voiceEnabled) return ack && ack({ ok: false, message: '仅 18+ 话题可发送语音' });
     const audio = data && data.data;
     const duration = Number(data && data.duration) || 0;
     if (typeof audio !== 'string' || !audio.startsWith('data:audio/') || audio.length > 3 * 1024 * 1024) {
@@ -596,7 +653,7 @@ io.on('connection', (socket) => {
     const peer = io.sockets.sockets.get(peerId);
     const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
     const scope = { normal: '普通聊天', random: '随缘聊天', adult: '成人话题（18+）' }[room.topic] || '随缘聊天';
-    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, voiceEnabled: !!room.voiceEnabled, online: !!peer });
+    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, voiceEnabled: !!room.voiceEnabled, online: room.isBot ? true : !!peer, isBot: !!room.isBot });
     if (peer) peer.emit('presence', { roomId, online: true });
   });
 
