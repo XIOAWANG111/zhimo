@@ -73,6 +73,7 @@ function yinF0(buf, sampleRate) {
 
 let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
 let pitchPcm = [], voiceSampleRate = 48000;
+let vadHasSpeech = false, vadSilentSince = 0;
 
 async function startPitchCapture() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no media');
@@ -99,6 +100,8 @@ async function startPitchCapture() {
   pitchSamples = [];
   pitchPcm = [];
   voiceSampleRate = pitchCtx.sampleRate;
+  vadHasSpeech = false;
+  vadSilentSince = Date.now();
   pitchTimer = setInterval(() => {
     // 旧版 iOS Safari 只有 getByteTimeDomainData，做兼容降级
     if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
@@ -107,6 +110,8 @@ async function startPitchCapture() {
       for (let i = 0; i < buf.length; i++) buf[i] = (byteBuf[i] - 128) / 128;
     }
     for (let i = 0; i < buf.length; i++) pitchPcm.push(buf[i]);
+    let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    if (Math.sqrt(sum / buf.length) > 0.02) { vadHasSpeech = true; vadSilentSince = Date.now(); }
     const f0 = yinF0(buf, pitchCtx.sampleRate);
     if (f0) pitchSamples.push(f0);
   }, 40);
@@ -168,13 +173,15 @@ async function voiceRecognize() {
     return;
   }
 
-  // 不再依赖浏览器语音识别（SpeechRecognition）——它在安卓本地浏览器/UC/夸克等
-  // 要么不存在、要么连不上识别服务，导致一直"采集无结果"卡死。
-  // 改为纯本地声纹基频判定 + 定时结束：朗读约 10 秒后自动收尾判定。
-  const DURATION_MS = 10000;
-  $('voiceStatus').textContent = '请完整朗读下方句子，约 10 秒后自动判定…';
+  // 声音停止即自动判定：VAD 检测到"说过话 + 静音超阈值"就收尾，最大 15 秒兜底
+  const MAX_MS = 15000, SILENCE_MS = 1200;
+  const startedAt = Date.now();
+  $('voiceStatus').textContent = '请完整朗读下方句子，读完停顿一下即自动判定…';
 
-  setTimeout(async () => {
+  let finalizing = false;
+  const finish = async () => {
+    if (finalizing) return;
+    finalizing = true;
     stopPitchCapture();
     const pitch = summarizePitch(pitchSamples);
     const detail = `声纹基频 ${pitch.f0 || '—'} Hz（女声线 ≥${F0_FEMALE_MIN}Hz，有效帧 ${pitch.frames}）`;
@@ -190,7 +197,15 @@ async function voiceRecognize() {
       resetVoiceBtn();
       $('voiceRetry').hidden = false;
     }
-  }, DURATION_MS);
+  };
+  const poll = setInterval(() => {
+    if (finalizing) return;
+    const silentFor = Date.now() - vadSilentSince;
+    if ((vadHasSpeech && silentFor > SILENCE_MS) || (Date.now() - startedAt) > MAX_MS) {
+      clearInterval(poll);
+      finish();
+    }
+  }, 200);
 }
 
 function resetVoiceBtn() {
@@ -244,11 +259,19 @@ function challengeRecognize() {
   $('challengeStatus').textContent = '正在录音，请朗读上方数字…';
   $('challengeStart').disabled = true;
   startPitchCapture().then(() => {
-    $('challengeStatus').textContent = '请清晰读出每个数字，5 秒后自动结束…';
+    $('challengeStatus').textContent = '请清晰读出每个数字，3 秒后自动结束…';
     setTimeout(() => {
       stopPitchCapture();
       if (!hasVoiceActivity(pitchPcm)) {
         $('challengeResult').innerHTML = '<div class="bad">没有检测到声音，请靠近麦克风重新朗读。</div>';
+        $('challengeStatus').textContent = '未通过，请重新朗读。';
+        $('challengeStart').disabled = false;
+        $('challengeRetry').hidden = false;
+        return;
+      }
+      const pitch = summarizePitch(pitchSamples);
+      if (!pitch.ok) {
+        $('challengeResult').innerHTML = '<div class="bad">' + (pitch.reason || '声音判定未通过，请用本人原声朗读。') + '</div>';
         $('challengeStatus').textContent = '未通过，请重新朗读。';
         $('challengeStart').disabled = false;
         $('challengeRetry').hidden = false;
@@ -266,7 +289,7 @@ function challengeRecognize() {
       $('challengeResult').innerHTML = '<div class="ok">✓ 数字朗读已提交</div>';
       $('challengeStatus').textContent = '验证完成。';
       showStep('stepDone');
-    }, 5000);
+    }, 3000);
   }).catch(() => {
     $('challengeStatus').textContent = '麦克风被拒绝或无法访问，请允许权限后重试。';
     $('challengeStart').disabled = false;
