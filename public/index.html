@@ -50,13 +50,9 @@
   <!-- 第 2 步：随机数字朗读验证 -->
   <section class="card step-card hidden" id="stepChallenge">
     <div class="step"><div class="num">02</div><h2>数字朗读</h2></div>
-    <p class="hint">请用你的声音清晰朗读下面这组<b>随机数字</b>（约 5 秒，用于确认是实时真人朗读）：</p>
+    <p class="hint">请用你的声音清晰朗读下面这组<b>随机数字</b>，数字显示后<b>立即开始 3 秒倒计时</b>，请马上读出：</p>
     <div class="voice-script challenge-code" id="challengeCode">----</div>
-    <div class="voice-actions">
-      <button class="primary" id="challengeStart">开始朗读数字</button>
-      <button class="secondary" id="challengeRetry" hidden>重新朗读</button>
-    </div>
-    <p class="voice-status" id="challengeStatus" role="status">点击按钮后，逐个清晰读出上面的数字。</p>
+    <p class="voice-status" id="challengeStatus" role="status">数字显示后立即开始，请在 3 秒内清晰读出。</p>
     <div class="voice-result" id="challengeResult"></div>
   </section>
 

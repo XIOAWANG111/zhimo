@@ -233,7 +233,7 @@ $('voiceStart').onclick = voiceRecognize;
 $('voiceRetry').onclick = voiceRecognize;
 
 // ==================== 随机数字朗读验证（第二层，防 AI 预录/乱读） ====================
-let challengeCode = '';
+let challengeCode = '', challengeRetries = 0;
 async function nextChallenge() {
   try {
     const d = await (await fetch('/api/verify/challenge')).json();
@@ -243,13 +243,11 @@ async function nextChallenge() {
 }
 
 async function startChallenge() {
+  challengeRetries = 0;
   await nextChallenge();
   $('challengeResult').innerHTML = '';
-  $('challengeStatus').textContent = '点击按钮后，逐个清晰读出上面的数字。';
-  $('challengeStart').hidden = false;
-  $('challengeStart').disabled = false;
-  $('challengeRetry').hidden = true;
   showStep('stepChallenge');
+  challengeRecognize(); // 数字显示即自动开始 3 秒倒计时
 }
 
 function hasVoiceActivity(pcm) {
@@ -260,7 +258,6 @@ function hasVoiceActivity(pcm) {
 }
 
 function challengeRecognize() {
-  $('challengeStart').disabled = true;
   $('challengeResult').innerHTML = '';
   startPitchCapture().then(() => {
     let left = 3;
@@ -272,21 +269,23 @@ function challengeRecognize() {
     setTimeout(() => {
       clearInterval(countdown);
       stopPitchCapture();
-      if (!hasVoiceActivity(pitchPcm)) {
-        $('challengeResult').innerHTML = '<div class="bad">没有检测到声音，请重新朗读。</div>';
-        $('challengeStatus').textContent = '未通过，数字已刷新，请重新朗读。';
-        nextChallenge();
-        $('challengeStart').disabled = false;
-        $('challengeRetry').hidden = false;
-        return;
+      let fail = null;
+      if (!hasVoiceActivity(pitchPcm)) fail = '没有检测到声音';
+      else {
+        const pitch = summarizePitch(pitchSamples);
+        if (!pitch.ok) fail = pitch.reason || '声音判定未通过';
       }
-      const pitch = summarizePitch(pitchSamples);
-      if (!pitch.ok) {
-        $('challengeResult').innerHTML = '<div class="bad">' + (pitch.reason || '声音判定未通过，请用本人原声朗读。') + '</div>';
-        $('challengeStatus').textContent = '未通过，数字已刷新，请重新朗读。';
-        nextChallenge();
-        $('challengeStart').disabled = false;
-        $('challengeRetry').hidden = false;
+      if (fail) {
+        challengeRetries++;
+        if (challengeRetries >= 5) {
+          $('challengeResult').innerHTML = '<div class="bad">多次未通过，请返回重新验证。</div>';
+          showStep('stepVoice');
+          resetVoiceBtn();
+          return;
+        }
+        $('challengeResult').innerHTML = '<div class="bad">' + fail + '，数字已刷新，请继续朗读。</div>';
+        $('challengeStatus').textContent = '数字已刷新，请立即朗读…';
+        nextChallenge().then(() => challengeRecognize());
         return;
       }
       let blob = null, name = 'challenge.webm';
@@ -304,11 +303,8 @@ function challengeRecognize() {
     }, 3000);
   }).catch(() => {
     $('challengeStatus').textContent = '麦克风被拒绝或无法访问，请允许权限后重试。';
-    $('challengeStart').disabled = false;
   });
 }
-$('challengeStart').onclick = challengeRecognize;
-$('challengeRetry').onclick = challengeRecognize;
 
 // ==================== 流程编排 ====================
 function showStep(id) {
