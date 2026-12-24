@@ -140,14 +140,15 @@ button,input{font:inherit}button{cursor:pointer}
 .tiny{font-size:12px;color:var(--dim)}
 
 /* 聊天 */
-.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+body.chatting #main .hero,body.chatting #main .footer,body.chatting #main .test-entry,body.chatting #main .top{display:none}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .peer{display:flex;align-items:center;gap:10px}
 .peer-avatar{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-size:15px;
   font-family:"STSong",serif;color:var(--mint2);background:rgba(127,209,180,.14);border:1px solid rgba(127,209,180,.3)}
 #nickname{font-size:15px}
 #presence{color:var(--mint);font-size:11px}#presence.away{color:var(--amber)}
 .chat-scope{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:3px 10px;background:var(--glass)}
-#messages{overscroll-behavior:contain;overflow-anchor:none;height:min(48vh,420px);overflow-y:auto;
+#messages{contain:layout style;overscroll-behavior:contain;overflow-anchor:none;height:min(48vh,420px);overflow-y:auto;
   -webkit-overflow-scrolling:touch;touch-action:pan-y;
   display:flex;flex-direction:column;gap:9px;padding:4px}
 #messages .bubble{flex:none;max-width:82%;background:rgba(255,255,255,.08);color:var(--ink);
@@ -158,7 +159,7 @@ button,input{font:inherit}button{cursor:pointer}
 #messages .bubble.sys{background:rgba(217,138,160,.1);border-color:rgba(217,138,160,.25);
   color:var(--rose);align-self:center;font-size:12px;text-align:center;border-radius:99px;padding:6px 14px}
 .delivery{display:block;font-size:10px;opacity:.7;margin-top:4px}
-.icebreaker{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 12px;
+.icebreaker{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 10px;
   background:rgba(127,209,180,.07);border:1px dashed rgba(127,209,180,.28);border-radius:12px}
 .ib-label{font-size:11px;color:var(--mint);white-space:nowrap;flex:none}
 .ib-text{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--mint2);
@@ -211,8 +212,8 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .voice-tip{font-size:12px;color:var(--danger);text-align:center;margin:8px 0 0}
 .voice-msg audio{display:block;max-width:220px;height:36px;margin-top:4px}
 .voice-msg .vlabel{font-size:11px;opacity:.8}
-.quick-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
-.quick-actions button{min-height:42px;font-size:13px;padding:8px 4px}
+.quick-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.quick-actions button{min-height:36px;font-size:13px;padding:6px 4px}
 
 /* 测试入口 */
 .test-entry{margin-top:24px;text-align:center}
@@ -236,15 +237,22 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 @media(max-width:520px){.wrap{padding:16px 12px 44px}.card{padding:16px}.voice-script{font-size:14.5px}
   #messages{height:min(40vh,320px)}.topic-card{padding:11px 12px;margin-bottom:8px}.topic-ico{width:34px;height:34px;font-size:17px}
   .hero h1{font-size:24px}.hero.compact{padding:4px 8px 12px}.quick-actions{grid-template-columns:1fr 1fr 1fr 1fr}
-  .quick-actions button{min-height:38px;font-size:11.5px}
-  /* 聊天时锁定页面，消息区独占剩余高度独立滚动，不再拖着整屏滑 */
-  body.chatting{overflow:hidden;height:100dvh}
-  body.chatting #main{height:100dvh;display:flex;flex-direction:column;padding:10px 10px 8px;overflow:hidden}
-  body.chatting #main .hero,body.chatting #main .footer,body.chatting #main .test-entry{display:none}
-  body.chatting #main .top{margin-bottom:10px;flex:none}
-  body.chatting #chat{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:14px;overflow:hidden}
+  .quick-actions button{min-height:34px;font-size:11.5px}
+  /* 聊天时锁定整页滚动，消息区独占剩余高度独立滚动；键盘弹起时输入框贴键盘上沿 */
+  html:has(body.chatting){overflow:hidden;overscroll-behavior:none}
+  body.chatting{overflow:hidden;overscroll-behavior:none;height:var(--app-height,100dvh)}
+  body.chatting #main{height:var(--app-height,100dvh);display:flex;flex-direction:column;padding:10px 10px 8px;overflow:hidden}
+  body.chatting #chat{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:14px;overflow:hidden;touch-action:manipulation}
   body.chatting #chat .chat-head,body.chatting #chat .icebreaker,body.chatting #chat .chatbar,
   body.chatting #chat .voice-tip,body.chatting #chat .quick-actions{flex:none}
-  body.chatting #messages{flex:1;min-height:0;height:auto}
-  body.chatting #messages{overscroll-behavior:contain}
+  body.chatting #messages{flex:1;min-height:0;height:auto;touch-action:pan-y pinch-zoom;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  body.chatting .chatbar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  body.chatting.keyboard-open .chatbar{padding-bottom:8px}
+  body.chatting .chatbar .control{min-height:44px}
+  body.chatting.keyboard-open #chat .icebreaker,body.chatting.keyboard-open #chat .quick-actions{display:none}
+  body.chatting.keyboard-open #main{padding:6px 8px 6px}
+  body.chatting.keyboard-open #chat{padding:8px}
+  body.chatting.keyboard-open #chat .chat-head{margin-bottom:8px;padding-bottom:8px}
+  body.chatting.keyboard-open #chat .chat-head #presence,body.chatting.keyboard-open #chat .chat-head .chat-scope{display:none}
+  body.chatting.keyboard-open #chat .chat-head{border-bottom:0}
   .inapp-body{font-size:11.5px}}

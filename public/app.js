@@ -377,7 +377,37 @@ function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = 
 function show(id) {
   ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   document.body.classList.toggle('chatting', id === 'chat');
+  if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
+  else { document.body.classList.remove('keyboard-open'); document.documentElement.style.removeProperty('--app-height'); }
 }
+
+// 手机软键盘聊天适配（统一 visualViewport 方案，不依赖 interactive-widget）：
+// 1) 始终用 visualViewport.height 设 --app-height，键盘弹起/收起输入框都贴键盘上沿，各浏览器行为一致；
+// 2) keyboard 态（可视高度比窗口高度小 >120px）用于折叠破冰话题/快捷操作，给消息区腾空间；
+// 3) 只在键盘弹起/收起时响应（rAF 节流 + 8px 阈值），不监听 scroll，避免滑动卡顿；
+// 4) 键盘刚弹起（false→true 跳变）后延迟 260ms 滚到底，等动画结束定位到最新消息。
+let lastChatH = 0, chatResizeRaf = 0, keyboardTimer = 0;
+function syncChatHeight() {
+  if (!document.body.classList.contains('chatting')) return;
+  if (chatResizeRaf) return;
+  chatResizeRaf = requestAnimationFrame(() => {
+    chatResizeRaf = 0;
+    const vv = window.visualViewport;
+    const vh = Math.round(vv ? vv.height : window.innerHeight);
+    const keyboard = window.innerHeight - vh > 120; // 可视区明显小于窗口高度 = 键盘弹起
+    const wasKeyboard = document.body.classList.contains('keyboard-open');
+    document.body.classList.toggle('keyboard-open', keyboard);
+    if (Math.abs(vh - lastChatH) < 8) return; // 过滤地址栏显隐微小抖动（阈值小，跟随更紧）
+    lastChatH = vh;
+    document.documentElement.style.setProperty('--app-height', vh + 'px'); // 始终跟随可视高度
+    if (keyboard && !wasKeyboard) { // 键盘刚弹起：等动画结束再滚到底，定位最新消息
+      clearTimeout(keyboardTimer);
+      keyboardTimer = setTimeout(scrollChat, 260);
+    }
+  });
+}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', syncChatHeight);
+window.addEventListener('resize', syncChatHeight);
 
 function updatePresence() {
   if (groupMode) {
@@ -397,7 +427,7 @@ function updatePresence() {
   const can = ready && online;
   $('send').disabled = !can;
   $('voiceBtn').disabled = !can;
-  $('next').disabled = $('block').disabled = !ready;
+  $('next').disabled = !ready;
 }
 
 function finish(reason) {
@@ -413,7 +443,7 @@ function finish(reason) {
   $('photoBtn').classList.remove('hidden');
   $('icebreaker').classList.remove('hidden');
   $('next').classList.remove('hidden'); $('end').classList.remove('hidden');
-  $('report').classList.remove('hidden'); $('block').classList.remove('hidden');
+  $('report').classList.remove('hidden');
   $('leaveGroup').classList.add('hidden');
   $('addFriend').classList.add('hidden');
   stopWaitTimer();
@@ -563,7 +593,7 @@ function joinGroup(forceTopic) {
   document.body.classList.toggle('voice-only', isVoice);
   document.body.classList.toggle('pic-only', isPic);
   $('next').classList.add('hidden'); $('end').classList.add('hidden');
-  $('report').classList.add('hidden'); $('block').classList.add('hidden');
+  $('report').classList.add('hidden');
   $('leaveGroup').classList.remove('hidden');
   $('addFriend').classList.add('hidden');
   addMessage('系统', isVoice ? '正在进入语音群聊…' : isPic ? '正在进入美图群聊…' : '正在进入群聊大厅…', false, true);
@@ -1010,6 +1040,7 @@ function send() {
   const status = document.createElement('small');
   status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
   $('message').value = '';
+  $('icebreaker').classList.add('hidden'); // 发出第一句话后隐藏开场白
   if (groupMode) {
     if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
     socket.timeout(9000).emit('group_message', { text }, (err, result) => {
@@ -1028,6 +1059,19 @@ function send() {
 }
 $('send').onclick = send;
 $('message').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) send(); });
+// 聚焦立即滚到最新消息（轻量：只滚动不设高度，不引入重排）
+$('message').addEventListener('focus', () => { if (document.body.classList.contains('chatting')) scrollChat(); });
+// 失焦立即恢复高度（不等 visualViewport 慢吞吞的事件），消除键盘下滑迟钝
+$('message').addEventListener('blur', () => {
+  requestAnimationFrame(() => {
+    if (!document.body.classList.contains('chatting')) return;
+    if (document.activeElement === $('message')) return; // 仍在输入，不恢复
+    document.body.classList.remove('keyboard-open');
+    document.documentElement.style.removeProperty('--app-height');
+    lastChatH = 0;
+    scrollChat();
+  });
+});
 
 $('end').onclick = () => {
   if (!window.confirm('确定结束这次聊天吗？结束后将无法找回对方。')) return;
@@ -1050,7 +1094,6 @@ $('report').onclick = () => {
     modal('举报已提交', '感谢反馈，聊天已结束。');
   });
 };
-$('block').onclick = () => { if (socket.connected && session && !reconnecting) { socket.emit('block_user', { roomId: session.roomId }); finish('你已拉黑对方并结束聊天。'); } };
 
 window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });
 
