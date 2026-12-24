@@ -355,11 +355,14 @@ $('testActivate').onclick = async () => {
   } catch { msg.textContent = '网络错误，请重试。'; }
 };
 initTestEntry();
+loadFriends();
 
 // ==================== 聊天 ====================
 let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0;
 let session = null, reconnecting = false, watchdog, retryLimit;
 let groupMode = false, groupTopic = 'random', groupCount = 1, groupNick = '';
+let voiceOnly = false, picOnly = false;
+let friendUnlocked = false;
 
 function modal(t, m) {
   $('modalTitle').textContent = t;
@@ -379,7 +382,8 @@ function show(id) {
 function updatePresence() {
   if (groupMode) {
     const ok = socket && socket.connected;
-    $('nickname').textContent = '群聊大厅 · ' + (groupTopic === 'adult' ? '成人话题 18+' : groupTopic === 'normal' ? '浅浅闲聊' : '随缘夜话');
+    const gm = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜', voice: '语音群聊', pic: '美图群聊' };
+    $('nickname').textContent = ((voiceOnly || picOnly) ? '' : '群聊大厅 · ') + (gm[groupTopic] || '群聊');
     $('presence').textContent = ok ? ('群内 ' + Math.max(1, groupCount) + ' 人在线') : '正在重连…';
     $('presence').classList.remove('away');
     $('send').disabled = !ok;
@@ -400,14 +404,22 @@ function finish(reason) {
   clearTimeout(watchdog); clearTimeout(retryLimit);
   stopVoiceRecord(); closePhotoViewer();
   if (groupMode && socket && socket.connected) socket.emit('leave_group');
-  session = null; matched = queued = reconnecting = false; groupMode = false;
+  session = null; matched = queued = reconnecting = false; groupMode = false; voiceOnly = false; picOnly = false; friendUnlocked = false;
+  document.body.classList.remove('voice-only');
+  document.body.classList.remove('pic-only');
   $('voiceBtn').classList.add('hidden');
+  $('message').classList.remove('hidden');
+  $('send').classList.remove('hidden');
+  $('photoBtn').classList.remove('hidden');
+  $('icebreaker').classList.remove('hidden');
   $('next').classList.remove('hidden'); $('end').classList.remove('hidden');
   $('report').classList.remove('hidden'); $('block').classList.remove('hidden');
   $('leaveGroup').classList.add('hidden');
+  $('addFriend').classList.add('hidden');
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
   $('report').disabled = false;
+  $('addFriend').disabled = false;
   show('setup');
   if (reason) modal('聊天已结束', reason);
 }
@@ -449,6 +461,7 @@ function getSocket() {
   socket.on('matched', (data) => {
     if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
     session = data; session.online = true; queued = false; matched = true; reconnecting = false; stopWaitTimer();
+    friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
     $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
@@ -480,6 +493,16 @@ function getSocket() {
   });
   socket.on('ended', (data) => { if (data.roomId === session.roomId) finish(data.reason); });
   socket.on('presence', (data) => { if (session && session.roomId === data.roomId) { session.online = data.online; updatePresence(); } });
+  socket.on('friend_unlock', (data) => {
+    if (!matched || !session || session.roomId !== data.roomId) return;
+    friendUnlocked = true;
+    $('addFriend').classList.remove('hidden');
+    addMessage('系统', '你们已经聊了 10 句以上，可以互相加好友了。', false, true);
+  });
+  socket.on('friend_added', (data) => {
+    if (!matched || !session || session.roomId !== data.roomId) return;
+    addMessage('系统', data.nickname + ' 也把你加为好友了！', false, true);
+  });
   socket.on('error_message', (data) => {
     finish();
     if (data && data.code === 'gate') {
@@ -519,30 +542,56 @@ function getSocket() {
   return socket;
 }
 
-function joinGroup() {
-  const s = getSocket(), topic = payload().topic;
+function joinGroup(forceTopic) {
+  const s = getSocket(), topic = forceTopic || payload().topic;
+  const isVoice = topic === 'voice', isPic = topic === 'pic';
   finish(); queued = false; groupMode = true; groupTopic = topic; groupCount = 1;
-  $('nickname').textContent = '群聊大厅 · ' + { normal: '浅浅闲聊', random: '随缘夜话', adult: '成人话题 18+' }[topic];
-  $('chatScope').textContent = '群聊';
+  voiceOnly = isVoice; picOnly = isPic;
+  const nameMap = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜', voice: '语音群聊', pic: '美图群聊' };
+  $('nickname').textContent = ((isVoice || isPic) ? '' : '群聊大厅 · ') + nameMap[topic];
+  $('chatScope').textContent = (isVoice || isPic) ? nameMap[topic] : '群聊';
   $('messages').replaceChildren(); $('message').value = '';
+  // 文字输入 + 发送：只有语音群隐藏（美图群允许文字）
+  $('message').classList.toggle('hidden', isVoice);
+  $('send').classList.toggle('hidden', isVoice);
+  // 语音按钮：所有群都显示（美图群也允许语音）
   $('voiceBtn').classList.remove('hidden');
+  // 照片按钮：所有群都显示（语音群也允许图片）
+  $('photoBtn').classList.remove('hidden');
+  // 破冰话题：只有语音群隐藏
+  $('icebreaker').classList.toggle('hidden', isVoice);
+  document.body.classList.toggle('voice-only', isVoice);
+  document.body.classList.toggle('pic-only', isPic);
   $('next').classList.add('hidden'); $('end').classList.add('hidden');
   $('report').classList.add('hidden'); $('block').classList.add('hidden');
   $('leaveGroup').classList.remove('hidden');
-  addMessage('系统', '正在进入群聊大厅…', false, true);
+  $('addFriend').classList.add('hidden');
+  addMessage('系统', isVoice ? '正在进入语音群聊…' : isPic ? '正在进入美图群聊…' : '正在进入群聊大厅…', false, true);
   show('chat');
   const doJoin = () => s.timeout(10000).emit('join_group', { topic }, (err, res) => {
     if (!groupMode) return;
     if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
     groupNick = res.nickname; groupCount = res.count;
     $('messages').replaceChildren();
-    addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。照片点击后即可查看。', false, true);
-    showIcebreaker(); updatePresence();
+    if (isVoice) addMessage('系统', '你已进入「语音群聊」，只能发语音和图片、不能发文字。', false, true);
+    else if (isPic) addMessage('系统', '你已进入「美图群聊」，照片、语音、文字都能发。', false, true);
+    else { addMessage('系统', '你已进入「' + res.scope + '」群聊，你是 ' + res.nickname + '。照片点击后即可查看。', false, true); showIcebreaker(); }
+    updatePresence();
   });
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
 }
-$('groupBtn').onclick = joinGroup;
+$('groupBtn').onclick = () => joinGroup();
+$('voiceGroupBtn').onclick = () => joinGroup('voice');
+$('picGroupBtn').onclick = () => joinGroup('pic');
 $('leaveGroup').onclick = () => { finish(); };
+$('addFriend').onclick = () => {
+  if (!matched || !friendUnlocked || !socket) return;
+  socket.timeout(10000).emit('add_friend', { roomId: session.roomId }, (err, res) => {
+    if (err || !res || !res.ok) { modal('无法加好友', (res && res.message) || '请稍后再试。'); return; }
+    $('addFriend').disabled = true;
+    addMessage('系统', '你已添加「' + res.friendNickname + '」为好友。', false, true);
+  });
+};
 
 function begin(next = false) {
   const s = getSocket(), roomId = session && session.roomId;
@@ -1085,3 +1134,39 @@ $('inappCopy').onclick = () => {
     navigator.clipboard.writeText(u).then(() => modal('链接已复制', '把它粘贴到系统浏览器（Safari / Chrome）打开，就能正常录音了。'), () => fallbackCopy(u));
   } else fallbackCopy(u);
 };
+
+// ==================== 我的好友列表 ====================
+async function loadFriends() {
+  try {
+    const r = await fetch('/api/friends', { credentials: 'same-origin' });
+    const d = await r.json();
+    const list = (d && d.friends) ? d.friends : [];
+    const countEl = $('friendCount');
+    if (countEl) countEl.textContent = String(list.length);
+    return list;
+  } catch { return []; }
+}
+$('friendsBtn').onclick = async () => {
+  const list = await loadFriends();
+  const box = $('friendList');
+  box.replaceChildren();
+  if (!list.length) {
+    const e = document.createElement('div');
+    e.className = 'friend-empty';
+    e.textContent = '还没有好友，和对方聊满 10 句后就能互相添加啦。';
+    box.append(e);
+  } else {
+    list.slice().reverse().forEach((f) => {
+      const item = document.createElement('div');
+      item.className = 'friend-item';
+      const fav = document.createElement('span'); fav.className = 'fav'; fav.textContent = '💛';
+      const name = document.createElement('span'); name.className = 'fname'; name.textContent = f.nickname || '匿名用户';
+      const t = document.createElement('span'); t.className = 'ftime';
+      t.textContent = f.at ? new Date(f.at).toLocaleDateString('zh-CN') : '';
+      item.append(fav, name, t);
+      box.append(item);
+    });
+  }
+  $('friendsModal').classList.remove('hidden');
+};
+$('friendsClose').onclick = () => $('friendsModal').classList.add('hidden');

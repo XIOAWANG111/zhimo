@@ -169,9 +169,15 @@ button,input{font:inherit}button{cursor:pointer}
 .voice-btn{width:48px;height:48px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
   background:var(--glass);color:var(--ink);font-size:20px;display:grid;place-items:center;
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body.voice-only #voiceBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
+body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .photo-btn{width:48px;height:48px;flex:0 0 auto;border-radius:12px;border:1px solid var(--line);
   background:var(--glass);color:var(--ink);font-size:20px;display:grid;place-items:center}
 .photo-btn:hover{border-color:var(--mint)}
+.friend-list{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+.friend-item{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--glass)}
+.friend-item .fav{font-size:18px}.friend-item .fname{flex:1;font-size:14px}.friend-item .ftime{font-size:11px;color:var(--muted)}
+.friend-empty{text-align:center;color:var(--muted);font-size:13px;padding:18px 8px}
 .photo-locked{width:150px;height:150px;border-radius:12px;border:1px solid var(--line);
   background:linear-gradient(135deg,rgba(63,141,118,.22),rgba(229,137,147,.18));
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;

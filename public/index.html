@@ -125,6 +125,9 @@
       <div class="actions">
         <button class="primary" id="start">开始一对一匹配</button>
         <button class="secondary group-entry" id="groupBtn">👥 进入群聊大厅 <small>多人实时 · 按话题分群</small></button>
+        <button class="secondary group-entry" id="voiceGroupBtn">🎙 语音群聊 <small>语音 · 图片 · 不能打字</small></button>
+        <button class="secondary group-entry" id="picGroupBtn">🖼 美图群聊 <small>照片 · 语音 · 文字</small></button>
+        <button class="secondary group-entry" id="friendsBtn">💛 我的好友 <small id="friendCount">0</small></button>
       </div>
       <p class="browser-note">建议使用系统默认浏览器。切换浏览器会中断当前聊天，且无法找回对方。</p>
     </div>
@@ -160,6 +163,7 @@
       <button class="danger" id="end">结束聊天</button>
       <button class="secondary" id="report">举报疑似男性</button>
       <button class="secondary" id="block">拉黑并结束</button>
+      <button class="primary hidden" id="addFriend">➕ 加好友</button>
       <button class="danger hidden" id="leaveGroup">离开群聊</button>
     </div>
   </section>
@@ -186,6 +190,15 @@
 <div class="photo-viewer hidden" id="photoViewer">
   <img id="pvImg" alt="照片大图">
   <button class="pv-close" id="pvClose" aria-label="关闭预览">✕ 关闭</button>
+</div>
+
+<div class="modal hidden" id="friendsModal">
+  <div class="share-box">
+    <h3>💛 我的好友</h3>
+    <p class="share-desc">聊满 10 句后互相添加的好友会显示在这里。</p>
+    <div class="friend-list" id="friendList"></div>
+    <button class="primary" id="friendsClose">关闭</button>
+  </div>
 </div>
 
 <div class="modal hidden" id="shareModal">

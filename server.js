@@ -139,6 +139,12 @@ app.get('/api/verify/status', anonMiddleware, (req, res) => {
   });
 });
 
+// 查询当前匿名身份的好友列表
+app.get('/api/friends', anonMiddleware, (req, res) => {
+  const v = verifications[req.anonId];
+  res.json({ ok: true, friends: (v && v.friends) ? v.friends : [] });
+});
+
 // 语音验证通过（前端完成朗读比对 + 声纹基频检测后上报；服务端二次硬校验防伪造）
 const F0_FEMALE_MIN = 165;
 app.post('/api/verify/voice', anonMiddleware, (req, res) => {
@@ -374,7 +380,7 @@ function tryMatch(socket) {
 
   // 语音消息对所有房间开放
   const voiceEnabled = true;
-  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now() };
+  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now(), msgCount: 0 };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
@@ -389,6 +395,8 @@ const GROUP_TOPICS = {
   normal: '浅浅闲聊',
   random: '间接聊颜',
   adult: '直接聊颜',
+  voice: '语音群聊',
+  pic: '美图群聊',
 };
 const GROUP_MAX = 12;
 const groups = new Map(); // topic -> { topic, members: Map<socketId, {nickname, anonId}> }
@@ -513,6 +521,12 @@ io.on('connection', (socket) => {
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
     if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' });
+    room.msgCount = (room.msgCount || 0) + 1;
+    if (room.msgCount >= 10 && !room.friendUnlocked) {
+      room.friendUnlocked = true;
+      socket.emit('friend_unlock', { roomId: socketToRoom.get(socket.id) });
+      if (peer) peer.emit('friend_unlock', { roomId: socketToRoom.get(socket.id) });
+    }
     ack && ack({ ok: true });
   });
 
@@ -544,6 +558,30 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true });
   });
 
+  // 加好友：聊满 10 句后解锁
+  socket.on('add_friend', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '会话不存在' });
+    if ((room.msgCount || 0) < 10) return ack && ack({ ok: false, message: '聊满 10 句才能加好友' });
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const myNick = room.a === socket.id ? room.aNick : room.bNick;
+    const peerNick = room.a === socket.id ? room.bNick : room.aNick;
+    const myAnon = anonId || socket.id;
+    const peerAnon = (peerId && socketToAnon.get(peerId)) || peerId;
+    const mine = getOrCreate(myAnon);
+    if (!mine.friends) mine.friends = [];
+    if (!mine.friends.some((f) => f.anonId === peerAnon)) mine.friends.push({ anonId: peerAnon, nickname: peerNick, at: Date.now() });
+    if (peerAnon !== myAnon) {
+      const theirs = getOrCreate(peerAnon);
+      if (!theirs.friends) theirs.friends = [];
+      if (!theirs.friends.some((f) => f.anonId === myAnon)) theirs.friends.push({ anonId: myAnon, nickname: myNick, at: Date.now() });
+    }
+    saveState();
+    ack && ack({ ok: true, friendNickname: peerNick });
+    if (peer) peer.emit('friend_added', { roomId: socketToRoom.get(socket.id), nickname: myNick });
+  });
+
   // ---------- 群聊大厅 ----------
   socket.on('join_group', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
@@ -567,6 +605,7 @@ io.on('connection', (socket) => {
     const topic = socketToGroup.get(socket.id);
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
+    if (topic === 'voice') return ack && ack({ ok: false, message: '语音群聊仅支持语音消息' });
     const text = String(data && data.text || '').slice(0, 1000);
     if (!text.trim()) return ack && ack({ ok: false });
     const nickname = g.members.get(socket.id).nickname;
