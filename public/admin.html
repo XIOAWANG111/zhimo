@@ -85,10 +85,13 @@ async function load() {
       <div class="rec-head"><div class="id">${r.anonId}</div></div>
       <div class="badges">${badges}</div>
       ${r.voiceF0 ? `<div class="meta">声纹基频 ${r.voiceF0}Hz · 有效帧 ${r.voiceFrames || '—'} · 低音帧占比 ${r.voiceLowRatio != null ? Math.round(r.voiceLowRatio * 100) + '%' : '—'}（女声线 ≥165Hz）</div>` : ''}
-      ${r.voiceAudio ? '<audio controls preload="none" data-audio="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
+      ${r.voiceAudio ? '<audio controls preload="none" data-audio="' + r.voiceAudio + '" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
+      ${r.challengeCode ? `<div class="meta">随机数字应读：<b style="font-size:16px;letter-spacing:4px;color:#b3564a">${r.challengeCode}</b></div>` : ''}
+      ${r.challengeAudio ? '<audio controls preload="none" data-audio="' + r.challengeAudio + '" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
       <div class="actions">
         ${r.voiceAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放语音</button>' : ''}
+        ${r.challengeAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放数字录音</button>' : ''}
         ${r.hand && r.decision === 'pending' ? `<button class="primary" data-act="approve" data-id="${r.anonId}">复核通过</button><button class="danger" data-act="reject" data-id="${r.anonId}">复核拒绝</button>` : ''}
         <button class="${r.banned ? 'secondary' : 'danger'}" data-act="ban" data-id="${r.anonId}">${r.banned ? '解除封禁' : '封禁用户'}</button>
       </div>`;
@@ -102,7 +105,7 @@ $('list').addEventListener('click', async (e) => {
   const act = btn.dataset.act;
   if (act === 'loadaudio') {
     const file = btn.dataset.file;
-    const audio = btn.closest('.rec').querySelector('audio');
+    const audio = btn.closest('.rec').querySelector('audio[data-file="' + file + '"]');
     if (audio && audio.src) { audio.play(); return; }
     const res = await fetch('/api/admin/audio/' + file, { headers: { Authorization: 'Bearer ' + token } });
     if (!res.ok) return alert('语音加载失败');

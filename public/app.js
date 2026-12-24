@@ -211,16 +211,74 @@ async function onVoicePass(pitch) {
       body: JSON.stringify({ method: 'speech+pitch', f0: pitch.f0, frames: pitch.frames, lowRatio: pitch.lowRatio }),
     });
   } catch {}
-  showStep('stepDone');
+  startChallenge();
 }
 
 $('voiceStart').onclick = voiceRecognize;
 $('voiceRetry').onclick = voiceRecognize;
 
+// ==================== 随机数字朗读验证（第二层，防 AI 预录/乱读） ====================
+let challengeCode = '';
+async function startChallenge() {
+  try {
+    const d = await (await fetch('/api/verify/challenge')).json();
+    challengeCode = d.code || '';
+  } catch { challengeCode = String(Math.floor(1000 + Math.random() * 9000)); }
+  $('challengeCode').textContent = challengeCode;
+  $('challengeResult').innerHTML = '';
+  $('challengeStatus').textContent = '点击按钮后，逐个清晰读出上面的数字。';
+  $('challengeStart').hidden = false;
+  $('challengeStart').disabled = false;
+  $('challengeRetry').hidden = true;
+  showStep('stepChallenge');
+}
+
+function hasVoiceActivity(pcm) {
+  if (!pcm || pcm.length < 200) return false;
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
+  return Math.sqrt(sum / pcm.length) > 0.015;
+}
+
+function challengeRecognize() {
+  $('challengeStatus').textContent = '正在录音，请朗读上方数字…';
+  $('challengeStart').disabled = true;
+  startPitchCapture().then(() => {
+    $('challengeStatus').textContent = '请清晰读出每个数字，5 秒后自动结束…';
+    setTimeout(() => {
+      stopPitchCapture();
+      if (!hasVoiceActivity(pitchPcm)) {
+        $('challengeResult').innerHTML = '<div class="bad">没有检测到声音，请靠近麦克风重新朗读。</div>';
+        $('challengeStatus').textContent = '未通过，请重新朗读。';
+        $('challengeStart').disabled = false;
+        $('challengeRetry').hidden = false;
+        return;
+      }
+      let blob = null, name = 'challenge.webm';
+      if (audioChunks.length) blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
+      else if (pitchPcm.length) { blob = encodeWav(pitchPcm, voiceSampleRate); name = 'challenge.wav'; }
+      if (blob) {
+        const fd = new FormData();
+        fd.append('audio', blob, name);
+        fd.append('code', challengeCode);
+        fetch('/api/verify/challenge-audio', { method: 'POST', body: fd }).catch(() => {});
+      }
+      $('challengeResult').innerHTML = '<div class="ok">✓ 数字朗读已提交</div>';
+      $('challengeStatus').textContent = '验证完成。';
+      showStep('stepDone');
+    }, 5000);
+  }).catch(() => {
+    $('challengeStatus').textContent = '麦克风被拒绝或无法访问，请允许权限后重试。';
+    $('challengeStart').disabled = false;
+  });
+}
+$('challengeStart').onclick = challengeRecognize;
+$('challengeRetry').onclick = challengeRecognize;
+
 // ==================== 流程编排 ====================
 function showStep(id) {
-  ['stepVoice', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
-  const order = ['stepVoice', 'stepDone'];
+  ['stepVoice', 'stepChallenge', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  const order = ['stepVoice', 'stepChallenge', 'stepDone'];
   const idx = order.indexOf(id);
   document.querySelectorAll('#gateSteps .step-pill').forEach((p) => {
     const i = order.indexOf(p.dataset.step);
@@ -244,17 +302,7 @@ async function initTestEntry() {
     const cfg = await (await fetch('/api/config')).json();
     if (cfg.testEnabled) $('testEntry').classList.remove('hidden');
   } catch {}
-  // 若当前浏览器已通过验证（含测试账号），直接跳到完成页
-  try {
-    const s = await (await fetch('/api/verify/status', { cache: 'no-store' })).json();
-    if (s.voice && s.hand && !s.banned) {
-      $('voiceStart').hidden = true;
-      $('doneText').textContent = s.isTest
-        ? '当前为测试账号，已跳过验证。进入匹配后可测试聊天功能。'
-        : '你已完成验证，可直接进入匹配。';
-      showStep('stepDone');
-    }
-  } catch {}
+  // 已改为每次重新进入都要重新验证：不再因历史验证记录跳过验证门
 }
 $('testToggle').onclick = () => $('testBox').classList.toggle('hidden');
 $('testActivate').onclick = async () => {

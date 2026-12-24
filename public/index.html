@@ -23,13 +23,15 @@
   <nav class="steps" id="gateSteps">
     <div class="step-pill active" data-step="stepVoice"><i>1</i> 声纹</div>
     <div class="step-line"></div>
+    <div class="step-pill" data-step="stepChallenge"><i>2</i> 数字</div>
+    <div class="step-line"></div>
     <div class="step-pill" data-step="stepDone"><i>✓</i> 进入</div>
   </nav>
 
   <section class="hero">
     <div class="hero-glow">茉</div>
     <h1>夜色很轻<br>只说给同频的她</h1>
-    <p>一次声纹验证，守住这片只属于成年女性的安静角落。</p>
+    <p>两道语音验证，守住这片只属于成年女性的安静角落。</p>
   </section>
 
   <!-- 第 1 步：语音验证 -->
@@ -43,6 +45,19 @@
     </div>
     <p class="voice-status" id="voiceStatus" role="status">点击按钮后开始说话，请一次性完整读完。</p>
     <div class="voice-result" id="voiceResult"></div>
+  </section>
+
+  <!-- 第 2 步：随机数字朗读验证 -->
+  <section class="card step-card hidden" id="stepChallenge">
+    <div class="step"><div class="num">02</div><h2>数字朗读</h2></div>
+    <p class="hint">请用你的声音清晰朗读下面这组<b>随机数字</b>（约 5 秒，用于确认是实时真人朗读）：</p>
+    <div class="voice-script challenge-code" id="challengeCode">----</div>
+    <div class="voice-actions">
+      <button class="primary" id="challengeStart">开始朗读数字</button>
+      <button class="secondary" id="challengeRetry" hidden>重新朗读</button>
+    </div>
+    <p class="voice-status" id="challengeStatus" role="status">点击按钮后，逐个清晰读出上面的数字。</p>
+    <div class="voice-result" id="challengeResult"></div>
   </section>
 
   <!-- 完成提示 -->

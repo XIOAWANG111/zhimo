@@ -177,6 +177,21 @@ app.post('/api/verify/voice-audio', anonMiddleware, audioUpload.single('audio'),
   res.json({ ok: true });
 });
 
+// 随机数字挑战：生成 4 位随机数字，要求用户朗读（防 AI 预录女声）
+app.get('/api/verify/challenge', anonMiddleware, (req, res) => {
+  res.json({ code: String(Math.floor(1000 + Math.random() * 9000)) });
+});
+
+// 随机数字朗读录音上传（供后台人工比对：应读数字 vs 录音）
+app.post('/api/verify/challenge-audio', anonMiddleware, audioUpload.single('audio'), (req, res) => {
+  const v = getOrCreate(req.anonId);
+  if (v.challengeAudio) { try { fs.unlinkSync(path.join(UPLOAD_DIR, v.challengeAudio)); } catch {} }
+  v.challengeCode = String(req.body.code || '');
+  v.challengeAudio = req.file ? req.file.filename : null;
+  saveState();
+  res.json({ ok: true });
+});
+
 // 手部活体检测完成（前端动作检测通过后上报）
 app.post('/api/verify/hand-complete', anonMiddleware, (req, res) => {
   const v = getOrCreate(req.anonId);
@@ -229,6 +244,8 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     voiceLowRatio: v.voiceLowRatio ?? null,
     voiceAudio: v.voiceAudio || null,
     voiceAt: v.voiceAt || null,
+    challengeCode: v.challengeCode || null,
+    challengeAudio: v.challengeAudio || null,
     hand: !!v.hand,
     decision: v.decision || null,
     video: v.video || null,
