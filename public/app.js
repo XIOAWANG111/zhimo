@@ -378,15 +378,17 @@ function show(id) {
   ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   document.body.classList.toggle('chatting', id === 'chat');
   if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
-  else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); document.documentElement.style.removeProperty('--app-height'); }
+  else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); }
 }
 
-// 手机软键盘聊天适配（visualViewport 为主 + 输入框 focus 兜底）：
-// 1) 用 visualViewport.height 设 --app-height，键盘弹起/收起输入框都贴键盘上沿；
-// 2) 键盘判定不再只依赖 innerHeight-vh（部分安卓浏览器键盘弹起时 innerHeight 跟着缩小导致差值不足），
-//    改为「输入框聚焦 && 可视高度较基线明显下降」或「innerHeight-vh>80」；
-// 3) focus 时主动重算高度（有些 WebView 键盘弹起不触发 visualViewport.resize）；
-// 4) 键盘弹起动画期间多次重算取最终稳定高度，避免卡片底部留白；rAF 节流 + 8px 阈值，不监听 scroll。
+// 手机软键盘聊天适配（跨浏览器稳健方案）：
+// 1) 布局完全交给 CSS：聊天页 position:fixed; inset:0 + flex 列，viewport 用
+//    interactive-widget=resizes-content，键盘弹起时浏览器原生收缩布局视口，
+//    输入栏贴键盘、消息区 flex:1 占满剩余——不靠 JS 猜任何绝对高度，避免各浏览器
+//    visualViewport 语义差异导致的撑爆/留白/聊天区不可见；
+// 2) JS 只负责切 keyboard-open 类（折叠破冰/快捷栏、压缩头部）与滚底；
+// 3) 键盘判定用「输入框聚焦 && 可视高度较基线下降」或「innerHeight-vh>120」，
+//    focus 时主动同步，兼容不触发 resize 的 WebView；rAF 节流 + 8px 阈值。
 let lastChatH = 0, chatResizeRaf = 0, keyboardTimer = 0, keyboardSyncTimer = 0;
 let msgFocused = false, baseVh = 0;
 const debugEl = location.search.includes('debug') ? (() => {
@@ -404,18 +406,11 @@ function applyChatHeight(force) {
   const keyboard = (msgFocused && (baseVh - vh > 100 || ih - vh > 60)) || (ih - vh > 120);
   const wasKeyboard = document.body.classList.contains('keyboard-open');
   document.body.classList.toggle('keyboard-open', keyboard);
-  // 可视区底部=offsetTop+height，部分浏览器键盘弹起把差额放到 offsetTop，单取 height 会偏小
-  // 只用 visualViewport.height：加 offsetTop 在部分浏览器会把卡片撑爆（聊天区被顶出屏幕），
-  // 加 innerHeight 上限又会把高度砍小（底部留白）。纯 vh 最稳；
-  // 下限 280px 防止个别浏览器把可视区压到只剩一条时聊天区完全不可见。
-  const appH = Math.max(vh, 280);
-  if (!force && Math.abs(appH - lastChatH) < 8) {
-    if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${lastChatH} kb=${keyboard} focus=${msgFocused}`;
-    return;
-  }
-  lastChatH = appH;
-  document.documentElement.style.setProperty('--app-height', appH + 'px');
-  if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${appH} kb=${keyboard} focus=${msgFocused}`;
+  // 布局高度交给 CSS(fixed inset:0 + flex) 与 viewport interactive-widget=resizes-content，
+  // JS 只负责切 keyboard-open 类（折叠破冰/快捷栏、压缩头部），不再设任何绝对高度。
+  if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} kb=${keyboard} focus=${msgFocused}`;
+  if (!force && Math.abs(vh - lastChatH) < 8) return;
+  lastChatH = vh;
   if (keyboard && !wasKeyboard) {
     clearTimeout(keyboardTimer);
     keyboardTimer = setTimeout(scrollChat, 260);
@@ -498,19 +493,25 @@ function payload() {
 
 function getSocket() {
   if (socket) return socket;
-  socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'], timeout: 10000, reconnectionDelayMax: 3000 });
+  // 显式重连策略：无限次重连 + 快速退避，配合服务端 90s 心跳容忍，切后台回前台能自动恢复
+  socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'],
+    timeout: 10000, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 800,
+    reconnectionDelayMax: 3000 });
   socket.on('connect', () => {
     if (matched && session) {
       const previous = session, connection = socket.id;
       socket.timeout(10000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
         if (!socket.connected || connection !== socket.id || session !== previous) return;
-        if (err || !result) { finish('原会话已结束或无法恢复，请重新匹配。'); socket.disconnect(); return; }
+        if (err || !result) { finish('原会话已结束或无法恢复，请重新匹配。'); return; } // 保留连接，不主动断开，便于立即重新匹配
         session = result; reconnecting = false; watch(); updatePresence();
       });
     } else if (queued) { socket.emit('join_queue', payload()); watch(); }
   });
   socket.on('connect_error', () => watch());
-  socket.on('disconnect', (reason) => { if (reason === 'io server disconnect' && (queued || matched)) finish('连接已断开，请重新匹配。'); });
+  socket.on('disconnect', (reason) => {
+    // 只有服务端主动踢下线才结束会话；网络抖动/切后台冻结由 socket.io 自动重连 + resume_chat 恢复
+    if (reason === 'io server disconnect' && (queued || matched)) finish('连接已断开，请重新匹配。');
+  });
   socket.on('online_count', (data) => {
     const el = $('onlineCount');
     if (el && data && typeof data.online === 'number') el.textContent = data.online;
@@ -1104,7 +1105,6 @@ $('message').addEventListener('blur', () => {
     msgFocused = false;
     clearTimeout(keyboardTimer); clearTimeout(keyboardSyncTimer);
     document.body.classList.remove('keyboard-open');
-    document.documentElement.style.removeProperty('--app-height');
     lastChatH = 0;
     scrollChat();
   });
@@ -1133,6 +1133,20 @@ $('report').onclick = () => {
 };
 
 window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });
+// 手机切后台会冻结定时器导致连接假死；切回前台时主动唤醒重连并刷新聊天视口状态。
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (socket && !socket.connected && (queued || matched || groupMode)) socket.connect();
+  else if (socket && socket.connected && matched && session) {
+    // 连接看似还在但后台可能已僵死，主动确认一次房间是否仍有效
+    const connection = socket.id, previous = session;
+    socket.timeout(8000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
+      if (!socket.connected || connection !== socket.id || session !== previous) return;
+      if (err || !result || !result.ok) finish('会话已失效，请重新匹配。');
+    });
+  }
+  if (document.body.classList.contains('chatting')) syncChatHeight();
+});
 
 // ==================== 破冰话题（参考匿名聊天站） ====================
 const ICEBREAKERS = [

@@ -10,6 +10,10 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   maxHttpBufferSize: 20 * 1024 * 1024, // 限时照片 base64 上限 20MB
+  // 手机切后台时 JS 定时器会被冻结，默认 pingTimeout=20s 太短会被误判掉线并销毁房间。
+  // 放宽到 90s，配合前端 visibilitychange 回前台主动重连 + resume_chat 恢复会话。
+  pingInterval: 25000,
+  pingTimeout: 90000,
 });
 
 const PORT = process.env.PORT || 3000;

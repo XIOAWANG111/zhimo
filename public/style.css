@@ -241,8 +241,10 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
   .quick-actions button{min-height:34px;font-size:11.5px}
   /* 聊天时锁定整页滚动，消息区独占剩余高度独立滚动；键盘弹起时输入框贴键盘上沿 */
   html:has(body.chatting){overflow:hidden;overscroll-behavior:none}
-  body.chatting{position:fixed;top:0;left:0;right:0;overflow:hidden;overscroll-behavior:none;min-height:0;height:var(--app-height,100dvh)}
-  body.chatting #main{height:100%;display:flex;flex-direction:column;padding:10px 10px 8px;overflow:hidden}
+  /* 聊天页铺满可视视口(fixed inset:0)，键盘弹起时浏览器原生收缩可视区，
+     输入栏贴底、消息区 flex:1 占满剩余，跨浏览器无需 JS 猜高度 */
+  body.chatting{position:fixed;inset:0;overflow:hidden;overscroll-behavior:none;min-height:0;display:flex;flex-direction:column}
+  body.chatting #main{flex:1;min-height:0;height:auto;display:flex;flex-direction:column;padding:10px 10px 8px;overflow:hidden}
   body.chatting #chat{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:14px;overflow:hidden;touch-action:manipulation}
   body.chatting #chat .chat-head,body.chatting #chat .icebreaker,body.chatting #chat .chatbar,
   body.chatting #chat .voice-tip,body.chatting #chat .quick-actions{flex:none}
