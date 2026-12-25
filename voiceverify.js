@@ -765,12 +765,11 @@ module.exports = function createVoiceVerify(opts) {
     for (const s of sessions.values()) if (s.user_id === userId && s.status === 'pending') s.status = 'expired';
 
     const ua = (meta && meta.ua) || '';
-    const isMobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|MQQBrowser|KAKAO/i.test(ua);
-    const isChromeEdge = /(Edg|Chrome)\/(\d+)/.test(ua) && !isMobile;
     const secure = !!(meta && (meta.secure || meta.localhost));
     const wantsStrict = !!(body && body.clientMode === 'strict');
-    // 严格模式仅桌面 Chrome/Edge + HTTPS(localhost 视为安全)；其余一律降级为“录音+人工复核”
-    const mode = wantsStrict && !isMobile && isChromeEdge && secure ? 'strict' : 'fallback';
+    // 严格模式不再按 UA/设备限制：手机(iPhone Safari/安卓 Chrome)是主力设备，只要客户端声明 strict 且安全上下文即可。
+    // 严格性由 AudioWorklet 实时流式分片 + 服务端时序校验 + 拒绝 recorder 兜底保证（见 addChunk 的 stream 校验）。
+    const mode = wantsStrict && secure ? 'strict' : 'fallback';
 
     const sentence = pickSentence();
     const id = 'vs_' + crypto.randomBytes(8).toString('hex');

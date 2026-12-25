@@ -103,11 +103,10 @@ function voiceBrowserKind() {
   if (/Safari\//.test(ua) && !/Chrome\//.test(ua)) return 'safari';
   return 'other';
 }
-// 严格模式仅允许：桌面 Chrome/Edge + HTTPS(或 localhost) + AudioWorklet 流式
+// 严格模式：只要支持 AudioWorklet 实时流式 + 安全上下文即可（含 iPhone Safari / 安卓 Chrome——手机是主力设备）
 function detectClientMode() {
   const cap = voiceCapabilities();
-  const bk = voiceBrowserKind();
-  const strict = window.isSecureContext === true && cap.hasWorklet && !voiceIsMobileUA() && (bk === 'chrome' || bk === 'edge');
+  const strict = window.isSecureContext === true && cap.hasWorklet;
   return strict ? 'strict' : 'fallback';
 }
 function isVirtualMicLabel(label) {
@@ -379,15 +378,24 @@ async function recordStreamV2(stream, round) {
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
   const workletSrc = "class ZhimoPcm extends AudioWorkletProcessor{process(inputs){const ch=inputs[0]&&inputs[0][0];if(ch)this.port.postMessage(ch.slice(0));return true}}registerProcessor('zhimo-pcm',ZhimoPcm);";
   const blobUrl = URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }));
-  await ctx.audioWorklet.addModule(blobUrl);
-  URL.revokeObjectURL(blobUrl);
+  let workletLoaded = false;
+  try {
+    await ctx.audioWorklet.addModule(blobUrl);
+    workletLoaded = true;
+  } catch {
+    // iOS Safari 等对 blob URL 的 addModule 支持不稳：回退到真实文件路径
+    try { await ctx.audioWorklet.addModule('/zhimo-pcm-worklet.js'); workletLoaded = true; } catch {}
+  }
+  try { URL.revokeObjectURL(blobUrl); } catch {}
+  if (!workletLoaded) { try { await ctx.close(); } catch {} stopTracks(stream); throw new Error('worklet'); }
   const src = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'zhimo-pcm');
   src.connect(node);
 
   const ratio = ctx.sampleRate / VOICE_V2_TARGET_RATE;
-  let accum = 0, accumN = 0;
   let outBuf = [];
+  // 线性插值重采样状态（跨块保留）：处理非整数采样率比(如 44100→16000)，避免变速/F0 偏移
+  let rsPhase = 0, rsPrev = 0, rsHave = false;
   let seq = 0, sendChain = Promise.resolve();
   let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
   let finished = false, silentWarned = false, shortWarned = false;
@@ -411,6 +419,16 @@ async function recordStreamV2(stream, round) {
     }
     return pcm;
   };
+  const rsPush = (x) => {
+    if (!rsHave) { rsPrev = x; rsHave = true; rsPhase = 0; return; }
+    while (rsPhase < 1) {
+      outBuf.push(rsPrev + (x - rsPrev) * rsPhase);
+      rsPhase += ratio;
+      if (outBuf.length >= VOICE_V2_CHUNK_SAMPLES) { sendChunk(toInt16(outBuf)); outBuf = []; }
+    }
+    rsPhase -= 1;
+    rsPrev = x;
+  };
 
   node.port.onmessage = (e) => {
     if (finished) return;
@@ -422,17 +440,7 @@ async function recordStreamV2(stream, round) {
     else noiseEst = Math.min(noiseEst * 0.995 + rms * 0.005, 0.02);
     const thresh = spoke ? Math.max(0.010, noiseEst * 2) : Math.max(0.02, noiseEst * 3);
     if (rms > thresh) { hasVoice = true; spoke = true; lastVoiceAt = Date.now(); }
-    for (let i = 0; i < arr.length; i++) {
-      accum += arr[i]; accumN++;
-      if (accumN >= ratio) {
-        outBuf.push(accum / accumN);
-        accum = 0; accumN = 0;
-        if (outBuf.length >= VOICE_V2_CHUNK_SAMPLES) {
-          sendChunk(toInt16(outBuf));
-          outBuf = [];
-        }
-      }
-    }
+    for (let i = 0; i < arr.length; i++) rsPush(arr[i]);
   };
 
   $('voiceStatus').textContent = roundNo === 2
