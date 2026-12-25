@@ -37,9 +37,9 @@
   <!-- 第 1 步：语音验证严格模式（两轮动态挑战 + 流式上传 + 本地 ASR + 声学/反合成/设备融合判定） -->
   <section class="card step-card" id="stepVoice">
     <div class="step"><div class="num">01</div><h2>语音验证 · 严格模式</h2></div>
-    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮动态挑战：先读随机承诺句+随机码，再慢速逐位读新的随机码。录音仅用于实时转写验证（境外第三方，不保存），不公开、不保留。</p>
+    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮挑战：先读随机承诺句，通过后<b>立即弹出一个随机验证码</b>快速读出。录音仅用于实时转写验证（境外第三方，不保存），不公开、不保留。</p>
     <div class="voice-script" id="voiceScript">正在获取验证内容…</div>
-    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请一起读出）</div>
+    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请快速读出）</div>
     <div class="voice-actions">
       <button class="primary" id="voiceStart">开始朗读</button>
       <button class="secondary" id="voiceRetry" hidden>重新录制</button>

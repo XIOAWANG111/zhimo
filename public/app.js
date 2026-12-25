@@ -16,8 +16,7 @@ const VOICE_REASON_TEXT = {
   no_speech: '没有检测到有效声音，请检查麦克风后重试（本次不计次数）。',
   too_short: '说话时间太短，请完整读出整句（本次不计次数）。',
   text_mismatch: '识别内容与验证句不一致，请完整读出上方句子（按提示朗读）。',
-  code_mismatch: '随机验证码未读对，请清晰、逐位读出验证码。',
-  round2_not_slow: '没有检测到数字之间的停顿：第二轮请慢速逐位读出验证码，每个数字之间停一下（约 0.4 秒）。',
+  code_mismatch: '随机验证码未读对，将重头开始验证（重新读承诺句）。',
   low_confidence: '识别置信度较低，请在安静环境下重录。',
   pitch_low: '音高未通过（疑似男声或发声异常），未通过。',
   pitch_borderline: '音高处于边界（可能为低音女声），已转人工复核。',
@@ -140,7 +139,7 @@ async function getUserMediaCompat() {
 
 function voiceModeTipText(mode) {
   return mode === 'strict'
-    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 慢速逐位读新随机码）。'
+    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 快速读随机码）。'
     : '降级模式：当前设备/浏览器仅支持录音+人工复核（不给高可信）。建议用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。';
 }
 
@@ -153,19 +152,18 @@ function applyVoiceRoundUI() {
   $('voiceRetry').hidden = true;
   $('voiceResult').innerHTML = '';
   if (s.roundType === 'repeat_code') {
-    $('voiceScript').textContent = '第二轮：慢速逐位读出下方验证码（每个数字之间停顿约 0.4 秒）';
+    $('voiceScript').textContent = '第二轮：快速读出下方随机验证码';
     $('voiceCode').textContent = s.challengeCode || '----';
     $('challengeHint').classList.remove('hidden');
-    $('voiceStart').textContent = '开始慢读验证码';
-    $('voiceStatus').textContent = '点击「开始慢读验证码」，逐位慢读（例如 1…2…3…4…5），读完停顿一下自动判定。';
+    $('voiceStart').textContent = '开始读验证码';
+    $('voiceStatus').textContent = '点击「开始读验证码」，快速读出验证码数字（如 1、2、3、4），读完停顿一下自动判定。';
   } else {
     $('voiceScript').textContent = s.sentence || '正在获取验证句…';
-    $('voiceCode').textContent = s.challengeCode || '----';
-    $('challengeHint').classList.remove('hidden');
+    $('challengeHint').classList.add('hidden'); // 第一轮只读句子，不显示验证码
     $('voiceStart').textContent = '开始朗读';
     $('voiceStatus').textContent = s.mode === 'strict'
-      ? '第一轮：点击「开始朗读」，用自然语速读出上方句子和验证码；通过后进入第二轮慢读数字。'
-      : '点击「开始朗读」，用自然语速读出上方句子和验证码；降级模式结果仅转人工复核。';
+      ? '第一轮：点击「开始朗读」，用自然语速读出上方句子；通过后立即进入验证码关。'
+      : '点击「开始朗读」，用自然语速读出上方句子；降级模式结果仅转人工复核。';
   }
 }
 function voiceModeTipEl() {
@@ -234,7 +232,7 @@ function resetVoiceStartBtn() {
   $('voiceStart').disabled = false;
   $('voiceStart').hidden = false;
   const s = voiceSession;
-  $('voiceStart').textContent = (s && s.roundType === 'repeat_code') ? '开始慢读验证码' : '开始朗读';
+  $('voiceStart').textContent = (s && s.roundType === 'repeat_code') ? '开始读验证码' : '开始朗读';
 }
 
 function voiceFinishError(msg) {
@@ -328,7 +326,7 @@ function handleVoiceV2Result(d, round) {
       voiceSession.expiresAt = d.expiresAt || 0;
     }
     applyVoiceRoundUI();
-    $('voiceResult').innerHTML = '<div class="ok">第一轮通过，进入第二轮</div>';
+    $('voiceResult').innerHTML = '<div class="ok">第一轮通过，立即进入验证码关</div>';
     return;
   }
   if (d.status === 'passed') {
@@ -357,12 +355,14 @@ function handleVoiceV2Result(d, round) {
     return;
   }
   voiceSession = null;
+  $('challengeHint').classList.add('hidden'); // 未通过：隐藏当前码，重头开始（重新读承诺句）
   const left = typeof d.retriesLeft === 'number' ? d.retriesLeft : null;
   const counted = d.counted !== false;
   $('voiceResult').innerHTML = '<div class="bad">' + (VOICE_REASON_TEXT[reason] || '未通过，请重试。') + '</div>'
     + (d.asrText ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
     + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
-  $('voiceStatus').textContent = left === 0 ? '验证次数已用完，请使用邀请码 / 好友担保或人工审核。' : '未通过，可重新录制。';
+  $('voiceStatus').textContent = left === 0 ? '验证次数已用完，请使用邀请码 / 好友担保或人工审核。'
+    : (reason === 'code_mismatch' ? '验证码未读对，将从第一步（读承诺句）重头开始，请点击「开始朗读」。' : '未通过，可重新录制。');
   $('voiceRetry').hidden = false;
   resetVoiceStartBtn();
   if (left === 0) {

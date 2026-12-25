@@ -608,7 +608,12 @@ async function callAsr(pcmBuf, round, analysis) {
     }
     if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
     const mode = process.env.ASR_MOCK_TEXT_MODE || 'correct';
-    if (mode === 'wrong_code') return { text: round.challenge_text.replace(round.code, '0000'), confidence: 0.92 };
+    if (mode === 'wrong_code') {
+      // 仅第二轮（有随机码）时模拟读错码：把码替换成 0000
+      const txt = (round.code && round.challenge_text.includes(round.code))
+        ? round.challenge_text.replace(round.code, '0000') : round.challenge_text;
+      return { text: txt, confidence: 0.92 };
+    }
     if (mode === 'wrong_text') return { text: '今天天气真不错我们出去玩吧', confidence: 0.92 };
     return { text: round.challenge_text, confidence: 0.92 };
   }
@@ -630,7 +635,7 @@ module.exports = function createVoiceVerify(opts) {
 
   function pickSentence() { return SENTENCES[Math.floor(Math.random() * SENTENCES.length)]; }
   function randomCode() {
-    const len = 4 + Math.floor(Math.random() * 3); // 4~6 位
+    const len = 4; // 固定 4 位：验证码关时间短、快速读
     let s = String(1 + Math.floor(Math.random() * 9));
     for (let i = 1; i < len; i++) s += String(Math.floor(Math.random() * 10));
     return s;
@@ -645,9 +650,10 @@ module.exports = function createVoiceVerify(opts) {
   }
 
   function makeRound(type, sentence, code) {
-    const challenge_text = type === 'sentence' ? (sentence + '验证码 ' + code + '。') : ('验证码 ' + code + '。');
+    // 第一轮只读承诺句（不含随机码）；第二轮只读随机码
+    const challenge_text = type === 'sentence' ? sentence : ('验证码 ' + code + '。');
     return {
-      type, sentence: sentence || '', code, challenge_text,
+      type, sentence: sentence || '', code: code || '', challenge_text,
       expiresAt: Date.now() + SESSION_TTL_MS, chunks: [], chunkTimes: [], nextSeq: 0, bytes: 0,
       mode: null, modeExplicit: false, submitted: false, status: 'pending', reason: null, result: null, asr: null,
     };
@@ -712,20 +718,18 @@ module.exports = function createVoiceVerify(opts) {
     const targetNorm = normText(r.challenge_text);
     const codeOk = codeMatches(asrNorm, r.code);
     if (r.type === 'sentence') {
+      // 第一轮：只校验承诺句内容（不含随机码）
       const sim = similarity(asrNorm, targetNorm);
       const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
-      const textOk = sim >= 0.75 && hits >= 2; // 3 个中性关键词命中≥2（容忍「平台规则」被识别成近义词）+ 整句相似度兜底
+      const textOk = sim >= 0.75 && hits >= 2; // 3 个中性关键词命中≥2 + 整句相似度兜底
       let reason = null;
-      if (!codeOk) reason = 'code_mismatch';
-      else if (!textOk) reason = 'text_mismatch';
-      return { similarity: +sim.toFixed(3), codeOk, textOk, requiredHits: hits, reason };
+      if (!textOk) reason = 'text_mismatch';
+      return { similarity: +sim.toFixed(3), codeOk: true, textOk, requiredHits: hits, reason };
     }
-    // 第二轮（慢速逐位复读随机码）：包含随机码 + 至少 2 处停顿 + 总时长达标（慢读）
+    // 第二轮：快速读出随机码（时间短、不要求慢读停顿），只校验随机码内容
     const sim = similarity(asrNorm, targetNorm);
-    const minDur = r.code.length * 0.5 + 0.2; // 4位≥2.2s 5位≥2.7s 6位≥3.2s
     let reason = null;
     if (!codeOk) reason = 'code_mismatch';
-    else if (analysis.innerPauses < 2 || analysis.durationSec < minDur) reason = 'round2_not_slow';
     return { similarity: +sim.toFixed(3), codeOk, textOk: codeOk, requiredHits: REQUIRED_WORDS.length, reason };
   }
 
@@ -769,10 +773,9 @@ module.exports = function createVoiceVerify(opts) {
     const mode = wantsStrict && !isMobile && isChromeEdge && secure ? 'strict' : 'fallback';
 
     const sentence = pickSentence();
-    const code = randomCode();
     const id = 'vs_' + crypto.randomBytes(8).toString('hex');
     const fp = body && typeof body.deviceFp === 'string' ? body.deviceFp.slice(0, 64) : '';
-    const r1 = makeRound('sentence', sentence, code);
+    const r1 = makeRound('sentence', sentence, ''); // 第一轮只读承诺句，不含随机码
     const session = {
       id, user_id: userId, status: 'pending', round: 1, mode,
       rounds: { 1: r1, 2: null },
@@ -798,7 +801,7 @@ module.exports = function createVoiceVerify(opts) {
       status: 200,
       body: {
         ok: true, sessionId: id, mode, round: 1, roundType: 'sentence',
-        sentence, challengeCode: code, codeDigits: code.length, challengeText: r1.challenge_text,
+        sentence, challengeText: r1.challenge_text,
         expiresAt: r1.expiresAt, ttlMs: SESSION_TTL_MS,
         retriesLeft: Math.max(0, MAX_ATTEMPTS - attempts),
       },
