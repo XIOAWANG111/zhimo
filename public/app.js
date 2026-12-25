@@ -491,6 +491,16 @@ function payload() {
   return { topic: document.querySelector('input[name="topic"]:checked').value };
 }
 
+// 发送失败/切前台探活失败时主动重连：服务端会保留房间 90s 并按 anonId 重绑 socket。
+let healing = false;
+function healConnection() {
+  if (!socket || healing) return;
+  healing = true;
+  setTimeout(() => { healing = false; }, 3000);
+  socket.disconnect(); // 手动 disconnect 会停掉自动重连，随后显式重连走全新 connect -> resume_chat
+  setTimeout(() => socket.connect(), 80);
+}
+
 function getSocket() {
   if (socket) return socket;
   // 显式重连策略：无限次重连 + 快速退避，配合服务端 90s 心跳容忍，切后台回前台能自动恢复
@@ -1084,7 +1094,10 @@ function send() {
   socket.timeout(9000).emit('chat_message', { roomId, text }, (err, result) => {
     if (roomId !== session.roomId) return;
     if (!err && result && result.ok) status.remove();
-    else status.textContent = (result && result.message) || '未确认送达，请检查连接。';
+    else {
+      status.textContent = (result && result.message) || '连接不稳，正在恢复…';
+      healConnection(); // 会话失效/超时时主动重连并按 anonId 重绑房间
+    }
   });
 }
 $('send').onclick = send;
@@ -1142,7 +1155,7 @@ document.addEventListener('visibilitychange', () => {
     const connection = socket.id, previous = session;
     socket.timeout(8000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
       if (!socket.connected || connection !== socket.id || session !== previous) return;
-      if (err || !result || !result.ok) finish('会话已失效，请重新匹配。');
+      if (err || !result || !result.ok) healConnection();
     });
   }
   if (document.body.classList.contains('chatting')) syncChatHeight();

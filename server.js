@@ -25,6 +25,7 @@ function pickEnv(key, fallback) {
 }
 const ADMIN_PASSWORD = pickEnv('ADMIN_PASSWORD', 'change-me-123456');
 const REPORT_AUTOBAN = Number(process.env.REPORT_AUTOBAN || 3); // 被举报达到该次数自动暂停匹配
+const ROOM_GRACE_MS = 90000; // 1v1 房间断线重连宽限期：切后台回来仍能续聊
 // 测试口令：输入后跳过语音/手部验证，仅用于测试聊天功能。设为空字符串可关闭测试入口。
 const TEST_CODE = pickEnv('TEST_CODE', 'zhimo-test-2026');
 
@@ -389,7 +390,8 @@ function tryMatch(socket) {
 
   // 语音消息对所有房间开放
   const voiceEnabled = true;
-  const room = { a: socket.id, b: best, topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now(), msgCount: 0 };
+  const room = { a: socket.id, b: best, aAnon: me.anonId, bAnon: other.anonId,
+    topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now(), msgCount: 0 };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
@@ -464,6 +466,7 @@ function leaveGroup(socketId) {
 function leaveRoom(socketId, notify = true) {
   const room = roomOf(socketId);
   if (!room) return;
+  clearTimeout(room.graceTimer);
   const peerId = room.a === socketId ? room.b : room.a;
   const roomId = socketToRoom.get(socketId);
   socketToRoom.delete(socketId);
@@ -619,7 +622,8 @@ io.on('connection', (socket) => {
     const theirFriend = (theirs.friends || []).find((f) => f.anonId === myAnon);
     const myNick = theirFriend ? theirFriend.nickname : randomNickname();
     const peerNick = myFriend.nickname || randomNickname();
-    const room = { a: socket.id, b: peerSocket.id, topic: 'friend', aNick: myNick, bNick: peerNick, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
+    const room = { a: socket.id, b: peerSocket.id, aAnon: myAnon, bAnon: friendAnon,
+      topic: 'friend', aNick: myNick, bNick: peerNick, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
     rooms.set(roomId, room);
     socketToRoom.set(socket.id, roomId);
     socketToRoom.set(peerSocket.id, roomId);
@@ -719,12 +723,20 @@ io.on('connection', (socket) => {
     const { roomId, token } = data || {};
     const room = rooms.get(roomId);
     if (!room || room.token !== token) return ack && ack({ ok: false });
+    // 重连后 socket.id 变了：按 anonId 认出是 room 的哪一方，重绑到当前 socket
+    clearTimeout(room.graceTimer); room.graceTimer = null;
+    if (anonId && room.aAnon === anonId) room.a = socket.id;
+    else if (anonId && room.bAnon === anonId) room.b = socket.id;
+    else if (room.a === socket.id || !io.sockets.sockets.has(room.a)) room.a = socket.id;
+    else room.b = socket.id;
     socketToRoom.set(socket.id, roomId);
+    socketToAnon.set(socket.id, anonId || room.aAnon || room.bAnon || socket.id);
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
-    const scope = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[room.topic] || '间接聊颜';
-    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope, voiceEnabled: !!room.voiceEnabled, online: !!peer });
+    const scope = room.friendRoom ? '好友私聊' : ({ normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[room.topic] || '间接聊颜');
+    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope,
+      voiceEnabled: !!room.voiceEnabled, friendRoom: !!room.friendRoom, online: !!peer });
     if (peer) peer.emit('presence', { roomId, online: true });
   });
 
@@ -732,8 +744,24 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     waiting.delete(socket.id);
-    leaveRoom(socket.id, true);
-    leaveGroup(socket.id);
+    // 1v1 房间：切后台/网络抖动断线时先保留房间 90s 等待重连重绑，
+    // 不立刻销毁（否则 resume_chat 必然失败、发消息提示会话不存在/请检查连接）。
+    // 主动结束(end_chat/report_user/next_match/cancel)已显式调用 leaveRoom 销毁，不会走到这里。
+    const room = roomOf(socket.id);
+    if (room) {
+      const roomId = socketToRoom.get(socket.id);
+      const offlineId = socket.id; // 记录断线方槽位，超时销毁时通知仍在线的另一方
+      const peerId = room.a === socket.id ? room.b : room.a;
+      const peer = io.sockets.sockets.get(peerId);
+      if (peer) peer.emit('presence', { roomId, online: false });
+      clearTimeout(room.graceTimer);
+      room.graceTimer = setTimeout(() => {
+        const live = rooms.get(roomId);
+        if (live === room) leaveRoom(offlineId, true);
+      }, ROOM_GRACE_MS);
+    } else {
+      leaveGroup(socket.id);
+    }
     socketToAnon.delete(socket.id);
     broadcastOnline();
   });
