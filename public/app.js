@@ -7,8 +7,6 @@ let voiceV2Busy = false;
 let voiceMicLabel = '';
 
 const VOICE_V2_MAX_MS = 15000;
-const VOICE_V2_SILENCE_MS = 1000;
-const VOICE_V2_SILENCE_MS_R2 = 1250;
 const VOICE_V2_TARGET_RATE = 16000;
 const VOICE_V2_CHUNK_SAMPLES = 4000; // 250ms @16k
 
@@ -375,7 +373,7 @@ function handleVoiceV2Result(d, round) {
 // 流式路径：AudioWorklet 采集，每 250ms 一片 16k PCM16 实时上传（严格模式；按 round 区分两轮）
 async function recordStreamV2(stream, round) {
   const roundNo = round === 2 ? 2 : 1;
-  const silenceMs = roundNo === 2 ? VOICE_V2_SILENCE_MS_R2 : VOICE_V2_SILENCE_MS;
+  const silenceMs = roundNo === 2 ? 1500 : 1800;
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC();
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
@@ -392,7 +390,10 @@ async function recordStreamV2(stream, round) {
   let outBuf = [];
   let seq = 0, sendChain = Promise.resolve();
   let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
-  let finished = false, silentWarned = false;
+  let finished = false, silentWarned = false, shortWarned = false;
+  // 自适应静音判定：跟踪底噪 + 滞回（说过话后阈值降低），防手机/低增益麦克风把句中音量低的音节误判为静音导致截断
+  let noiseEst = 0.006, spoke = false;
+  const minRecMs = roundNo === 2 ? 1800 : 4000; // 最短录音时长保障：不到一句话长度不允许因静音停止
 
   const sendChunk = (int16) => {
     const body = int16.buffer;
@@ -417,7 +418,10 @@ async function recordStreamV2(stream, round) {
     let sum = 0;
     for (let i = 0; i < arr.length; i++) sum += arr[i] * arr[i];
     const rms = Math.sqrt(sum / arr.length);
-    if (rms > 0.02) { hasVoice = true; lastVoiceAt = Date.now(); }
+    if (rms < noiseEst) noiseEst = noiseEst * 0.7 + rms * 0.3;
+    else noiseEst = Math.min(noiseEst * 0.995 + rms * 0.005, 0.02);
+    const thresh = spoke ? Math.max(0.010, noiseEst * 2) : Math.max(0.02, noiseEst * 3);
+    if (rms > thresh) { hasVoice = true; spoke = true; lastVoiceAt = Date.now(); }
     for (let i = 0; i < arr.length; i++) {
       accum += arr[i]; accumN++;
       if (accumN >= ratio) {
@@ -432,18 +436,22 @@ async function recordStreamV2(stream, round) {
   };
 
   $('voiceStatus').textContent = roundNo === 2
-    ? '正在聆听… 请慢速逐位读出验证码，每个数字之间稍作停顿（约 0.4 秒）。'
-    : '正在聆听… 请清晰朗读上方句子和验证码，读完停顿一下。';
+    ? '正在聆听… 请快速读出验证码数字，读完停顿一下。'
+    : '正在聆听… 请清晰朗读上方句子，中途不用刻意停顿，读完停一下。';
 
   await new Promise((resolve) => {
     const timer = setInterval(() => {
       if (finished) return;
       const now = Date.now();
-      if (!hasVoice && now - startedAt > 1500 && !silentWarned) {
+      if (!hasVoice && now - startedAt > 2500 && !silentWarned) {
         silentWarned = true;
         $('voiceStatus').textContent = '没检测到声音：请靠近麦克风、确认未静音后再读（最长 15 秒）。';
       }
-      if ((hasVoice && now - lastVoiceAt > silenceMs) || now - startedAt > VOICE_V2_MAX_MS) {
+      if (hasVoice && now - lastVoiceAt > silenceMs && now - startedAt <= minRecMs && !shortWarned) {
+        shortWarned = true;
+        $('voiceStatus').textContent = '时间还很短，请继续读完，中途停顿别太久…';
+      }
+      if ((hasVoice && now - lastVoiceAt > silenceMs && now - startedAt > minRecMs) || now - startedAt > VOICE_V2_MAX_MS) {
         finished = true;
         clearInterval(timer);
         resolve();
@@ -473,6 +481,11 @@ async function recordRecorderV2(stream, round) {
   src.connect(analyser);
   const buf = new Float32Array(analyser.fftSize);
   let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
+  // 自适应静音判定 + 最短录音时长保障：iPhone 等手机麦克风增益低、句中逗号停顿近 1 秒，
+  // 固定阈值(0.02)+1 秒静音会把「我已年满18周」之后的半句截掉——改为底噪跟踪+滞回阈值，且不满一句时长不停
+  let noiseEst = 0.006, spoke = false, silentWarned = false, shortWarned = false;
+  const silenceMs = roundNo === 2 ? 1500 : 1800;
+  const minRecMs = roundNo === 2 ? 1800 : 4000;
 
   const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   let mime = '';
@@ -486,7 +499,9 @@ async function recordRecorderV2(stream, round) {
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.start();
 
-  $('voiceStatus').textContent = '正在聆听… 请清晰朗读上方句子和验证码，读完停顿一下。';
+  $('voiceStatus').textContent = roundNo === 2
+    ? '正在聆听… 请快速读出验证码数字，读完停顿一下。'
+    : '正在聆听… 请清晰朗读上方句子，中途不用刻意停顿，读完停一下。';
   await new Promise((resolve) => {
     const timer = setInterval(() => {
       if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
@@ -497,14 +512,27 @@ async function recordRecorderV2(stream, round) {
       }
       let sum = 0;
       for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      if (Math.sqrt(sum / buf.length) > 0.02) { hasVoice = true; lastVoiceAt = Date.now(); }
+      const rms = Math.sqrt(sum / buf.length);
+      if (rms < noiseEst) noiseEst = noiseEst * 0.7 + rms * 0.3;
+      else noiseEst = Math.min(noiseEst * 0.995 + rms * 0.005, 0.02);
+      const thresh = spoke ? Math.max(0.010, noiseEst * 2) : Math.max(0.02, noiseEst * 3);
+      if (rms > thresh) { hasVoice = true; spoke = true; lastVoiceAt = Date.now(); }
       const now = Date.now();
-      if ((hasVoice && now - lastVoiceAt > VOICE_V2_SILENCE_MS) || now - startedAt > VOICE_V2_MAX_MS) {
+      if (!hasVoice && now - startedAt > 2500 && !silentWarned) {
+        silentWarned = true;
+        $('voiceStatus').textContent = '没检测到声音：请靠近麦克风、确认未静音后再读（最长 15 秒）。';
+      }
+      if (hasVoice && now - lastVoiceAt > silenceMs && now - startedAt <= minRecMs && !shortWarned) {
+        shortWarned = true;
+        $('voiceStatus').textContent = '时间还很短，请继续读完，中途停顿别太久…';
+      }
+      if ((hasVoice && now - lastVoiceAt > silenceMs && now - startedAt > minRecMs) || now - startedAt > VOICE_V2_MAX_MS) {
         clearInterval(timer);
         resolve();
       }
     }, 150);
   });
+  await new Promise((r) => setTimeout(r, 300)); // iOS Safari 的 mp4/opus 尾部 flush：立即 stop 会丢最后一截音频
   await new Promise((resolve) => {
     if (rec.state === 'inactive') return resolve();
     rec.onstop = () => resolve();
