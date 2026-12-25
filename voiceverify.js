@@ -900,7 +900,7 @@ module.exports = function createVoiceVerify(opts) {
       r.status = 'failed'; r.reason = 'asr_timeout';
       s.status = 'failed'; s.fail_reason = 'asr_timeout';
       logSession(s);
-      return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft } };
+      return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft, asrError: String((e && e.message) || e).slice(0, 200) } };
     }
     r.asr = asr;
     const content = contentCheck(r, asr, analysis);
