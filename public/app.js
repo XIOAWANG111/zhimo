@@ -405,9 +405,10 @@ function applyChatHeight(force) {
   const wasKeyboard = document.body.classList.contains('keyboard-open');
   document.body.classList.toggle('keyboard-open', keyboard);
   // 可视区底部=offsetTop+height，部分浏览器键盘弹起把差额放到 offsetTop，单取 height 会偏小
-  // 可视区底部相对页面顶部 = offsetTop + height；不能用 innerHeight 卡上限，
-  // 部分浏览器键盘弹起时 innerHeight 比可视区还小，会把正确高度砍小导致底部留白
-  const appH = vv ? vh + Math.max(0, off) : vh;
+  // 只用 visualViewport.height：加 offsetTop 在部分浏览器会把卡片撑爆（聊天区被顶出屏幕），
+  // 加 innerHeight 上限又会把高度砍小（底部留白）。纯 vh 最稳；
+  // 下限 280px 防止个别浏览器把可视区压到只剩一条时聊天区完全不可见。
+  const appH = Math.max(vh, 280);
   if (!force && Math.abs(appH - lastChatH) < 8) {
     if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${lastChatH} kb=${keyboard} focus=${msgFocused}`;
     return;
