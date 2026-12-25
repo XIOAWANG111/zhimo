@@ -93,7 +93,12 @@ const upload = multer({
 });
 
 app.use(express.json({ limit: '20mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+// 禁止浏览器缓存静态资源：避免改版后旧 HTML 配新 JS 导致部分文件错配、页面脚本中断
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: false,
+  lastModified: false,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0'),
+}));
 
 const audioUpload = multer({
   storage: multer.diskStorage({
@@ -522,7 +527,7 @@ io.on('connection', (socket) => {
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
     if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' });
     room.msgCount = (room.msgCount || 0) + 1;
-    if (room.msgCount >= 10 && !room.friendUnlocked) {
+    if (!room.friendRoom && room.msgCount >= 10 && !room.friendUnlocked) {
       room.friendUnlocked = true;
       socket.emit('friend_unlock', { roomId: socketToRoom.get(socket.id) });
       if (peer) peer.emit('friend_unlock', { roomId: socketToRoom.get(socket.id) });
@@ -580,6 +585,44 @@ io.on('connection', (socket) => {
     saveState();
     ack && ack({ ok: true, friendNickname: peerNick });
     if (peer) peer.emit('friend_added', { roomId: socketToRoom.get(socket.id), nickname: myNick });
+  });
+
+  // 好友私聊：仅双方互为好友时，按好友 anonId 建立 1v1 房间，复用现有消息/语音/照片链路
+  socket.on('start_friend_chat', (data, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const myAnon = anonId || socket.id;
+    const friendAnon = String((data && data.friendAnonId) || '');
+    if (!friendAnon || friendAnon === myAnon) return ack && ack({ ok: false, message: '好友信息无效' });
+    const mine = getOrCreate(myAnon);
+    const myFriend = (mine.friends || []).find((f) => f.anonId === friendAnon);
+    if (!myFriend) return ack && ack({ ok: false, message: '你们还不是好友' });
+    const theirs = getOrCreate(friendAnon);
+    if (!(theirs.friends || []).some((f) => f.anonId === myAnon)) {
+      return ack && ack({ ok: false, message: '好友关系未生效' });
+    }
+    // 找对方在线 socket
+    const peerSockets = onlineSockets(friendAnon);
+    const peerSocket = peerSockets[0];
+    if (!peerSocket) return ack && ack({ ok: false, message: '对方当前不在线，稍后再试' });
+    // 清理双方当前房间/群聊/排队
+    [socket, peerSocket].forEach((s) => {
+      leaveRoom(s.id, true);
+      leaveGroup(s.id);
+      waiting.delete(s.id);
+    });
+    const roomId = crypto.randomBytes(8).toString('hex');
+    const token = crypto.randomBytes(16).toString('hex');
+    const theirFriend = (theirs.friends || []).find((f) => f.anonId === myAnon);
+    const myNick = theirFriend ? theirFriend.nickname : randomNickname();
+    const peerNick = myFriend.nickname || randomNickname();
+    const room = { a: socket.id, b: peerSocket.id, topic: 'friend', aNick: myNick, bNick: peerNick, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
+    rooms.set(roomId, room);
+    socketToRoom.set(socket.id, roomId);
+    socketToRoom.set(peerSocket.id, roomId);
+    const scope = '好友私聊';
+    socket.emit('matched', { roomId, token, peerNickname: peerNick, scope, voiceEnabled: true, friendRoom: true });
+    peerSocket.emit('matched', { roomId, token, peerNickname: myNick, scope, voiceEnabled: true, friendRoom: true });
+    ack && ack({ ok: true });
   });
 
   // ---------- 群聊大厅 ----------

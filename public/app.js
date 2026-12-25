@@ -378,7 +378,7 @@ function show(id) {
   ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   document.body.classList.toggle('chatting', id === 'chat');
   if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
-  else { document.body.classList.remove('keyboard-open'); document.documentElement.style.removeProperty('--app-height'); }
+  else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); document.documentElement.style.removeProperty('--app-height'); }
 }
 
 // 手机软键盘聊天适配（统一 visualViewport 方案，不依赖 interactive-widget）：
@@ -386,25 +386,30 @@ function show(id) {
 // 2) keyboard 态（可视高度比窗口高度小 >120px）用于折叠破冰话题/快捷操作，给消息区腾空间；
 // 3) 只在键盘弹起/收起时响应（rAF 节流 + 8px 阈值），不监听 scroll，避免滑动卡顿；
 // 4) 键盘刚弹起（false→true 跳变）后延迟 260ms 滚到底，等动画结束定位到最新消息。
-let lastChatH = 0, chatResizeRaf = 0, keyboardTimer = 0;
+let lastChatH = 0, chatResizeRaf = 0, keyboardTimer = 0, keyboardSyncTimer = 0;
+function applyChatHeight(force) {
+  if (!document.body.classList.contains('chatting')) return;
+  const vv = window.visualViewport;
+  const vh = Math.round(vv ? vv.height : window.innerHeight);
+  const keyboard = window.innerHeight - vh > 120; // 可视区明显小于窗口高度 = 键盘弹起
+  const wasKeyboard = document.body.classList.contains('keyboard-open');
+  document.body.classList.toggle('keyboard-open', keyboard);
+  if (!force && Math.abs(vh - lastChatH) < 8) return; // 过滤地址栏显隐微小抖动
+  lastChatH = vh;
+  document.documentElement.style.setProperty('--app-height', vh + 'px'); // 始终跟随可视高度
+  if (keyboard && !wasKeyboard) { // 键盘刚弹起：等动画结束再滚到底，定位最新消息
+    clearTimeout(keyboardTimer);
+    keyboardTimer = setTimeout(scrollChat, 260);
+    // 键盘弹起动画期间 resize 常只拿到中间高度，动画结束后强制重算一次最终可视高度，
+    // 避免聊天卡片底部和键盘之间留一大块空白
+    clearTimeout(keyboardSyncTimer);
+    keyboardSyncTimer = setTimeout(() => applyChatHeight(true), 420);
+  }
+}
 function syncChatHeight() {
   if (!document.body.classList.contains('chatting')) return;
   if (chatResizeRaf) return;
-  chatResizeRaf = requestAnimationFrame(() => {
-    chatResizeRaf = 0;
-    const vv = window.visualViewport;
-    const vh = Math.round(vv ? vv.height : window.innerHeight);
-    const keyboard = window.innerHeight - vh > 120; // 可视区明显小于窗口高度 = 键盘弹起
-    const wasKeyboard = document.body.classList.contains('keyboard-open');
-    document.body.classList.toggle('keyboard-open', keyboard);
-    if (Math.abs(vh - lastChatH) < 8) return; // 过滤地址栏显隐微小抖动（阈值小，跟随更紧）
-    lastChatH = vh;
-    document.documentElement.style.setProperty('--app-height', vh + 'px'); // 始终跟随可视高度
-    if (keyboard && !wasKeyboard) { // 键盘刚弹起：等动画结束再滚到底，定位最新消息
-      clearTimeout(keyboardTimer);
-      keyboardTimer = setTimeout(scrollChat, 260);
-    }
-  });
+  chatResizeRaf = requestAnimationFrame(() => { chatResizeRaf = 0; applyChatHeight(false); });
 }
 if (window.visualViewport) window.visualViewport.addEventListener('resize', syncChatHeight);
 window.addEventListener('resize', syncChatHeight);
@@ -489,15 +494,16 @@ function getSocket() {
   });
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
-    if (!queued) { socket.emit('end_chat', { roomId: data.roomId }); return; }
+    if (!queued && !data.friendRoom) { socket.emit('end_chat', { roomId: data.roomId }); return; }
     session = data; session.online = true; queued = false; matched = true; reconnecting = false; stopWaitTimer();
     friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
     $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
+    $('next').classList.toggle('hidden', !!data.friendRoom); // 好友私聊不提供「换一个人」
     $('messages').replaceChildren(); $('message').value = '';
-    addMessage('系统', data.scope, false, true);
-    showIcebreaker();
+    addMessage('系统', data.friendRoom ? '好友私聊 · 聊天内容不保存' : data.scope, false, true);
+    if (data.friendRoom) $('icebreaker').classList.add('hidden'); else showIcebreaker();
     show('chat'); updatePresence(); watch();
   });
   socket.on('message', (data, ack) => {
@@ -1066,6 +1072,7 @@ $('message').addEventListener('blur', () => {
   requestAnimationFrame(() => {
     if (!document.body.classList.contains('chatting')) return;
     if (document.activeElement === $('message')) return; // 仍在输入，不恢复
+    clearTimeout(keyboardTimer); clearTimeout(keyboardSyncTimer);
     document.body.classList.remove('keyboard-open');
     document.documentElement.style.removeProperty('--app-height');
     lastChatH = 0;
@@ -1206,10 +1213,32 @@ $('friendsBtn').onclick = async () => {
       const name = document.createElement('span'); name.className = 'fname'; name.textContent = f.nickname || '匿名用户';
       const t = document.createElement('span'); t.className = 'ftime';
       t.textContent = f.at ? new Date(f.at).toLocaleDateString('zh-CN') : '';
-      item.append(fav, name, t);
+      const chatBtn = document.createElement('button');
+      chatBtn.className = 'secondary friend-chat-btn'; chatBtn.textContent = '💬 私聊';
+      chatBtn.onclick = () => startFriendChat(f.anonId, chatBtn);
+      item.append(fav, name, t, chatBtn);
       box.append(item);
     });
   }
   $('friendsModal').classList.remove('hidden');
 };
 $('friendsClose').onclick = () => $('friendsModal').classList.add('hidden');
+
+// 从好友列表发起私聊：复用现有房间与消息链路，聊天内容不落盘
+function startFriendChat(friendAnonId, btn) {
+  const s = getSocket();
+  if (!s.connected) {
+    modal('连接中', '正在连接聊天服务，请稍后再点一次私聊。');
+    s.connect();
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '连接中…'; }
+  s.timeout(10000).emit('start_friend_chat', { friendAnonId }, (err, res) => {
+    if (btn) { btn.disabled = false; btn.textContent = '💬 私聊'; }
+    if (err || !res || !res.ok) {
+      modal('无法开始私聊', (res && res.message) || '请稍后再试。');
+      return;
+    }
+    $('friendsModal').classList.add('hidden');
+  });
+}
