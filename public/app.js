@@ -405,7 +405,9 @@ function applyChatHeight(force) {
   const wasKeyboard = document.body.classList.contains('keyboard-open');
   document.body.classList.toggle('keyboard-open', keyboard);
   // 可视区底部=offsetTop+height，部分浏览器键盘弹起把差额放到 offsetTop，单取 height 会偏小
-  const appH = vv ? Math.min(ih, Math.max(vh, vh + off)) : vh;
+  // 可视区底部相对页面顶部 = offsetTop + height；不能用 innerHeight 卡上限，
+  // 部分浏览器键盘弹起时 innerHeight 比可视区还小，会把正确高度砍小导致底部留白
+  const appH = vv ? vh + Math.max(0, off) : vh;
   if (!force && Math.abs(appH - lastChatH) < 8) {
     if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${lastChatH} kb=${keyboard} focus=${msgFocused}`;
     return;
