@@ -381,29 +381,46 @@ function show(id) {
   else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); document.documentElement.style.removeProperty('--app-height'); }
 }
 
-// 手机软键盘聊天适配（统一 visualViewport 方案，不依赖 interactive-widget）：
-// 1) 始终用 visualViewport.height 设 --app-height，键盘弹起/收起输入框都贴键盘上沿，各浏览器行为一致；
-// 2) keyboard 态（可视高度比窗口高度小 >120px）用于折叠破冰话题/快捷操作，给消息区腾空间；
-// 3) 只在键盘弹起/收起时响应（rAF 节流 + 8px 阈值），不监听 scroll，避免滑动卡顿；
-// 4) 键盘刚弹起（false→true 跳变）后延迟 260ms 滚到底，等动画结束定位到最新消息。
+// 手机软键盘聊天适配（visualViewport 为主 + 输入框 focus 兜底）：
+// 1) 用 visualViewport.height 设 --app-height，键盘弹起/收起输入框都贴键盘上沿；
+// 2) 键盘判定不再只依赖 innerHeight-vh（部分安卓浏览器键盘弹起时 innerHeight 跟着缩小导致差值不足），
+//    改为「输入框聚焦 && 可视高度较基线明显下降」或「innerHeight-vh>80」；
+// 3) focus 时主动重算高度（有些 WebView 键盘弹起不触发 visualViewport.resize）；
+// 4) 键盘弹起动画期间多次重算取最终稳定高度，避免卡片底部留白；rAF 节流 + 8px 阈值，不监听 scroll。
 let lastChatH = 0, chatResizeRaf = 0, keyboardTimer = 0, keyboardSyncTimer = 0;
+let msgFocused = false, baseVh = 0;
+const debugEl = location.search.includes('debug') ? (() => {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;top:0;left:0;z-index:99999;background:rgba(0,0,0,.85);color:#0f0;font:11px monospace;padding:4px 6px;white-space:pre;pointer-events:none';
+  document.body.appendChild(d); return d;
+})() : null;
 function applyChatHeight(force) {
   if (!document.body.classList.contains('chatting')) return;
   const vv = window.visualViewport;
   const vh = Math.round(vv ? vv.height : window.innerHeight);
-  const keyboard = window.innerHeight - vh > 120; // 可视区明显小于窗口高度 = 键盘弹起
+  const ih = window.innerHeight;
+  const off = vv ? Math.round(vv.offsetTop || 0) : 0;
+  if (!baseVh || (!document.body.classList.contains('keyboard-open') && vh > baseVh)) baseVh = vh;
+  const keyboard = (msgFocused && (baseVh - vh > 100 || ih - vh > 60)) || (ih - vh > 120);
   const wasKeyboard = document.body.classList.contains('keyboard-open');
   document.body.classList.toggle('keyboard-open', keyboard);
-  if (!force && Math.abs(vh - lastChatH) < 8) return; // 过滤地址栏显隐微小抖动
-  lastChatH = vh;
-  document.documentElement.style.setProperty('--app-height', vh + 'px'); // 始终跟随可视高度
-  if (keyboard && !wasKeyboard) { // 键盘刚弹起：等动画结束再滚到底，定位最新消息
+  // 可视区底部=offsetTop+height，部分浏览器键盘弹起把差额放到 offsetTop，单取 height 会偏小
+  const appH = vv ? Math.min(ih, Math.max(vh, vh + off)) : vh;
+  if (!force && Math.abs(appH - lastChatH) < 8) {
+    if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${lastChatH} kb=${keyboard} focus=${msgFocused}`;
+    return;
+  }
+  lastChatH = appH;
+  document.documentElement.style.setProperty('--app-height', appH + 'px');
+  if (debugEl) debugEl.textContent = `vh=${vh} ih=${ih} off=${off} base=${baseVh} appH=${appH} kb=${keyboard} focus=${msgFocused}`;
+  if (keyboard && !wasKeyboard) {
     clearTimeout(keyboardTimer);
     keyboardTimer = setTimeout(scrollChat, 260);
-    // 键盘弹起动画期间 resize 常只拿到中间高度，动画结束后强制重算一次最终可视高度，
-    // 避免聊天卡片底部和键盘之间留一大块空白
+    // 键盘弹起动画期间多次强制重算，取最终稳定可视高度
     clearTimeout(keyboardSyncTimer);
-    keyboardSyncTimer = setTimeout(() => applyChatHeight(true), 420);
+    keyboardSyncTimer = setTimeout(() => applyChatHeight(true), 300);
+    setTimeout(() => applyChatHeight(true), 600);
+    setTimeout(() => applyChatHeight(true), 1000);
   }
 }
 function syncChatHeight() {
@@ -411,7 +428,10 @@ function syncChatHeight() {
   if (chatResizeRaf) return;
   chatResizeRaf = requestAnimationFrame(() => { chatResizeRaf = 0; applyChatHeight(false); });
 }
-if (window.visualViewport) window.visualViewport.addEventListener('resize', syncChatHeight);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncChatHeight);
+  window.visualViewport.addEventListener('scroll', syncChatHeight);
+}
 window.addEventListener('resize', syncChatHeight);
 
 function updatePresence() {
@@ -1065,13 +1085,20 @@ function send() {
 }
 $('send').onclick = send;
 $('message').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) send(); });
-// 聚焦立即滚到最新消息（轻量：只滚动不设高度，不引入重排）
-$('message').addEventListener('focus', () => { if (document.body.classList.contains('chatting')) scrollChat(); });
+// 聚焦即标记键盘态并主动重算高度（部分 WebView 键盘弹起不触发 resize）
+$('message').addEventListener('focus', () => {
+  if (!document.body.classList.contains('chatting')) return;
+  msgFocused = true; lastChatH = 0; syncChatHeight();
+  setTimeout(() => applyChatHeight(true), 350);
+  setTimeout(() => applyChatHeight(true), 700);
+  scrollChat();
+});
 // 失焦立即恢复高度（不等 visualViewport 慢吞吞的事件），消除键盘下滑迟钝
 $('message').addEventListener('blur', () => {
   requestAnimationFrame(() => {
     if (!document.body.classList.contains('chatting')) return;
     if (document.activeElement === $('message')) return; // 仍在输入，不恢复
+    msgFocused = false;
     clearTimeout(keyboardTimer); clearTimeout(keyboardSyncTimer);
     document.body.classList.remove('keyboard-open');
     document.documentElement.style.removeProperty('--app-height');
