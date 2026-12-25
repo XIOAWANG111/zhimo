@@ -1,315 +1,574 @@
 const $ = (id) => document.getElementById(id);
 
-// ==================== 语音验证 ====================
-const VOICE_TARGET = '我已年满18周岁，是喜欢女性的女性；我同意遵守社区规则，并已阅读隐私说明';
-const VOICE_TARGET_NORM = normalize(VOICE_TARGET);
-
-function normalize(s) {
-  return (s || '').replace(/[\s，。；、！？,.!?;:：""''“”‘’()（）]/g, '').toLowerCase();
-}
-function levenshtein(a, b) {
-  const m = a.length, n = b.length;
-  if (!m || !n) return Math.max(m, n);
-  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
-    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return dp[m][n];
-}
-function similarity(a, b) {
-  const m = a.length, n = b.length;
-  if (!m || !n) return 0;
-  return 1 - levenshtein(a, b) / Math.max(m, n);
-}
-
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// ==================== 语音验证 v3「严格模式」：两轮挑战 + 流式分片 + 本地 ASR + 声学/融合判定 ====================
 let voicePassed = false;
+let voiceSession = null; // { sessionId, mode:'strict'|'fallback', round, roundType, expiresAt, sentence, challengeCode }
+let voiceV2Busy = false;
+let voiceMicLabel = '';
 
-// ---------- 声纹基频（F0）采集：YIN 算法 ----------
-// 成年女性基频约 165–255Hz，成年男性约 85–155Hz；取 165Hz 为通过线，宁可误拒不可误放
-const F0_FEMALE_MIN = 165;
-const F0_YIN_THRESHOLD = 0.15;
+const VOICE_V2_MAX_MS = 15000;
+const VOICE_V2_SILENCE_MS = 1000;
+const VOICE_V2_SILENCE_MS_R2 = 1250;
+const VOICE_V2_TARGET_RATE = 16000;
+const VOICE_V2_CHUNK_SAMPLES = 4000; // 250ms @16k
 
-function yinF0(buf, sampleRate) {
-  const N = buf.length;
-  const half = Math.floor(N / 2);
-  const minLag = Math.floor(sampleRate / 300); // 上限 300Hz
-  const maxLag = Math.min(Math.floor(sampleRate / 75), half - 1); // 下限 75Hz
-  if (maxLag <= minLag) return null;
-  let rms = 0;
-  for (let i = 0; i < N; i++) rms += buf[i] * buf[i];
-  rms = Math.sqrt(rms / N);
-  if (rms < 0.015) return null; // 静音帧
+const VOICE_REASON_TEXT = {
+  no_speech: '没有检测到有效声音，请检查麦克风后重试（本次不计次数）。',
+  too_short: '说话时间太短，请完整读出整句（本次不计次数）。',
+  text_mismatch: '识别内容与验证句不一致，请完整读出上方句子（按提示朗读）。',
+  code_mismatch: '随机验证码未读对，请清晰、逐位读出验证码。',
+  round2_not_slow: '没有检测到数字之间的停顿：第二轮请慢速逐位读出验证码，每个数字之间停一下（约 0.4 秒）。',
+  low_confidence: '识别置信度较低，请在安静环境下重录。',
+  pitch_low: '音高未通过（疑似男声或发声异常），未通过。',
+  pitch_borderline: '音高处于边界（可能为低音女声），已转人工复核。',
+  pitch_unstable: '音高波动异常，已转人工复核。',
+  monotone_pitch: '音高过于平直，已转人工复核。',
+  formant_outlier: '共振峰/声道特征异常，已转人工复核。',
+  cross_round_pitch_shift: '两轮音高差异异常（疑似变声或拼接），已转人工复核。',
+  cross_round_formant_shift: '两轮共振峰差异异常（疑似变声），已转人工复核。',
+  cross_round_energy_gap: '两轮音量差异过大，已转人工复核。',
+  fast_upload: '上传时序异常（疑似非实时录音），已转人工复核。',
+  single_big_chunk: '检测到整段上传，已转人工复核。',
+  big_chunk: '分片过大（疑似非实时上传），已转人工复核。',
+  few_chunks: '流式分片过少，已转人工复核。',
+  high_freq_cut: '高频截断（疑似合成/重采样音频），已转人工复核。',
+  spectrum_too_clean: '频谱过于干净（疑似合成音频），已转人工复核。',
+  no_noise_floor: '缺少自然底噪（疑似生成/数字音频），已转人工复核。',
+  clipping: '录音削波失真，已转人工复核。',
+  energy_flat: '能量变化过于平直（疑似合成音频），已转人工复核。',
+  no_natural_pause: '缺少自然停顿，已转人工复核。',
+  spoof_high: '检测到疑似合成语音特征，已转人工复核。',
+  spoof_borderline: '检测到疑似合成语音风险，已转人工复核。',
+  spoof_suspect: '检测到疑似合成语音特征，已转人工复核。',
+  virtual_mic: '检测到虚拟麦克风/虚拟声卡，已转人工复核。',
+  automation_ua: '检测到自动化/模拟器环境，已转人工复核。',
+  multi_account_same_device: '检测到同设备多账号，已转人工复核。',
+  shared_device: '检测到同设备多账号风险，已转人工复核。',
+  device_risk: '设备环境异常，已转人工复核。',
+  fallback_review: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
+  fallback_mode: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
+  risk_signal: '检测到风险信号，已转人工复核。',
+  asr_timeout: '语音识别服务暂时不可用，请重试（本次不计次数）。',
+  expired: '验证已超时，已刷新验证内容，请重新开始。',
+  retry_exhausted: '验证次数已用完，请使用邀请码 / 好友担保，或联系人工审核。',
+};
 
-  const diff = new Float32Array(maxLag + 1);
-  for (let tau = 1; tau <= maxLag; tau++) {
-    let s = 0;
-    for (let j = 0; j < half; j++) { const d = buf[j] - buf[j + tau]; s += d * d; }
-    diff[tau] = s;
-  }
-  const cmnd = new Float32Array(maxLag + 1);
-  cmnd[0] = 1;
-  let running = 0;
-  for (let tau = 1; tau <= maxLag; tau++) {
-    running += diff[tau];
-    cmnd[tau] = running > 0 ? (diff[tau] * tau) / running : 1;
-  }
-  let tauEst = -1;
-  for (let tau = minLag; tau <= maxLag; tau++) {
-    if (cmnd[tau] < F0_YIN_THRESHOLD) {
-      while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) tau++;
-      tauEst = tau;
-      break;
-    }
-  }
-  if (tauEst === -1) return null;
-  const s0 = cmnd[tauEst - 1], s1 = cmnd[tauEst], s2 = cmnd[tauEst + 1] ?? s1;
-  const denom = 2 * (2 * s1 - s2 - s0);
-  const delta = denom !== 0 ? (s2 - s0) / denom : 0;
-  const f0 = sampleRate / (tauEst + delta);
-  return (f0 >= 75 && f0 <= 300) ? f0 : null;
+function escapeVoiceHtml(str) {
+  return String(str || '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
 }
 
-let pitchCtx = null, pitchStream = null, pitchTimer = null, pitchSamples = [], audioRecorder = null, audioChunks = [];
-let pitchPcm = [], voiceSampleRate = 48000;
-let vadHasSpeech = false, vadSilentSince = 0;
+function deviceFingerprint() {
+  try {
+    const s = [
+      navigator.userAgent,
+      screen.width + 'x' + screen.height,
+      screen.colorDepth,
+      Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      navigator.language || '',
+      navigator.hardwareConcurrency || 0,
+    ].join('|');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(16);
+  } catch { return ''; }
+}
 
-async function startPitchCapture() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no media');
+async function detectVirtualMic() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    return devs.some((d) => d.kind === 'audioinput' && /virtual|obs|vb-audio|cable|虚拟|loopback/i.test(d.label || ''));
+  } catch { return false; }
+}
+
+function micErrorText(e) {
+  if (!e) return '无法访问麦克风';
+  if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return '麦克风权限被拒绝，请在浏览器设置里允许麦克风后重试。';
+  if (e.name === 'NotFoundError') return '未检测到麦克风设备。';
+  if (e.name === 'NotReadableError') return '麦克风被其他应用占用，请关闭占用后重试。';
+  return '无法访问麦克风，请检查权限或换系统浏览器。';
+}
+
+function voiceCapabilities() {
+  const hasGum = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   const AC = window.AudioContext || window.webkitAudioContext;
-  // iOS Safari 要求 AudioContext 在用户手势栈内创建并 resume，否则保持 suspended 采到全静音。
-  // voiceRecognize 由点击直接调用，此处同步开头仍在手势栈内。
-  pitchCtx = AC ? new AC() : null;
-  if (pitchCtx && pitchCtx.state === 'suspended') pitchCtx.resume().catch(() => {});
-  const tries = [{ audio: true }, { audio: { echoCancellation: true, noiseSuppression: true } }, { audio: {} }];
+  const hasWorklet = !!(AC && AC.prototype && 'audioWorklet' in AC.prototype && window.AudioWorkletNode);
+  const hasRecorder = typeof MediaRecorder !== 'undefined';
+  return { hasGum, hasWorklet, hasRecorder };
+}
+
+function voiceIsMobileUA() {
+  return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|MQQBrowser|KAKAO/i.test(navigator.userAgent || '');
+}
+function voiceBrowserKind() {
+  const ua = navigator.userAgent || '';
+  if (/Edg\//.test(ua)) return 'edge';
+  if (/Chrome\//.test(ua) && !/OPR\//.test(ua)) return 'chrome';
+  if (/Safari\//.test(ua) && !/Chrome\//.test(ua)) return 'safari';
+  return 'other';
+}
+// 严格模式仅允许：桌面 Chrome/Edge + HTTPS(或 localhost) + AudioWorklet 流式
+function detectClientMode() {
+  const cap = voiceCapabilities();
+  const bk = voiceBrowserKind();
+  const strict = window.isSecureContext === true && cap.hasWorklet && !voiceIsMobileUA() && (bk === 'chrome' || bk === 'edge');
+  return strict ? 'strict' : 'fallback';
+}
+function isVirtualMicLabel(label) {
+  return /virtual|obs|vb-audio|cable|voicemod|loopback|soundflower|blackhole|虚拟/i.test(String(label || ''));
+}
+
+function stopTracks(stream) {
+  try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}
+}
+
+async function getUserMediaCompat() {
+  const tries = [
+    { audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 16000 } },
+    { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+    { audio: true },
+  ];
   let lastErr = null;
   for (const c of tries) {
-    try { pitchStream = await withTimeout(navigator.mediaDevices.getUserMedia(c), 8000); break; }
-    catch (e) { lastErr = e; if (e && e.name === 'NotAllowedError') throw e; }
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) {
+      lastErr = e;
+      if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError' || e.name === 'NotFoundError')) throw e;
+    }
   }
-  if (!pitchStream) throw lastErr || new Error('mic');
-  // 授权后再补一次 resume（幂等），确保音频上下文处于 running
-  if (pitchCtx) { try { await withTimeout(pitchCtx.resume(), 3000); } catch {} }
-  const src = pitchCtx.createMediaStreamSource(pitchStream);
-  const analyser = pitchCtx.createAnalyser();
+  throw lastErr || new Error('mic');
+}
+
+function voiceModeTipText(mode) {
+  return mode === 'strict'
+    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 慢速逐位读新随机码）。'
+    : '降级模式：当前设备/浏览器仅支持录音+人工复核（不给高可信）。建议用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。';
+}
+
+function applyVoiceRoundUI() {
+  const s = voiceSession;
+  if (!s) return;
+  voiceModeTipEl().textContent = voiceModeTipText(s.mode);
+  $('voiceStart').hidden = false;
+  $('voiceStart').disabled = false;
+  $('voiceRetry').hidden = true;
+  $('voiceResult').innerHTML = '';
+  if (s.roundType === 'repeat_code') {
+    $('voiceScript').textContent = '第二轮：慢速逐位读出下方验证码（每个数字之间停顿约 0.4 秒）';
+    $('voiceCode').textContent = s.challengeCode || '----';
+    $('challengeHint').classList.remove('hidden');
+    $('voiceStart').textContent = '开始慢读验证码';
+    $('voiceStatus').textContent = '点击「开始慢读验证码」，逐位慢读（例如 1…2…3…4…5），读完停顿一下自动判定。';
+  } else {
+    $('voiceScript').textContent = s.sentence || '正在获取验证句…';
+    $('voiceCode').textContent = s.challengeCode || '----';
+    $('challengeHint').classList.remove('hidden');
+    $('voiceStart').textContent = '开始朗读';
+    $('voiceStatus').textContent = s.mode === 'strict'
+      ? '第一轮：点击「开始朗读」，用自然语速读出上方句子和验证码；通过后进入第二轮慢读数字。'
+      : '点击「开始朗读」，用自然语速读出上方句子和验证码；降级模式结果仅转人工复核。';
+  }
+}
+function voiceModeTipEl() {
+  let el = $('voiceModeTip');
+  if (!el) {
+    el = document.createElement('p');
+    el.className = 'tiny';
+    el.id = 'voiceModeTip';
+    const anchor = $('voiceFallbackHint');
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor);
+  }
+  return el;
+}
+
+async function initVoiceSessionV2(useRetry) {
+  voiceSession = null;
+  voiceV2Busy = false;
+  $('voiceResult').innerHTML = '';
+  $('challengeHint').classList.add('hidden');
+  $('voiceScript').textContent = '正在获取验证内容…';
+  $('voiceStatus').textContent = '正在准备验证…';
+  $('voiceStart').disabled = true;
+  $('voiceStart').hidden = false;
+  $('voiceStart').textContent = '开始朗读';
+  $('voiceRetry').hidden = true;
+  let d = null;
+  try {
+    const r = await fetch(useRetry ? '/api/verification/voice/retry' : '/api/verification/voice/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceFp: deviceFingerprint(),
+        virtualMic: await detectVirtualMic() || isVirtualMicLabel(voiceMicLabel),
+        micLabel: voiceMicLabel,
+        clientMode: detectClientMode(),
+      }),
+    });
+    d = await r.json().catch(() => null);
+    if (!r.ok || !d || !d.ok) {
+      $('voiceScript').textContent = '——';
+      if (d && d.reason === 'retry_exhausted') {
+        $('voiceStatus').textContent = '验证次数已用完。';
+        $('voiceResult').innerHTML = '<div class="bad">' + VOICE_REASON_TEXT.retry_exhausted + '</div>';
+        $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
+        $('voiceStart').hidden = true;
+      } else {
+        $('voiceStatus').textContent = (d && d.message) || '获取验证内容失败，请稍后重试。';
+        $('voiceStart').disabled = false;
+      }
+      return false;
+    }
+  } catch {
+    $('voiceScript').textContent = '——';
+    $('voiceStatus').textContent = '网络异常，请检查网络后刷新重试。';
+    return false;
+  }
+  voiceSession = {
+    sessionId: d.sessionId, mode: d.mode || 'fallback', round: d.round || 1, roundType: d.roundType || 'sentence',
+    expiresAt: d.expiresAt || 0, sentence: d.sentence || '', challengeCode: d.challengeCode || '', codeDigits: d.codeDigits || 0,
+  };
+  applyVoiceRoundUI();
+  return true;
+}
+
+function resetVoiceStartBtn() {
+  $('voiceStart').disabled = false;
+  $('voiceStart').hidden = false;
+  const s = voiceSession;
+  $('voiceStart').textContent = (s && s.roundType === 'repeat_code') ? '开始慢读验证码' : '开始朗读';
+}
+
+function voiceFinishError(msg) {
+  voiceV2Busy = false;
+  voiceSession = null;
+  $('voiceStatus').textContent = msg;
+  resetVoiceStartBtn();
+}
+
+async function startVoiceV2() {
+  if (voiceV2Busy) return;
+  const cap = voiceCapabilities();
+  if (!cap.hasGum) {
+    $('voiceStatus').textContent = (window.isSecureContext === false)
+      ? '当前页面不是 HTTPS 安全环境，浏览器不允许使用麦克风。请用 HTTPS 或 localhost 打开。'
+      : '当前浏览器不支持麦克风采集，请用系统浏览器（Chrome / Edge / Safari）打开。';
+    $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
+    return;
+  }
+  // 当前轮 30s 过期：快过期或没有会话时重新获取
+  if (!voiceSession || Date.now() > (voiceSession.expiresAt || 0) - 2500) {
+    const ok = await initVoiceSessionV2();
+    if (!ok) return;
+  }
+  const s = voiceSession;
+  const mode = s.mode === 'strict'
+    ? (cap.hasWorklet ? 'stream' : '')
+    : (cap.hasRecorder ? 'recorder' : (cap.hasWorklet ? 'stream' : ''));
+  if (!mode) {
+    $('voiceStatus').textContent = '当前浏览器不支持所需的音频录制能力，请用系统浏览器打开。';
+    $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
+    return;
+  }
+  voiceV2Busy = true;
+  $('voiceStart').disabled = true;
+  $('voiceResult').innerHTML = '';
+  let stream = null;
+  try { stream = await getUserMediaCompat(); }
+  catch (e) {
+    voiceFinishError(micErrorText(e));
+    return;
+  }
+  try {
+    const track = stream.getAudioTracks && stream.getAudioTracks()[0];
+    const label = (track && track.label) || '';
+    if (label) voiceMicLabel = label;
+  } catch {}
+  try {
+    if (mode === 'stream') await recordStreamV2(stream, s.round);
+    else await recordRecorderV2(stream, s.round);
+  } catch (e) {
+    voiceV2Busy = false;
+    voiceSession = null;
+    stopTracks(stream);
+    $('voiceStatus').textContent = '录音过程出错，请重试或换系统浏览器。';
+    resetVoiceStartBtn();
+  }
+}
+
+async function finalizeVoiceV2(round) {
+  $('voiceStatus').textContent = '正在识别与判定…';
+  try {
+    const r = await fetch('/api/verification/voice/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: voiceSession && voiceSession.sessionId,
+        round: round || 1,
+        deviceFp: deviceFingerprint(),
+        virtualMic: (await detectVirtualMic()) || isVirtualMicLabel(voiceMicLabel),
+        micLabel: voiceMicLabel,
+      }),
+    });
+    const d = await r.json().catch(() => null);
+    handleVoiceV2Result(d, round || 1);
+  } catch {
+    voiceFinishError('网络异常，请稍后重试。');
+  }
+}
+
+function handleVoiceV2Result(d, round) {
+  voiceV2Busy = false;
+  if (!d) { $('voiceStatus').textContent = '判定服务异常，请重试。'; voiceSession = null; resetVoiceStartBtn(); return; }
+  // 第一轮通过 -> 进入第二轮（慢速逐位读新随机码），不是最终通过
+  if (d.status === 'round1_passed' && d.round === 2) {
+    if (voiceSession) {
+      voiceSession.round = 2;
+      voiceSession.roundType = d.roundType || 'repeat_code';
+      voiceSession.challengeCode = d.challengeCode || '';
+      voiceSession.codeDigits = d.codeDigits || 0;
+      voiceSession.expiresAt = d.expiresAt || 0;
+    }
+    applyVoiceRoundUI();
+    $('voiceResult').innerHTML = '<div class="ok">第一轮通过，进入第二轮</div>';
+    return;
+  }
+  if (d.status === 'passed') {
+    voicePassed = true;
+    $('voiceResult').innerHTML = '<div class="ok">✓ 已通过语音严格验证（基频 ' + (d.pitchMedian || '—') + ' Hz，已核对两轮内容与声学特征）</div>';
+    $('voiceStatus').textContent = '语音验证通过。';
+    $('voiceStart').hidden = true;
+    $('voiceRetry').hidden = true;
+    $('doneText').textContent = '语音严格验证已通过，进入后请遵守社区规则。';
+    showStep('stepDone');
+    return;
+  }
+  const reason = d.reason || d.error || 'failed';
+  if (reason === 'expired') {
+    $('voiceResult').innerHTML = '<div class="bad">' + VOICE_REASON_TEXT.expired + '</div>';
+    initVoiceSessionV2();
+    return;
+  }
+  if (d.status === 'pending_review') {
+    voiceSession = null;
+    $('voiceResult').innerHTML = '<div class="warn">已转人工复核</div>'
+      + '<div class="heard">' + (VOICE_REASON_TEXT[reason] || VOICE_REASON_TEXT.risk_signal) + '</div>';
+    $('voiceStatus').textContent = '已提交人工复核（未通过前不能进入匹配）：可等待审核，或重新录制 / 使用邀请码 / 好友担保。';
+    $('voiceRetry').hidden = false;
+    resetVoiceStartBtn();
+    return;
+  }
+  voiceSession = null;
+  const left = typeof d.retriesLeft === 'number' ? d.retriesLeft : null;
+  const counted = d.counted !== false;
+  $('voiceResult').innerHTML = '<div class="bad">' + (VOICE_REASON_TEXT[reason] || '未通过，请重试。') + '</div>'
+    + (d.asrText ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
+    + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
+  $('voiceStatus').textContent = left === 0 ? '验证次数已用完，请使用邀请码 / 好友担保或人工审核。' : '未通过，可重新录制。';
+  $('voiceRetry').hidden = false;
+  resetVoiceStartBtn();
+  if (left === 0) {
+    $('voiceStart').disabled = true;
+    $('voiceStart').hidden = true;
+    $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
+  }
+}
+
+// 流式路径：AudioWorklet 采集，每 250ms 一片 16k PCM16 实时上传（严格模式；按 round 区分两轮）
+async function recordStreamV2(stream, round) {
+  const roundNo = round === 2 ? 2 : 1;
+  const silenceMs = roundNo === 2 ? VOICE_V2_SILENCE_MS_R2 : VOICE_V2_SILENCE_MS;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+  const workletSrc = "class ZhimoPcm extends AudioWorkletProcessor{process(inputs){const ch=inputs[0]&&inputs[0][0];if(ch)this.port.postMessage(ch.slice(0));return true}}registerProcessor('zhimo-pcm',ZhimoPcm);";
+  const blobUrl = URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }));
+  await ctx.audioWorklet.addModule(blobUrl);
+  URL.revokeObjectURL(blobUrl);
+  const src = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, 'zhimo-pcm');
+  src.connect(node);
+
+  const ratio = ctx.sampleRate / VOICE_V2_TARGET_RATE;
+  let accum = 0, accumN = 0;
+  let outBuf = [];
+  let seq = 0, sendChain = Promise.resolve();
+  let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
+  let finished = false, silentWarned = false;
+
+  const sendChunk = (int16) => {
+    const body = int16.buffer;
+    sendChain = sendChain.then(() => fetch('/api/verification/voice/chunk?sid=' + encodeURIComponent(voiceSession.sessionId) + '&round=' + roundNo + '&seq=' + (seq++) + '&mode=stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body,
+    }).catch(() => null));
+  };
+  const toInt16 = (floatBuf) => {
+    const pcm = new Int16Array(floatBuf.length);
+    for (let k = 0; k < floatBuf.length; k++) {
+      const v = Math.max(-1, Math.min(1, floatBuf[k]));
+      pcm[k] = v < 0 ? v * 0x8000 : v * 0x7FFF;
+    }
+    return pcm;
+  };
+
+  node.port.onmessage = (e) => {
+    if (finished) return;
+    const arr = e.data;
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) sum += arr[i] * arr[i];
+    const rms = Math.sqrt(sum / arr.length);
+    if (rms > 0.02) { hasVoice = true; lastVoiceAt = Date.now(); }
+    for (let i = 0; i < arr.length; i++) {
+      accum += arr[i]; accumN++;
+      if (accumN >= ratio) {
+        outBuf.push(accum / accumN);
+        accum = 0; accumN = 0;
+        if (outBuf.length >= VOICE_V2_CHUNK_SAMPLES) {
+          sendChunk(toInt16(outBuf));
+          outBuf = [];
+        }
+      }
+    }
+  };
+
+  $('voiceStatus').textContent = roundNo === 2
+    ? '正在聆听… 请慢速逐位读出验证码，每个数字之间稍作停顿（约 0.4 秒）。'
+    : '正在聆听… 请清晰朗读上方句子和验证码，读完停顿一下。';
+
+  await new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (finished) return;
+      const now = Date.now();
+      if (!hasVoice && now - startedAt > 1500 && !silentWarned) {
+        silentWarned = true;
+        $('voiceStatus').textContent = '没检测到声音：请靠近麦克风、确认未静音后再读（最长 15 秒）。';
+      }
+      if ((hasVoice && now - lastVoiceAt > silenceMs) || now - startedAt > VOICE_V2_MAX_MS) {
+        finished = true;
+        clearInterval(timer);
+        resolve();
+      }
+    }, 150);
+  });
+
+  if (outBuf.length >= 800) sendChunk(toInt16(outBuf));
+
+  node.port.onmessage = null;
+  try { src.disconnect(); node.disconnect(); } catch {}
+  stopTracks(stream);
+  try { await ctx.close(); } catch {}
+  await sendChain;
+  await finalizeVoiceV2(roundNo);
+}
+
+// 兼容回退路径：MediaRecorder 录一段 -> 解码为 PCM -> 降采样 16k -> 分块上传（降级模式，仅人工复核）
+async function recordRecorderV2(stream, round) {
+  const roundNo = round === 2 ? 2 : 1;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+  const src = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
   analyser.fftSize = 2048;
   src.connect(analyser);
   const buf = new Float32Array(analyser.fftSize);
-  const byteBuf = new Uint8Array(analyser.fftSize);
-  pitchSamples = [];
-  pitchPcm = [];
-  voiceSampleRate = pitchCtx.sampleRate;
-  vadHasSpeech = false;
-  vadSilentSince = Date.now();
-  pitchTimer = setInterval(() => {
-    // 旧版 iOS Safari 只有 getByteTimeDomainData，做兼容降级
-    if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
-    else {
-      analyser.getByteTimeDomainData(byteBuf);
-      for (let i = 0; i < buf.length; i++) buf[i] = (byteBuf[i] - 128) / 128;
-    }
-    for (let i = 0; i < buf.length; i++) pitchPcm.push(buf[i]);
-    let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-    if (Math.sqrt(sum / buf.length) > 0.02) { vadHasSpeech = true; vadSilentSince = Date.now(); }
-    const f0 = yinF0(buf, pitchCtx.sampleRate);
-    if (f0) pitchSamples.push(f0);
-  }, 40);
-  // 录一份音频证据供后台复核
-  audioChunks = [];
-  try {
-    audioRecorder = new MediaRecorder(pitchStream);
-    audioRecorder.ondataavailable = (e) => { if (e.data && e.data.size) audioChunks.push(e.data); };
-    audioRecorder.start();
-  } catch { audioRecorder = null; }
-}
+  let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
 
-function stopPitchCapture() {
-  clearInterval(pitchTimer); pitchTimer = null;
-  if (audioRecorder && audioRecorder.state !== 'inactive') audioRecorder.stop();
-  if (pitchStream) { pitchStream.getTracks().forEach((t) => t.stop()); pitchStream = null; }
-  if (pitchCtx) { pitchCtx.close().catch(() => {}); pitchCtx = null; }
-}
-
-function summarizePitch(samples) {
-  if (samples.length < 8) return { ok: false, f0: 0, frames: samples.length, reason: '有效发声帧太少，请靠近麦克风清晰朗读' };
-  const sorted = [...samples].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)];
-  const lowRatio = samples.filter((x) => x < 150).length / samples.length;
-  const pass = median >= F0_FEMALE_MIN && lowRatio < 0.25;
-  return { ok: pass, f0: Math.round(median), frames: samples.length, lowRatio: Number(lowRatio.toFixed(2)), reason: pass ? '' : '声纹音高判定未通过（疑似男声或发声异常）' };
-}
-
-async function uploadVoiceAudio() {
-  let blob = null, name = 'voice.webm';
-  if (audioChunks.length) {
-    blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
-  } else if (pitchPcm.length) {
-    blob = encodeWav(pitchPcm, voiceSampleRate);
-    name = 'voice.wav';
+  const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+  let mime = '';
+  for (const m of mimeCandidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) { mime = m; break; }
   }
-  if (!blob) return;
-  const fd = new FormData();
-  fd.append('audio', blob, name);
-  try { await fetch('/api/verify/voice-audio', { method: 'POST', body: fd }); } catch {}
-}
+  const chunks = [];
+  let rec;
+  try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+  catch { stopTracks(stream); try { await ctx.close(); } catch {} throw new Error('recorder'); }
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.start();
 
-async function voiceRecognize() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    $('voiceStatus').textContent = '当前浏览器不支持麦克风采集，请用 Chrome / Edge / Safari 打开。';
-    return;
-  }
-  $('voiceStatus').textContent = '正在采集声纹并聆听，请一次性完整朗读…';
-  $('voiceStart').disabled = true;
-  $('voiceStart').textContent = '请朗读…';
-  $('voiceResult').innerHTML = '';
-
-  try { await startPitchCapture(); }
-  catch (e) {
-    $('voiceStatus').textContent = e && e.name === 'NotAllowedError'
-      ? '麦克风被拒绝或无法访问，请允许麦克风权限后重试。'
-      : '麦克风被拒绝或无法访问，请允许麦克风权限后重试。';
-    resetVoiceBtn();
-    return;
-  }
-
-  // 声音停止即自动判定：VAD 检测到"说过话 + 静音超阈值"就收尾，最大 15 秒兜底
-  const MAX_MS = 15000, SILENCE_MS = 1200;
-  const startedAt = Date.now();
-  $('voiceStatus').textContent = '请完整朗读下方句子，读完停顿一下即自动判定…';
-
-  let finalizing = false;
-  const finish = async () => {
-    if (finalizing) return;
-    finalizing = true;
-    stopPitchCapture();
-    const pitch = summarizePitch(pitchSamples);
-    const detail = `声纹基频 ${pitch.f0 || '—'} Hz（女声线 ≥${F0_FEMALE_MIN}Hz，有效帧 ${pitch.frames}）`;
-    if (pitch.ok) {
-      await uploadVoiceAudio();
-      onVoicePass(pitch);
-    } else {
-      const why = pitch.frames === 0
-        ? '没有采集到任何声音：麦克风可能被系统暂停或被其他应用占用。请再试一次；若连续出现，请换 Chrome / Edge / Safari 打开。'
-        : pitch.reason;
-      $('voiceResult').innerHTML = `<div class="bad">${why}</div><div class="heard">${detail}</div>`;
-      $('voiceStatus').textContent = '未通过，请重新朗读。';
-      resetVoiceBtn();
-      $('voiceRetry').hidden = false;
-    }
-  };
-  const poll = setInterval(() => {
-    if (finalizing) return;
-    const silentFor = Date.now() - vadSilentSince;
-    if ((vadHasSpeech && silentFor > SILENCE_MS) || (Date.now() - startedAt) > MAX_MS) {
-      clearInterval(poll);
-      finish();
-    }
-  }, 200);
-}
-
-function resetVoiceBtn() {
-  $('voiceStart').disabled = false;
-  $('voiceStart').textContent = '开始朗读';
-}
-
-async function onVoicePass(pitch) {
-  voicePassed = true;
-  $('voiceResult').innerHTML = `<div class="ok">✓ 语音与声纹验证通过（基频 ${pitch.f0} Hz）</div>`;
-  $('voiceStatus').textContent = '语音验证通过。';
-  $('voiceStart').hidden = true;
-  $('voiceRetry').hidden = true;
-  try {
-    await fetch('/api/verify/voice', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ method: 'speech+pitch', f0: pitch.f0, frames: pitch.frames, lowRatio: pitch.lowRatio }),
-    });
-  } catch {}
-  startChallenge();
-}
-
-$('voiceStart').onclick = voiceRecognize;
-$('voiceRetry').onclick = voiceRecognize;
-
-// ==================== 随机数字朗读验证（第二层，防 AI 预录/乱读） ====================
-let challengeCode = '', challengeRetries = 0;
-async function nextChallenge() {
-  try {
-    const d = await (await fetch('/api/verify/challenge')).json();
-    challengeCode = d.code || '';
-  } catch { challengeCode = String(Math.floor(1000 + Math.random() * 9000)); }
-  $('challengeCode').textContent = challengeCode;
-}
-
-async function startChallenge() {
-  challengeRetries = 0;
-  await nextChallenge();
-  $('challengeResult').innerHTML = '';
-  showStep('stepChallenge');
-  challengeRecognize(); // 数字显示即自动开始 3 秒倒计时
-}
-
-function hasVoiceActivity(pcm) {
-  if (!pcm || pcm.length < 200) return false;
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
-  return Math.sqrt(sum / pcm.length) > 0.015;
-}
-
-function challengeRecognize() {
-  $('challengeResult').innerHTML = '';
-  startPitchCapture().then(() => {
-    let left = 3;
-    $('challengeStatus').textContent = '剩余 ' + left + ' 秒，请朗读上方数字…';
-    const countdown = setInterval(() => {
-      left--;
-      if (left > 0) $('challengeStatus').textContent = '剩余 ' + left + ' 秒，请朗读上方数字…';
-    }, 1000);
-    setTimeout(() => {
-      clearInterval(countdown);
-      stopPitchCapture();
-      let fail = null;
-      if (!hasVoiceActivity(pitchPcm)) fail = '没有检测到声音';
+  $('voiceStatus').textContent = '正在聆听… 请清晰朗读上方句子和验证码，读完停顿一下。';
+  await new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (analyser.getFloatTimeDomainData) analyser.getFloatTimeDomainData(buf);
       else {
-        const pitch = summarizePitch(pitchSamples);
-        if (!pitch.ok) fail = pitch.reason || '声音判定未通过';
+        const b2 = new Uint8Array(analyser.fftSize);
+        analyser.getByteTimeDomainData(b2);
+        for (let i = 0; i < buf.length; i++) buf[i] = (b2[i] - 128) / 128;
       }
-      if (fail) {
-        challengeRetries++;
-        if (challengeRetries >= 5) {
-          $('challengeResult').innerHTML = '<div class="bad">多次未通过，请返回重新验证。</div>';
-          showStep('stepVoice');
-          resetVoiceBtn();
-          return;
-        }
-        $('challengeResult').innerHTML = '<div class="bad">' + fail + '，数字已刷新，请继续朗读。</div>';
-        $('challengeStatus').textContent = '数字已刷新，请立即朗读…';
-        nextChallenge().then(() => challengeRecognize());
-        return;
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      if (Math.sqrt(sum / buf.length) > 0.02) { hasVoice = true; lastVoiceAt = Date.now(); }
+      const now = Date.now();
+      if ((hasVoice && now - lastVoiceAt > VOICE_V2_SILENCE_MS) || now - startedAt > VOICE_V2_MAX_MS) {
+        clearInterval(timer);
+        resolve();
       }
-      let blob = null, name = 'challenge.webm';
-      if (audioChunks.length) blob = new Blob(audioChunks, { type: audioChunks[0].type || 'audio/webm' });
-      else if (pitchPcm.length) { blob = encodeWav(pitchPcm, voiceSampleRate); name = 'challenge.wav'; }
-      if (blob) {
-        const fd = new FormData();
-        fd.append('audio', blob, name);
-        fd.append('code', challengeCode);
-        fetch('/api/verify/challenge-audio', { method: 'POST', body: fd }).catch(() => {});
-      }
-      $('challengeResult').innerHTML = '<div class="ok">✓ 数字朗读已提交</div>';
-      $('challengeStatus').textContent = '验证完成。';
-      showStep('stepDone');
-    }, 3000);
-  }).catch(() => {
-    $('challengeStatus').textContent = '麦克风被拒绝或无法访问，请允许权限后重试。';
+    }, 150);
   });
+  await new Promise((resolve) => {
+    if (rec.state === 'inactive') return resolve();
+    rec.onstop = () => resolve();
+    try { rec.stop(); } catch { resolve(); }
+  });
+  stopTracks(stream);
+  const blob = new Blob(chunks, { type: mime || (chunks[0] && chunks[0].type) || 'audio/webm' });
+  let audioBuf = null;
+  try {
+    const ab = await blob.arrayBuffer();
+    audioBuf = await ctx.decodeAudioData(ab);
+  } catch { audioBuf = null; }
+  try { await ctx.close(); } catch {}
+
+  if (!audioBuf) {
+    voiceV2Busy = false;
+    $('voiceStatus').textContent = '当前浏览器录音格式无法解析，请改用系统浏览器打开。';
+    throw new Error('decode');
+  }
+  const chCount = audioBuf.numberOfChannels;
+  const sr = audioBuf.sampleRate;
+  const len = audioBuf.length;
+  let mono = audioBuf.getChannelData(0);
+  if (chCount > 1) {
+    mono = new Float32Array(len);
+    for (let c = 0; c < chCount; c++) {
+      const cd = audioBuf.getChannelData(c);
+      for (let i = 0; i < len; i++) mono[i] += cd[i] / chCount;
+    }
+  }
+  const ratio = sr / VOICE_V2_TARGET_RATE;
+  const out = [];
+  {
+    let acc = 0, n = 0;
+    for (let i = 0; i < len; i++) {
+      acc += mono[i]; n++;
+      if (n >= ratio) { out.push(acc / n); acc = 0; n = 0; }
+    }
+  }
+  let seq = 0;
+  for (let i = 0; i < out.length; i += VOICE_V2_CHUNK_SAMPLES) {
+    const part = out.slice(i, i + VOICE_V2_CHUNK_SAMPLES);
+    if (part.length < 400) continue;
+    const pcm = new Int16Array(part.length);
+    for (let k = 0; k < part.length; k++) {
+      const v = Math.max(-1, Math.min(1, part[k]));
+      pcm[k] = v < 0 ? v * 0x8000 : v * 0x7FFF;
+    }
+    await fetch('/api/verification/voice/chunk?sid=' + encodeURIComponent(voiceSession.sessionId) + '&round=' + roundNo + '&seq=' + (seq++) + '&mode=recorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: pcm.buffer,
+    }).catch(() => {});
+  }
+  await finalizeVoiceV2(roundNo);
 }
+
+$('voiceStart').onclick = startVoiceV2;
+$('voiceRetry').onclick = () => { if (!voiceV2Busy) initVoiceSessionV2(true); };
 
 // ==================== 流程编排 ====================
 function showStep(id) {
-  ['stepVoice', 'stepChallenge', 'stepDone'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
-  const order = ['stepVoice', 'stepChallenge', 'stepDone'];
+  ['stepVoice', 'stepDone'].forEach((x) => { const el = $(x); if (el) el.classList.toggle('hidden', x !== id); });
+  const order = ['stepVoice', 'stepDone'];
   const idx = order.indexOf(id);
   document.querySelectorAll('#gateSteps .step-pill').forEach((p) => {
     const i = order.indexOf(p.dataset.step);
@@ -356,6 +615,7 @@ $('testActivate').onclick = async () => {
 };
 initTestEntry();
 loadFriends();
+initVoiceSessionV2();
 
 // ==================== 聊天 ====================
 let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0;
@@ -516,6 +776,18 @@ function getSocket() {
         session = result; reconnecting = false; watch(); updatePresence();
       });
     } else if (queued) { socket.emit('join_queue', payload()); watch(); }
+    else if (groupMode && groupTopic) {
+      // 群聊切后台重连：按 anonId 认回原群成员槽位
+      const connection = socket.id;
+      socket.timeout(10000).emit('resume_group', { topic: groupTopic }, (err, result) => {
+        if (!socket.connected || connection !== socket.id || !groupMode) return;
+        if (!err && result && result.ok) { groupNick = result.nickname; groupCount = result.count; updatePresence(); }
+        else { socket.emit('join_group', { topic: groupTopic }, (e2, r2) => {
+          if (!groupMode || e2 || !r2 || !r2.ok) return;
+          groupNick = r2.nickname; groupCount = r2.count; updatePresence();
+        }); }
+      });
+    }
   });
   socket.on('connect_error', () => watch());
   socket.on('disconnect', (reason) => {
@@ -557,6 +829,13 @@ function getSocket() {
   socket.on('photo', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
     addPhoto(data.data, data.nickname, false, data.ttl);
+    if (session) { session.online = true; updatePresence(); }
+    watch();
+    ack(true);
+  });
+  socket.on('video', (data, ack) => {
+    if (!matched || session.roomId !== data.roomId) return ack(false);
+    addVideo(data.data, data.nickname, false, data.ttl);
     if (session) { session.online = true; updatePresence(); }
     watch();
     ack(true);
@@ -604,6 +883,10 @@ function getSocket() {
   socket.on('group_photo', (data) => {
     if (!groupMode || data.topic !== groupTopic) return;
     addPhoto(data.data, data.nickname, false, data.ttl);
+  });
+  socket.on('group_video', (data) => {
+    if (!groupMode || data.topic !== groupTopic) return;
+    addVideo(data.data, data.nickname, false, data.ttl);
   });
   socket.on('group_voice', (data) => {
     if (!groupMode || data.topic !== groupTopic) return;
@@ -743,17 +1026,58 @@ function addPhoto(data, nickname, me, ttl) {
   return b;
 }
 
+// 限时视频：与照片同样点击查看后 10 秒焚毁，点击前遮罩看不到内容
+function addVideo(data, nickname, me, ttl) {
+  const b = document.createElement('div');
+  b.className = 'bubble photo-msg' + (me ? ' me' : '');
+  if (!me) {
+    const label = document.createElement('div');
+    label.className = 'vlabel';
+    label.textContent = nickname + ' 发来一段视频';
+    b.append(label);
+  }
+  const thumb = document.createElement('button');
+  thumb.type = 'button';
+  thumb.className = 'photo-locked';
+  thumb.innerHTML = '<span class="photo-lock-ico">🎬</span><span class="photo-lock-txt">点击查看视频</span>';
+  const badge = document.createElement('span');
+  badge.className = 'burn-badge';
+  badge.textContent = '👆 点击查看';
+  b.style.position = 'relative';
+  thumb.onclick = () => {
+    if (thumb.dataset.burned === '1' || !data) return;
+    const vid = document.createElement('video');
+    vid.src = data;
+    vid.className = 'chat-photo chat-video';
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.setAttribute('playsinline', '');
+    vid.autoplay = true;
+    vid.onclick = () => { if (vid.dataset.burned !== '1') vid.play().catch(() => {}); };
+    thumb.replaceWith(vid);
+    vid.play().catch(() => {});
+    startBurn(vid, badge);
+  };
+  b.append(badge);
+  b.append(thumb);
+  $('messages').append(b);
+  scrollChat();
+  return b;
+}
+
 // 阅后即焚：点开后倒计时 10 秒，到点模糊销毁缩略图并关闭大图（重复点开不重置计时）
-function startBurn(img, badge) {
+function startBurn(el, badge) {
   let left = 10;
   if (badge) badge.textContent = left + 's';
   const timer = setInterval(() => {
     left--;
     if (left <= 0) {
       clearInterval(timer);
-      img.dataset.burned = '1';
-      img.classList.add('burned');
-      img.removeAttribute('src');
+      el.dataset.burned = '1';
+      el.classList.add('burned');
+      if (el.tagName === 'VIDEO') { try { el.pause(); } catch {} }
+      el.removeAttribute('src');
+      if (el.tagName === 'VIDEO') { try { el.load(); } catch {} }
       if (badge) badge.textContent = '🕯 已焚毁';
       closePhotoViewer();
     } else if (badge) {
@@ -1009,7 +1333,7 @@ vb.addEventListener('click', toggleVoiceRecord);
 // ---------- 照片消息 ----------
 const photoInput = document.createElement('input');
 photoInput.type = 'file';
-photoInput.accept = 'image/*';
+photoInput.accept = 'image/*,video/*';
 photoInput.style.display = 'none';
 document.body.appendChild(photoInput);
 // 发送前压缩照片：最长边 1000px / JPEG 0.72，体积从几 MB 压到 ~100KB，消除传输延迟
@@ -1041,18 +1365,23 @@ photoInput.onchange = async () => {
   const file = photoInput.files && photoInput.files[0];
   photoInput.value = '';
   if (!file) return;
-  if (file.size > 12 * 1024 * 1024) { modal('照片过大', '请选择 12MB 以内的图片。'); return; }
+  const isVideo = (file.type || '').startsWith('video/');
+  if (isVideo) {
+    if (file.size > 6 * 1024 * 1024) { modal('视频过大', '请选择 6MB 以内的短视频。'); return; }
+  } else if (file.size > 12 * 1024 * 1024) { modal('照片过大', '请选择 12MB 以内的图片。'); return; }
   if (!canSend()) return;
-  const data = await compressImage(file);
-  if (!data) { modal('照片读取失败', '请换一张图片重试。'); return; }
+  const data = isVideo ? await blobToDataURL(file) : await compressImage(file);
+  if (!data) { modal(isVideo ? '视频读取失败' : '照片读取失败', isVideo ? '请换一段视频重试。' : '请换一张图片重试。'); return; }
+  if (isVideo && !String(data).startsWith('data:video/')) { modal('格式不支持', '请选择浏览器可播放的 mp4 / webm 视频。'); return; }
   if (!canSend()) return;
   {
-    const bubble = addPhoto(data, '我', true, 10);
+    const bubble = isVideo ? addVideo(data, '我', true, 10) : addPhoto(data, '我', true, 10);
     const status = document.createElement('small');
     status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
     if (groupMode) {
       if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
-      socket.timeout(12000).emit('group_photo', { data }, (err, result) => {
+      const ev = isVideo ? 'group_video' : 'group_photo';
+      socket.timeout(25000).emit(ev, { data }, (err, result) => {
         if (!groupMode) return;
         if (!err && result && result.ok) status.remove();
         else status.textContent = (result && result.message) || '未送达，请检查连接。';
@@ -1060,7 +1389,8 @@ photoInput.onchange = async () => {
       return;
     }
     const roomId = session.roomId;
-    socket.timeout(12000).emit('chat_photo', { roomId, data }, (err, result) => {
+    const ev = isVideo ? 'chat_video' : 'chat_photo';
+    socket.timeout(25000).emit(ev, { roomId, data }, (err, result) => {
       if (roomId !== session.roomId) return;
       if (!err && result && result.ok) status.remove();
       else status.textContent = (result && result.message) || '未送达，请检查连接。';
@@ -1155,6 +1485,12 @@ document.addEventListener('visibilitychange', () => {
     const connection = socket.id, previous = session;
     socket.timeout(8000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
       if (!socket.connected || connection !== socket.id || session !== previous) return;
+      if (err || !result || !result.ok) healConnection();
+    });
+  } else if (socket && socket.connected && groupMode && groupTopic) {
+    const connection = socket.id;
+    socket.timeout(8000).emit('resume_group', { topic: groupTopic }, (err, result) => {
+      if (!socket.connected || connection !== socket.id || !groupMode) return;
       if (err || !result || !result.ok) healConnection();
     });
   }

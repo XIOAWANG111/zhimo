@@ -21,9 +21,7 @@
   </header>
 
   <nav class="steps" id="gateSteps">
-    <div class="step-pill active" data-step="stepVoice"><i>1</i> 声纹</div>
-    <div class="step-line"></div>
-    <div class="step-pill" data-step="stepChallenge"><i>2</i> 数字</div>
+    <div class="step-pill active" data-step="stepVoice"><i>1</i> 语音验证</div>
     <div class="step-line"></div>
     <div class="step-pill" data-step="stepDone"><i>✓</i> 进入</div>
   </nav>
@@ -31,29 +29,25 @@
   <section class="hero">
     <div class="hero-glow">茉</div>
     <h1>夜色很轻<br>只说给同频的她</h1>
-    <p>两道语音验证，守住这片只属于成年女性的安静角落。</p>
+    <p>一句语音验证，守住只属于成年女性的安静角落。</p>
   </section>
 
-  <!-- 第 1 步：声纹验证 -->
+  <div class="netnotice">🌐 本站托管于境外，需国际网络环境访问；验证语音仅发送至境外第三方实时转写（不保存）。</div>
+
+  <!-- 第 1 步：语音验证严格模式（两轮动态挑战 + 流式上传 + 本地 ASR + 声学/反合成/设备融合判定） -->
   <section class="card step-card" id="stepVoice">
-    <div class="step"><div class="num">01</div><h2>声纹确认</h2></div>
-    <p class="hint">点击下方按钮，<b>用你自己的声音清晰朗读</b>下面这句话。系统校验<b>声纹音高</b>（女声线，仅用于本次验证，不公开录音）：</p>
-    <div class="voice-script" id="voiceScript">我已年满18周岁，是喜欢女性的女性；我同意遵守社区规则，并已阅读隐私说明</div>
+    <div class="step"><div class="num">01</div><h2>语音验证 · 严格模式</h2></div>
+    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮动态挑战：先读随机承诺句+随机码，再慢速逐位读新的随机码。录音仅用于实时转写验证（境外第三方，不保存），不公开、不保留。</p>
+    <div class="voice-script" id="voiceScript">正在获取验证内容…</div>
+    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请一起读出）</div>
     <div class="voice-actions">
       <button class="primary" id="voiceStart">开始朗读</button>
-      <button class="secondary" id="voiceRetry" hidden>重新朗读</button>
+      <button class="secondary" id="voiceRetry" hidden>重新录制</button>
     </div>
-    <p class="voice-status" id="voiceStatus" role="status">点击按钮后开始朗读，读完停顿一下即自动判定。</p>
+    <p class="voice-status" id="voiceStatus" role="status">读完停顿一下即自动判定。</p>
     <div class="voice-result" id="voiceResult"></div>
-  </section>
-
-  <!-- 第 2 步：随机数字朗读验证 -->
-  <section class="card step-card hidden" id="stepChallenge">
-    <div class="step"><div class="num">02</div><h2>数字朗读</h2></div>
-    <p class="hint">请用你的声音清晰朗读下面这组<b>随机数字</b>，数字显示后<b>立即开始 3 秒倒计时</b>，请马上读出：</p>
-    <div class="voice-script challenge-code" id="challengeCode">----</div>
-    <p class="voice-status" id="challengeStatus" role="status">数字显示后立即开始，请在 3 秒内清晰读出。</p>
-    <div class="voice-result" id="challengeResult"></div>
+    <p class="tiny" id="voiceModeTip" style="margin-top:10px"></p>
+    <p class="tiny" id="voiceFallbackHint" style="margin-top:6px">与已验证成员成为好友后，下次可免语音验证。</p>
   </section>
 
   <!-- 完成提示 -->
@@ -67,7 +61,7 @@
   <section class="test-entry hidden" id="testEntry">
     <button class="test-toggle" id="testToggle">测试入口 · 跳过验证</button>
     <div class="test-box hidden" id="testBox">
-      <p class="tiny">输入测试口令后跳过语音验证。开两个窗口/无痕模式各输一次，即可互相匹配测试聊天。</p>
+      <p class="tiny">输入测试口令后跳过语音验证（仅开发/内网环境可见）。开两个窗口/无痕模式各输一次，即可互相匹配测试聊天。</p>
       <div class="test-row">
         <input class="control" id="testCode" placeholder="测试口令" autocomplete="off">
         <button class="secondary" id="testActivate">激活</button>
@@ -121,7 +115,7 @@
           <li>谨慎分享联系方式和真实身份；聊天正文不会写入磁盘。</li>
         </ul>
       </div>
-      <div class="privacy">本网站不收集真实地址信息，聊天内容与语音不会写入服务器存储。请勿轻信陌生人。</div>
+      <div class="privacy">本网站不收集真实地址信息；聊天内容不写入服务器存储；验证语音仅发送至境外第三方实时转写（零保留/短日志），不保存。请勿轻信陌生人。</div>
       <div class="actions">
         <button class="primary" id="start">开始一对一匹配</button>
         <button class="secondary group-entry" id="groupBtn">👥 进入群聊大厅 <small>多人实时 · 按话题分群</small></button>

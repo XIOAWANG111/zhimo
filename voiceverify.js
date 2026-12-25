@@ -1,0 +1,1090 @@
+// 语音验证 v3「严格模式」：
+// 两轮动态挑战（随机承诺句 + 4~6 位随机码 -> 慢速逐位复读新随机码）+ 浏览器实时流式分片 + 本地 ASR(SenseVoice) +
+// 声学特征(基频 F0 / 音高波动 / 共振峰-声道长度 / 停顿语速 / 能量) + 反合成规则层(可插拔模型接口) +
+// 流式时序 + 设备风控 + 多因子融合判定。
+// 原则：音频只在内存中处理、不落盘；会话仅保存分析摘要(verification_sessions.json)；不承诺 100% 拦截，风险转人工。
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const asrCloud = require('./asr_cloud');
+
+const SESSION_TTL_MS = Number(process.env.VOICE_SESSION_TTL_MS || 30000);
+const MAX_ATTEMPTS = 3;
+const SAMPLE_RATE = 16000;
+const MAX_CHUNK_BYTES = 32 * 1024;
+const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
+const F0_FAIL = 120;   // <120Hz 明显男声/异常 -> 未通过（计次）
+const F0_PASS = 165;   // 120~165Hz 低音女声/边界 -> 人工复核
+// 中性关键词：保留 18+ 承诺原意，去掉「社区规则/隐私说明」等指向特定社区的词，避免公开录音泄露性取向
+const REQUIRED_WORDS = ['18周岁', '同意', '平台规则'];
+const REVIEW_RISK_THRESHOLD = 0.30;
+// 仅作累加信号风险的弱信号（不单独触发人工复核；由 signalRisk >= 0.30 聚合触发）
+const WEAK_FLAGS = new Set([
+  'high_freq_cut', 'spectrum_too_clean', 'no_natural_pause', 'clipping', 'energy_flat',
+  'monotone_pitch', 'pitch_unstable', 'formant_outlier', 'cross_round_formant_shift',
+  'cross_round_energy_gap', 'shared_device',
+]);
+
+const SENTENCES = [
+  '我已年满十八周岁，同意遵守平台规则。',
+  '我确认自己已年满十八周岁，同意遵守平台规则。',
+  '本人已满十八周岁，同意遵守平台规则。',
+  '我已年满十八周岁，同意遵守平台规则，现在开始验证。',
+  '我声明自己年满十八周岁，同意遵守平台规则。',
+  '我确认已年满十八周岁，同意遵守平台规则。',
+  '我已年满十八周岁，同意遵守平台规则，谢谢。',
+  '我声明已年满十八周岁，同意遵守平台规则。',
+];
+
+const LOCAL_MODEL_DIR = process.env.LOCAL_ASR_MODEL_DIR ||
+  'D:/zhimo-asr/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
+const LOCAL_ASR_CLI = process.env.ASR_LOCAL_CLI || path.join(__dirname, 'asr_local.js');
+
+function localAsrAvailable() {
+  try {
+    return fs.existsSync(path.join(LOCAL_MODEL_DIR, 'model.int8.onnx')) ||
+      fs.existsSync(path.join(LOCAL_MODEL_DIR, 'model.onnx'));
+  } catch { return false; }
+}
+// 优先级：显式 ASR_PROVIDER > 境外云(已配 key) > 本地模型(本机开发用) > mock(仅联调)
+const ASR_PROVIDER = (process.env.ASR_PROVIDER ||
+  (asrCloud.configured() ? 'cloud' : (localAsrAvailable() ? 'local' : 'mock'))).toLowerCase();
+
+function spoofLocalAvailable() {
+  try {
+    const nodeDir = process.env.SHERPA_NODE_DIR || 'D:/zhimo-asr/node_modules';
+    const model = process.env.SPOOF_ONNX_PATH || 'D:/zhimo-asr/models/aasist.onnx';
+    return fs.existsSync(model) && fs.existsSync(path.join(nodeDir, 'onnxruntime-node', 'package.json'));
+  } catch { return false; }
+}
+// 默认不启用模型层：实测公开 AASIST ONNX 在中文样本上把真人判为 spoof(0.998+)、对 8k TTS 不稳定，
+// 误报不可接受；仅当显式 SPOOF_PROVIDER=local|http 时启用并记入 spoofScore 供复核参考。
+const SPOOF_PROVIDER = (process.env.SPOOF_PROVIDER || 'none').toLowerCase();
+const SPOOF_URL = process.env.SPOOF_URL || '';
+const SPOOF_CLI = process.env.SPOOF_LOCAL_CLI || path.join(__dirname, 'spoof_local.js');
+const SPOOF_HIGH = Number(process.env.SPOOF_HIGH || 0.85);
+const SPOOF_BORDER = Number(process.env.SPOOF_BORDER || 0.60);
+function spoofEnabled() {
+  return SPOOF_PROVIDER === 'local' || (SPOOF_PROVIDER === 'http' && !!SPOOF_URL);
+}
+
+// ---------- 文本工具 ----------
+function normText(s) {
+  return String(s || '').normalize('NFKC').toLowerCase()
+    .replace(/十八/g, '18')
+    .replace(/[幺]/g, '1')
+    .replace(/[零〇]/g, '0')
+    .replace(/两/g, '2')
+    .replace(/[一二三四五六七八九]/g, (c) => String('一二三四五六七八九'.indexOf(c) + 1))
+    .replace(/[\s\p{P}\p{S}]/gu, '');
+}
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return Math.max(m, n);
+  let prev = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+function similarity(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  return 1 - levenshtein(a, b) / Math.max(m, n);
+}
+// 随机码匹配：容忍轻微识别误差（ASR 偶发漏/错 1 位数字或插入语气词）
+function codeMatches(asrNorm, code) {
+  if (!code) return false;
+  if (asrNorm.includes(code)) return true;
+  // 取最后一个“码”字之后的数字串（ASR 可能把“验证码”识别成“按证码/办证码”等，但仍含“码”）
+  let seg = asrNorm;
+  const idx = Math.max(seg.lastIndexOf('验证码'), seg.lastIndexOf('证码'), seg.lastIndexOf('码'));
+  if (idx >= 0) seg = seg.slice(idx + 1);
+  let d = seg.replace(/[^0-9]/g, '');
+  if (!d) d = asrNorm.replace(/[^0-9]/g, '');
+  if (!d) return false;
+  if (d.includes(code)) return true;
+  // 轻微误差：长度差 <=1 且编辑距离 <=1
+  if (Math.abs(d.length - code.length) <= 1 && levenshtein(d, code) <= 1) return true;
+  return false;
+}
+
+// ---------- 服务端 F0（简化 YIN） ----------
+function yinF0Frame(frame, sr) {
+  const N = frame.length;
+  const half = N >> 1;
+  const minLag = Math.floor(sr / 400);
+  const maxLag = Math.min(Math.floor(sr / 70), half - 1);
+  if (maxLag <= minLag) return null;
+  const diff = new Float32Array(maxLag + 1);
+  for (let tau = 1; tau <= maxLag; tau++) {
+    let s = 0;
+    for (let j = 0; j < half; j++) { const d = frame[j] - frame[j + tau]; s += d * d; }
+    diff[tau] = s;
+  }
+  let running = 0;
+  for (let tau = 1; tau <= maxLag; tau++) {
+    running += diff[tau];
+    const cmnd = running > 0 ? diff[tau] * tau / running : 1;
+    if (tau >= minLag && cmnd < 0.15) {
+      let t = tau;
+      while (t + 1 <= maxLag) {
+        const nx = (running + diff[t + 1] > 0) ? diff[t + 1] * (t + 1) / (running + diff[t + 1]) : 1;
+        const ccur = diff[t] * t / (running || 1);
+        if (nx < ccur) { running += diff[t + 1]; t++; } else break;
+      }
+      const f = sr / t;
+      if (f >= 70 && f <= 400) return f;
+      return null;
+    }
+  }
+  return null;
+}
+
+// ---------- 1024 点 radix-2 FFT ----------
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len;
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const ur = re[i + k], ui = im[i + k];
+        const vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+        const vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+        re[i + k] = ur + vr; im[i + k] = ui + vi;
+        re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+        const ncr = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr;
+        cr = ncr;
+      }
+    }
+  }
+}
+
+// ---------- LPC + 共振峰（F1/F2/F3）+ 声道长度估计 ----------
+function lpcCoeffs(r, order) {
+  const a = new Float64Array(order + 1);
+  const tmp = new Float64Array(order + 1);
+  a[0] = 1;
+  let e = r[0];
+  if (!(e > 1e-9)) return null;
+  for (let i = 1; i <= order; i++) {
+    let k = r[i];
+    for (let j = 1; j < i; j++) k -= a[j] * r[i - j];
+    k /= e;
+    if (!Number.isFinite(k)) return null;
+    a[i] = k;
+    for (let j = 1; j < i; j++) tmp[j] = a[j] - k * a[i - j];
+    for (let j = 1; j < i; j++) a[j] = tmp[j];
+    e *= (1 - k * k);
+    if (e <= 1e-9) break;
+  }
+  return a;
+}
+
+function formantFrame(frame, sr) {
+  const N = frame.length;
+  const order = 12;
+  const x = new Float32Array(N);
+  let prev = 0;
+  for (let i = 0; i < N; i++) {
+    const v = frame[i];
+    const w = 0.54 - 0.46 * Math.cos(2 * Math.PI * i / (N - 1));
+    x[i] = (v - 0.97 * prev) * w;
+    prev = v;
+  }
+  const r = new Float64Array(order + 1);
+  for (let k = 0; k <= order; k++) {
+    let s = 0;
+    for (let i = k; i < N; i++) s += x[i] * x[i - k];
+    r[k] = s;
+  }
+  if (r[0] <= 1e-12) return null;
+  const a = lpcCoeffs(r, order);
+  if (!a) return null;
+  const NB = 256;
+  const fmax = sr / 2;
+  const mag = new Float64Array(NB + 1);
+  for (let k = 0; k <= NB; k++) {
+    const w = Math.PI * k / NB;
+    let re = 1, im = 0;
+    for (let j = 1; j <= order; j++) {
+      const cw = Math.cos(w * j), sw = Math.sin(w * j);
+      re -= a[j] * cw;
+      im += a[j] * sw;
+    }
+    mag[k] = 1 / (re * re + im * im + 1e-12);
+  }
+  const peaks = [];
+  for (let k = 1; k < NB; k++) {
+    if (mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) {
+      const f = k * fmax / NB;
+      if (f >= 220 && f <= 4200) peaks.push({ f, m: mag[k] });
+    }
+  }
+  peaks.sort((p, q) => q.m - p.m);
+  const top = peaks.slice(0, 5).map((p) => p.f).sort((p, q) => p - q);
+  const f1 = top.find((f) => f >= 250 && f <= 1100) || null;
+  const f2 = top.find((f) => f >= 700 && f <= 3200) || null;
+  const f3 = top.find((f) => f >= 1600 && f <= 4200) || null;
+  if (!f1 || !f2) return null;
+  const vtlArr = [34300 / (4 * f1), 3 * 34300 / (4 * f2)];
+  if (f3) vtlArr.push(5 * 34300 / (4 * f3));
+  vtlArr.sort((p, q) => p - q);
+  const vtlCm = vtlArr[vtlArr.length >> 1];
+  return { f1, f2, f3: f3 || 0, vtlCm };
+}
+
+function median(arr) {
+  if (!arr || !arr.length) return 0;
+  const a = arr.slice().sort((x, y) => x - y);
+  return a[a.length >> 1];
+}
+
+function emptyAnalysis(durationSec) {
+  return {
+    durationSec: +(durationSec || 0).toFixed(2), activeRatio: 0, activeFrames: 0,
+    f0Median: 0, f0Std: 0, f0CV: 0, voicedCount: 0, voicedRatio: 0,
+    f1: 0, f2: 0, f3: 0, vtlCm: 0,
+    meanRms: 0, energyCv: 0,
+    noiseFloor: 0, innerPauses: 0, tailSilenceMs: 0,
+    rolloff95: 0, highFreqRatio: 0, veryHighRatio: 0, clipRatio: 0,
+    signalRisk: 0, flags: [],
+  };
+}
+
+// ---------- PCM 分析：时长/能量/停顿/F0/音高波动/共振峰/频谱/信号层风险 ----------
+function analyzePcm(buf) {
+  const n = Math.floor(buf.length / 2);
+  const x = new Float32Array(n);
+  let clip = 0;
+  for (let i = 0; i < n; i++) {
+    const v = buf.readInt16LE(i * 2) / 32768;
+    x[i] = v;
+    if (v >= 0.98 || v <= -0.98) clip++;
+  }
+  const sr = SAMPLE_RATE;
+  const frameLen = 512, hop = 256;
+  const frames = [];
+  for (let off = 0; off + frameLen <= n; off += hop) {
+    let s = 0;
+    for (let i = 0; i < frameLen; i++) { const v = x[off + i]; s += v * v; }
+    frames.push({ off, rms: Math.sqrt(s / frameLen) });
+  }
+  const durationSec = n / sr;
+  if (!frames.length) return emptyAnalysis(durationSec);
+
+  const rmsSorted = frames.map((f) => f.rms).sort((a, b) => a - b);
+  const noiseFloor = rmsSorted[Math.floor(rmsSorted.length * 0.15)] || 0;
+  const actThresh = Math.max(0.012, noiseFloor * 3);
+  const active = frames.filter((f) => f.rms > actThresh);
+  const activeRatio = active.length / frames.length;
+
+  // 句内自然停顿：连续静音段 150~800ms，且不包含开头/结尾
+  const firstActive = frames.findIndex((f) => f.rms > actThresh);
+  let innerPauses = 0;
+  if (firstActive >= 0) {
+    let i = firstActive;
+    while (i < frames.length) {
+      if (frames[i].rms <= actThresh) {
+        let j = i;
+        while (j < frames.length && frames[j].rms <= actThresh) j++;
+        const ms = (j - i) * hop / sr * 1000;
+        if (j < frames.length && ms >= 150 && ms <= 1500) innerPauses++;
+        i = j;
+      } else i++;
+    }
+  }
+  // 尾静音
+  let tailRun = 0;
+  for (let i = frames.length - 1; i >= 0 && frames[i].rms <= actThresh; i--) tailRun++;
+  const tailSilenceMs = tailRun * hop / sr * 1000;
+
+  // F0 + 音高波动 + 共振峰（每 3 个活动帧抽样）
+  const f0s = [];
+  const formantFrames = [];
+  let tried = 0;
+  for (let k = 0; k < active.length; k += 3) {
+    const off = active[k].off;
+    if (off + 1024 > n) continue;
+    tried++;
+    const f0 = yinF0Frame(x.subarray(off, off + 1024), sr);
+    if (f0) f0s.push(f0);
+    if (formantFrames.length < 36) {
+      const fm = formantFrame(x.subarray(off, off + 512), sr);
+      if (fm) formantFrames.push(fm);
+    }
+  }
+  f0s.sort((a, b) => a - b);
+  const f0Median = f0s.length ? f0s[f0s.length >> 1] : 0;
+  const voicedCount = f0s.length;
+  const voicedRatio = tried ? voicedCount / tried : 0;
+  let f0Std = 0;
+  if (f0s.length) {
+    const mean = f0s.reduce((a, b) => a + b, 0) / f0s.length;
+    f0Std = Math.sqrt(f0s.reduce((a, b) => a + (b - mean) * (b - mean), 0) / f0s.length);
+  }
+  const f0CV = f0Median > 0 ? f0Std / f0Median : 0;
+
+  const f1 = median(formantFrames.map((f) => f.f1));
+  const f2 = median(formantFrames.map((f) => f.f2));
+  const f3 = median(formantFrames.map((f) => f.f3).filter((v) => v > 0));
+  const vtlCm = median(formantFrames.map((f) => f.vtlCm));
+
+  // 能量变化
+  const actRms = active.map((f) => f.rms);
+  const meanRms = actRms.length ? actRms.reduce((a, b) => a + b, 0) / actRms.length : 0;
+  let energyCv = 0;
+  if (meanRms > 0 && actRms.length > 1) {
+    const variance = actRms.reduce((a, b) => a + (b - meanRms) * (b - meanRms), 0) / actRms.length;
+    energyCv = Math.sqrt(variance) / meanRms;
+  }
+
+  // 频谱（最多 8 个活动帧平均）
+  const NFFT = 1024;
+  const power = new Float64Array(NFFT / 2);
+  let used = 0;
+  if (active.length) {
+    const step = Math.max(1, Math.floor(active.length / 8));
+    for (let k = 0; k < active.length && used < 8; k += step) {
+      const off = active[k].off;
+      if (off + NFFT > n) continue;
+      const re = new Float64Array(NFFT), im = new Float64Array(NFFT);
+      for (let i = 0; i < NFFT; i++) {
+        const w = 0.5 * (1 - Math.cos(2 * Math.PI * i / (NFFT - 1)));
+        re[i] = x[off + i] * w;
+      }
+      fft(re, im);
+      for (let i = 0; i < NFFT / 2; i++) power[i] += re[i] * re[i] + im[i] * im[i];
+      used++;
+    }
+  }
+  let total = 0;
+  for (let i = 0; i < power.length; i++) total += power[i];
+  let rolloff95 = 0;
+  if (total > 0) {
+    let acc = 0;
+    for (let i = 0; i < power.length; i++) {
+      acc += power[i];
+      if (acc >= total * 0.95) { rolloff95 = i * (sr / NFFT); break; }
+    }
+  }
+  let highPow = 0, veryHighPow = 0;
+  for (let i = 1; i < power.length; i++) {
+    const f = i * (sr / NFFT);
+    if (f >= 4000) highPow += power[i];
+    if (f >= 6000) veryHighPow += power[i];
+  }
+  const highFreqRatio = total > 0 ? highPow / total : 0;
+  const veryHighRatio = total > 0 ? veryHighPow / total : 0;
+  const clipRatio = n > 0 ? clip / n : 0;
+
+  // 信号层 / 反合成规则（弱信号，只做风险提示，不单独判死）
+  const flags = [];
+  let signalRisk = 0;
+  if (used > 0) {
+    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.15; }
+    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.1; }
+    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.2; }
+  }
+  if (clipRatio > 0.02) { flags.push('clipping'); signalRisk += 0.1; }
+  if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.1; }
+  if (f0s.length >= 8 && f0CV > 0 && f0CV < 0.025) { flags.push('monotone_pitch'); signalRisk += 0.1; }
+  if (f0s.length >= 8 && f0CV > 0.55) { flags.push('pitch_unstable'); signalRisk += 0.1; }
+  if (vtlCm > 0 && (vtlCm > 19.5 || vtlCm < 10.5)) { flags.push('formant_outlier'); signalRisk += 0.15; }
+  if (durationSec > 4 && innerPauses === 0) { flags.push('no_natural_pause'); signalRisk += 0.1; }
+  signalRisk = Math.min(1, +signalRisk.toFixed(2));
+
+  return {
+    durationSec: +durationSec.toFixed(2),
+    activeRatio: +activeRatio.toFixed(3),
+    activeFrames: active.length,
+    f0Median: Math.round(f0Median),
+    f0Std: +f0Std.toFixed(1),
+    f0CV: +f0CV.toFixed(3),
+    voicedCount,
+    voicedRatio: +voicedRatio.toFixed(3),
+    f1: Math.round(f1),
+    f2: Math.round(f2),
+    f3: Math.round(f3),
+    vtlCm: +vtlCm.toFixed(1),
+    meanRms: +meanRms.toFixed(5),
+    energyCv: +energyCv.toFixed(3),
+    noiseFloor: +noiseFloor.toFixed(5),
+    innerPauses,
+    tailSilenceMs: Math.round(tailSilenceMs),
+    rolloff95: Math.round(rolloff95),
+    highFreqRatio: +highFreqRatio.toFixed(4),
+    veryHighRatio: +veryHighRatio.toFixed(4),
+    clipRatio: +clipRatio.toFixed(4),
+    signalRisk,
+    flags,
+  };
+}
+
+// ---------- 流式时序分析 ----------
+function streamAnalysis(round, modeOverride) {
+  const flags = [];
+  let risk = 0;
+  const times = round.chunkTimes || [];
+  const chunks = round.chunks || [];
+  const n = times.length;
+  const bytes = round.bytes || 0;
+  const audioMs = bytes / 32; // 16k mono pcm16: 32 bytes/ms
+  const rec = (modeOverride || round.mode) === 'recorder';
+  const spanMs = n > 1 ? times[n - 1] - times[0] : 0;
+  if (!rec) {
+    // 实时流：到达时间跨度应≈音频时长；远小于音频时长 = 批量/整段上传
+    if (n >= 8 && audioMs >= 1500 && spanMs < audioMs * 0.25) { flags.push('fast_upload'); risk += 0.8; }
+    if (n === 1 && bytes > 12000) { flags.push('single_big_chunk'); risk += 0.6; }
+    let maxB = 0;
+    for (let i = 0; i < chunks.length; i++) if (chunks[i].length > maxB) maxB = chunks[i].length;
+    if (maxB > 12000) { flags.push('big_chunk'); risk += 0.4; }
+    if (n > 0 && n < 4) { flags.push('few_chunks'); risk += 0.3; }
+  }
+  return {
+    risk: Math.min(1, risk), flags, chunkCount: n,
+    audioMs: Math.round(audioMs), spanMs: Math.round(spanMs), rec,
+  };
+}
+
+// ---------- 跨轮自然变化检查 ----------
+function crossAnalysis(a, b) {
+  const flags = [];
+  const ratio = (x, y) => (x > 0 && y > 0 ? Math.max(x, y) / Math.min(x, y) : 1);
+  if (a.f0Median > 0 && b.f0Median > 0 && ratio(a.f0Median, b.f0Median) > 1.35) flags.push('cross_round_pitch_shift');
+  if ((a.f1 > 0 && b.f1 > 0 && ratio(a.f1, b.f1) > 1.3) || (a.f2 > 0 && b.f2 > 0 && ratio(a.f2, b.f2) > 1.3)) {
+    flags.push('cross_round_formant_shift');
+  }
+  if (a.meanRms > 0 && b.meanRms > 0 && Math.abs(20 * Math.log10(a.meanRms / b.meanRms)) > 16) {
+    flags.push('cross_round_energy_gap');
+  }
+  return { flags };
+}
+
+// ---------- 反合成模型层（可插拔：local=AASIST ONNX 子进程 / http=自建服务；规则层在 analyzePcm 内） ----------
+function spoofLocal(pcmBuf) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(process.execPath, [SPOOF_CLI], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+    } catch { resolve(null); return; }
+    let out = '', done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try { child.kill(); } catch {}
+      resolve(null);
+    }, Number(process.env.SPOOF_TIMEOUT_MS || 15000));
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', () => { if (done) return; done = true; clearTimeout(timer); resolve(null); });
+    child.on('close', () => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      try {
+        const j = JSON.parse(out);
+        resolve(j && j.ok && typeof j.score === 'number' ? Math.max(0, Math.min(1, j.score)) : null);
+      } catch { resolve(null); }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(pcmBuf);
+  });
+}
+async function callSpoof(pcmBuf) {
+  if (SPOOF_PROVIDER === 'local') return await spoofLocal(pcmBuf);
+  if (SPOOF_PROVIDER === 'http' && SPOOF_URL) {
+    try {
+      const r = await fetch(SPOOF_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: pcmBuf,
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!r.ok) return null;
+      const d = await r.json();
+      return typeof d.score === 'number' ? Math.max(0, Math.min(1, d.score)) : null;
+    } catch { return null; }
+  }
+  return null;
+}
+
+// ---------- 本地 ASR 子进程（stdin PCM -> stdout JSON），串行队列 ----------
+let asrChain = Promise.resolve();
+function transcribeLocal(pcmBuf) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(process.execPath, [LOCAL_ASR_CLI], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+    } catch (e) {
+      reject(Object.assign(new Error('spawn failed'), { code: 'asr_unavailable' }));
+      return;
+    }
+    let out = '', err = '', done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try { child.kill(); } catch {}
+      reject(Object.assign(new Error('asr timeout'), { code: 'asr_timeout' }));
+    }, Number(process.env.ASR_LOCAL_TIMEOUT_MS || 20000));
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', () => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      reject(Object.assign(new Error('spawn error'), { code: 'asr_unavailable' }));
+    });
+    child.on('close', () => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      try {
+        const j = JSON.parse(out);
+        if (j && j.ok) resolve({ text: String(j.text || ''), lang: j.lang || '', confidence: typeof j.confidence === 'number' ? j.confidence : 1 });
+        else reject(Object.assign(new Error('asr fail: ' + ((j && j.error) || err.slice(0, 80))), { code: 'asr_unavailable' }));
+      } catch {
+        reject(Object.assign(new Error('asr bad json: ' + (out || err).slice(0, 80)), { code: 'asr_unavailable' }));
+      }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(pcmBuf);
+  });
+}
+function transcribeQueued(pcmBuf) {
+  const p = asrChain.then(() => transcribeLocal(pcmBuf));
+  asrChain = p.catch(() => {});
+  return p;
+}
+// 云端 ASR（腾讯云一句话识别）串行队列：并发控制在 1，避免瞬时多请求触发限频
+let asrCloudChain = Promise.resolve();
+function transcribeCloudQueued(pcmBuf) {
+  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf));
+  asrCloudChain = p.catch(() => {});
+  return p;
+}
+
+// ---------- ASR provider：local | cloud | mock(仅非生产联调) ----------
+async function callAsr(pcmBuf, round, analysis) {
+  if (ASR_PROVIDER === 'local') {
+    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
+    return await transcribeQueued(pcmBuf);
+  }
+  if (ASR_PROVIDER === 'cloud') {
+    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
+    return await transcribeCloudQueued(pcmBuf);
+  }
+  if (ASR_PROVIDER === 'mock') {
+    // 生产环境禁止 mock 产生“通过”：直接当作 ASR 不可用
+    if (process.env.NODE_ENV === 'production') {
+      throw Object.assign(new Error('mock ASR disabled in production'), { code: 'asr_unavailable' });
+    }
+    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
+    const mode = process.env.ASR_MOCK_TEXT_MODE || 'correct';
+    if (mode === 'wrong_code') return { text: round.challenge_text.replace(round.code, '0000'), confidence: 0.92 };
+    if (mode === 'wrong_text') return { text: '今天天气真不错我们出去玩吧', confidence: 0.92 };
+    return { text: round.challenge_text, confidence: 0.92 };
+  }
+  // 云端 provider 尚未配置（阿里/OpenAI 等上线前接入）
+  throw Object.assign(new Error('ASR provider not configured: ' + ASR_PROVIDER), { code: 'asr_unavailable' });
+}
+
+// ---------- 工厂：注入 server.js 的状态与持久化 ----------
+module.exports = function createVoiceVerify(opts) {
+  const { verifications, saveState, getOrCreate, dataDir } = opts;
+  const sessions = new Map(); // id -> session（音频仅在此内存中，submit 后清空 chunks）
+  const deviceFile = path.join(dataDir, 'devices.json');
+  const sessionsFile = path.join(dataDir, 'verification_sessions.json');
+  let devices = {};
+  let sessionsLog = [];
+  try { devices = JSON.parse(fs.readFileSync(deviceFile, 'utf8')) || {}; } catch { devices = {}; }
+  try { const j = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')); if (Array.isArray(j)) sessionsLog = j; } catch { sessionsLog = []; }
+  function saveDevices() { try { fs.writeFileSync(deviceFile, JSON.stringify(devices)); } catch {} }
+
+  function pickSentence() { return SENTENCES[Math.floor(Math.random() * SENTENCES.length)]; }
+  function randomCode() {
+    const len = 4 + Math.floor(Math.random() * 3); // 4~6 位
+    let s = String(1 + Math.floor(Math.random() * 9));
+    for (let i = 1; i < len; i++) s += String(Math.floor(Math.random() * 10));
+    return s;
+  }
+
+  function cleanupSessions() {
+    const now = Date.now();
+    for (const [id, s] of sessions.entries()) {
+      if (s.status === 'pending' && now > s.expires_at) s.status = 'expired';
+      if (now - s.created_at > 3600 * 1000) sessions.delete(id);
+    }
+  }
+
+  function makeRound(type, sentence, code) {
+    const challenge_text = type === 'sentence' ? (sentence + '验证码 ' + code + '。') : ('验证码 ' + code + '。');
+    return {
+      type, sentence: sentence || '', code, challenge_text,
+      expiresAt: Date.now() + SESSION_TTL_MS, chunks: [], chunkTimes: [], nextSeq: 0, bytes: 0,
+      mode: null, modeExplicit: false, submitted: false, status: 'pending', reason: null, result: null, asr: null,
+    };
+  }
+
+  function sessionSummary(s) {
+    const rounds = {};
+    for (const k of [1, 2]) {
+      const r = s.rounds[k];
+      if (!r) continue;
+      const d = r.result || {};
+      rounds['round' + k] = {
+        type: r.type, code: r.code, asrText: r.asr ? (r.asr.text || '') : '', similarity: d.similarity ?? null,
+        codeOk: d.codeOk ?? null, pitchMedian: d.pitchMedian ?? null, f0CV: d.f0CV ?? null,
+        f1: d.f1 ?? null, f2: d.f2 ?? null, f3: d.f3 ?? null, vtlCm: d.vtlCm ?? null,
+        durationSec: d.durationSec ?? null, innerPauses: d.innerPauses ?? null,
+        flags: d.flags || [], streamRisk: d.streamRisk ?? null, signalRisk: d.signalRisk ?? null,
+        chunkCount: d.chunkCount ?? null, spanMs: d.spanMs ?? null, audioMs: d.audioMs ?? null,
+        result: r.status || null, reason: r.reason || null,
+      };
+    }
+    return {
+      id: s.id, userId: s.user_id, mode: s.mode, createdAt: s.created_at, finishedAt: Date.now(),
+      device: { fp: s.device.fp, virtualMic: !!s.device.virtualMic, micLabel: s.device.micLabel || '', ua: s.ua, ip: s.ip },
+      rounds, result: s.status, reason: s.reason || s.fail_reason || null,
+      riskScore: s.riskScore ?? null, riskFlags: s.riskFlags || [], spoofScore: s.spoofScore ?? null,
+      audioStored: false,
+    };
+  }
+
+  function logSession(s) {
+    const summary = sessionSummary(s);
+    const idx = sessionsLog.findIndex((x) => x && x.id === s.id);
+    if (idx >= 0) sessionsLog[idx] = summary; else sessionsLog.push(summary);
+    if (sessionsLog.length > 200) sessionsLog = sessionsLog.slice(-200);
+    try { fs.writeFileSync(sessionsFile, JSON.stringify(sessionsLog)); } catch {}
+    return summary;
+  }
+
+  function deviceAnalysis(s) {
+    const flags = [];
+    let risk = 0;
+    const dev = s.device || {};
+    if (dev.virtualMic) { flags.push('virtual_mic'); risk += 0.5; }
+    if (dev.micLabel && /virtual|obs|vb-audio|cable|voicemod|loopback|soundflower|blackhole|虚拟/i.test(dev.micLabel)) {
+      if (!flags.includes('virtual_mic')) flags.push('virtual_mic');
+      risk += 0.5;
+    }
+    if (/headless|phantom|selenium|puppeteer|playwright|webdriver/i.test(s.ua || '')) { flags.push('automation_ua'); risk += 0.5; }
+    const d = dev.fp ? devices[dev.fp] : null;
+    if (d) {
+      const passedN = Array.isArray(d.passed) ? d.passed.length : 0;
+      const anonN = Array.isArray(d.anonIds) ? d.anonIds.length : 0;
+      if (passedN >= 3 || anonN >= 6) { flags.push('multi_account_same_device'); risk += 0.5; }
+      else if (passedN >= 2) { flags.push('shared_device'); risk += 0.15; }
+    }
+    return { risk: Math.min(1, risk), flags: [...new Set(flags)] };
+  }
+
+  function contentCheck(r, asr, analysis) {
+    const asrNorm = normText(asr.text);
+    const targetNorm = normText(r.challenge_text);
+    const codeOk = codeMatches(asrNorm, r.code);
+    if (r.type === 'sentence') {
+      const sim = similarity(asrNorm, targetNorm);
+      const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
+      const textOk = sim >= 0.75 && hits >= 2; // 3 个中性关键词命中≥2（容忍「平台规则」被识别成近义词）+ 整句相似度兜底
+      let reason = null;
+      if (!codeOk) reason = 'code_mismatch';
+      else if (!textOk) reason = 'text_mismatch';
+      return { similarity: +sim.toFixed(3), codeOk, textOk, requiredHits: hits, reason };
+    }
+    // 第二轮（慢速逐位复读随机码）：包含随机码 + 至少 2 处停顿 + 总时长达标（慢读）
+    const sim = similarity(asrNorm, targetNorm);
+    const minDur = r.code.length * 0.5 + 0.2; // 4位≥2.2s 5位≥2.7s 6位≥3.2s
+    let reason = null;
+    if (!codeOk) reason = 'code_mismatch';
+    else if (analysis.innerPauses < 2 || analysis.durationSec < minDur) reason = 'round2_not_slow';
+    return { similarity: +sim.toFixed(3), codeOk, textOk: codeOk, requiredHits: REQUIRED_WORDS.length, reason };
+  }
+
+  function buildResult(r, asr, analysis, stream, content) {
+    return {
+      type: r.type, asrText: asr.text || '', similarity: content.similarity, codeOk: content.codeOk,
+      textOk: content.textOk, requiredHits: content.requiredHits,
+      pitchMedian: analysis.f0Median, f0CV: analysis.f0CV,
+      f1: analysis.f1, f2: analysis.f2, f3: analysis.f3, vtlCm: analysis.vtlCm,
+      meanRms: analysis.meanRms, durationSec: analysis.durationSec, innerPauses: analysis.innerPauses,
+      flags: [...analysis.flags, ...stream.flags], streamRisk: stream.risk, signalRisk: analysis.signalRisk,
+      chunkCount: stream.chunkCount, spanMs: stream.spanMs, audioMs: stream.audioMs,
+      activeFrames: analysis.activeFrames, voicedCount: analysis.voicedCount,
+    };
+  }
+
+  function publicDetail(res) {
+    if (!res) return {};
+    return {
+      asrText: String(res.asrText || '').slice(0, 120), similarity: res.similarity ?? null,
+      pitchMedian: res.pitchMedian ?? null, f0CV: res.f0CV ?? null,
+      f1: res.f1 ?? null, f2: res.f2 ?? null, f3: res.f3 ?? null, vtlCm: res.vtlCm ?? null,
+    };
+  }
+
+  function init(userId, body, meta) {
+    cleanupSessions();
+    const v = getOrCreate(userId);
+    const attempts = Number(v.voiceAttempts || 0);
+    if (attempts >= MAX_ATTEMPTS) {
+      return { status: 429, body: { ok: false, reason: 'retry_exhausted', message: '验证次数已用完，请转人工审核或使用邀请码/好友担保。', attempts } };
+    }
+    for (const s of sessions.values()) if (s.user_id === userId && s.status === 'pending') s.status = 'expired';
+
+    const ua = (meta && meta.ua) || '';
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|MicroMessenger|MQQBrowser|KAKAO/i.test(ua);
+    const isChromeEdge = /(Edg|Chrome)\/(\d+)/.test(ua) && !isMobile;
+    const secure = !!(meta && (meta.secure || meta.localhost));
+    const wantsStrict = !!(body && body.clientMode === 'strict');
+    // 严格模式仅桌面 Chrome/Edge + HTTPS(localhost 视为安全)；其余一律降级为“录音+人工复核”
+    const mode = wantsStrict && !isMobile && isChromeEdge && secure ? 'strict' : 'fallback';
+
+    const sentence = pickSentence();
+    const code = randomCode();
+    const id = 'vs_' + crypto.randomBytes(8).toString('hex');
+    const fp = body && typeof body.deviceFp === 'string' ? body.deviceFp.slice(0, 64) : '';
+    const r1 = makeRound('sentence', sentence, code);
+    const session = {
+      id, user_id: userId, status: 'pending', round: 1, mode,
+      rounds: { 1: r1, 2: null },
+      device: {
+        fp, virtualMic: !!(body && body.virtualMic),
+        micLabel: body && typeof body.micLabel === 'string' ? body.micLabel.slice(0, 120) : '',
+        clientMode: body && body.clientMode === 'strict' ? 'strict' : 'fallback',
+      },
+      ip: (meta && meta.ip) || '', ua, created_at: Date.now(), expires_at: r1.expiresAt,
+      riskScore: null, riskFlags: [], spoofScore: null, fail_reason: null, reason: null,
+    };
+    sessions.set(id, session);
+    if (fp) {
+      const d = devices[fp] || (devices[fp] = { anonIds: [], passed: [], firstSeen: Date.now() });
+      if (!Array.isArray(d.anonIds)) d.anonIds = [];
+      if (!Array.isArray(d.passed)) d.passed = [];
+      if (!d.anonIds.includes(userId)) d.anonIds.push(userId);
+      if (d.anonIds.length > 50) d.anonIds = d.anonIds.slice(-50);
+      d.lastSeen = Date.now();
+      saveDevices();
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true, sessionId: id, mode, round: 1, roundType: 'sentence',
+        sentence, challengeCode: code, codeDigits: code.length, challengeText: r1.challenge_text,
+        expiresAt: r1.expiresAt, ttlMs: SESSION_TTL_MS,
+        retriesLeft: Math.max(0, MAX_ATTEMPTS - attempts),
+      },
+    };
+  }
+
+  function addChunk(userId, sid, seq, buf, expectedMode, roundNo) {
+    const s = sessions.get(sid);
+    if (!s) return { status: 404, body: { ok: false, error: 'no_session' } };
+    if (s.user_id !== userId) return { status: 403, body: { ok: false, error: 'forbidden' } };
+    if (s.status !== 'pending') return { status: 409, body: { ok: false, error: 'session_closed', reason: s.status } };
+    const rn = (roundNo === 2 || roundNo === 1) ? roundNo : s.round;
+    if (rn !== s.round) return { status: 409, body: { ok: false, error: 'round_mismatch', expected: s.round } };
+    const r = s.rounds[rn];
+    if (!r) return { status: 409, body: { ok: false, error: 'no_round', expected: s.round } };
+    if (r.submitted || r.status !== 'pending') return { status: 409, body: { ok: false, error: 'round_closed', reason: r.status } };
+    if (Date.now() > r.expiresAt) {
+      r.status = 'expired';
+      s.status = 'failed'; s.fail_reason = 'expired';
+      return { status: 410, body: { ok: false, reason: 'expired' } };
+    }
+    if (seq !== r.nextSeq) return { status: 409, body: { ok: false, error: 'bad_seq', expected: r.nextSeq } };
+    if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > MAX_CHUNK_BYTES) {
+      return { status: 400, body: { ok: false, error: 'bad_chunk' } };
+    }
+    const m = expectedMode === 'recorder' ? 'recorder' : 'stream';
+    if (s.mode === 'strict' && m === 'recorder') {
+      return { status: 400, body: { ok: false, error: 'recorder_not_allowed', message: '严格模式仅接受浏览器实时流式分片' } };
+    }
+    if (!r.modeExplicit) { r.mode = m; r.modeExplicit = true; }
+    if (r.bytes + buf.length > MAX_ROUND_BYTES) return { status: 413, body: { ok: false, error: 'round_too_long' } };
+    r.nextSeq++;
+    r.chunks.push(buf);
+    r.chunkTimes.push(Date.now());
+    r.bytes += buf.length;
+    return { status: 200, body: { ok: true, received: r.nextSeq, round: rn } };
+  }
+
+  function failAttempt(s, r, reason, payload) {
+    const v = getOrCreate(s.user_id);
+    v.voiceAttempts = Number(v.voiceAttempts || 0) + 1;
+    r.status = 'failed'; r.reason = reason;
+    s.status = 'failed'; s.fail_reason = reason;
+    s.riskFlags = (r.result && r.result.flags) || [];
+    logSession(s);
+    saveState();
+    return {
+      status: 200,
+      body: {
+        ok: false, status: 'failed', reason, counted: true,
+        retriesLeft: Math.max(0, MAX_ATTEMPTS - v.voiceAttempts),
+        ...(payload || {}),
+      },
+    };
+  }
+
+  async function submit(userId, sid, meta) {
+    const s = sessions.get(sid);
+    if (!s) return { status: 404, body: { ok: false, reason: 'no_session' } };
+    if (s.user_id !== userId) return { status: 403, body: { ok: false, reason: 'forbidden' } };
+    if (s.status === 'pending_review' || s.status === 'passed' || s.status === 'failed') {
+      return { status: 409, body: { ok: false, reason: 'consumed', status: s.status } };
+    }
+    const roundNo = Number(meta && meta.round) === 2 ? 2 : 1;
+    if (roundNo !== s.round) return { status: 409, body: { ok: false, reason: 'round_mismatch', expected: s.round } };
+    const r = s.rounds[roundNo];
+    if (!r) return { status: 409, body: { ok: false, reason: 'no_round', expected: s.round } };
+    if (r.submitted) return { status: 409, body: { ok: false, reason: 'consumed', status: r.status } };
+    if (Date.now() > r.expiresAt) {
+      r.status = 'expired';
+      s.status = 'failed'; s.fail_reason = 'expired';
+      logSession(s);
+      return { status: 410, body: { ok: false, reason: 'expired' } };
+    }
+    // 设备信息补充（授权后拿到的 micLabel / virtualMic）
+    if (meta) {
+      if (meta.fp && !s.device.fp) s.device.fp = String(meta.fp).slice(0, 64);
+      if (typeof meta.virtualMic === 'boolean') s.device.virtualMic = s.device.virtualMic || meta.virtualMic;
+      if (meta.micLabel) s.device.micLabel = String(meta.micLabel).slice(0, 120);
+      if (meta.ua && !s.ua) s.ua = String(meta.ua);
+    }
+    r.submitted = true;
+
+    const v = getOrCreate(userId);
+    const pcmBuf = Buffer.concat(r.chunks);
+    const analysis = pcmBuf.length ? analyzePcm(pcmBuf) : emptyAnalysis(0);
+    const stream = streamAnalysis(r, s.mode === 'strict' ? 'stream' : r.mode);
+    // 反合成模型层需要原始音频：仅在配置了 SPOOF_PROVIDER=http 时暂存内存到最终判定（不落盘）
+    if (spoofEnabled()) {
+      s.spoofBuf = s.spoofBuf ? Buffer.concat([s.spoofBuf, pcmBuf]) : pcmBuf;
+    }
+    // 音频用后即清（仅内存）
+    r.chunks = [];
+    r.bytes = 0;
+
+    const retriesLeft = Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0));
+    const noSpeech = analysis.activeRatio < 0.08 || analysis.voicedCount < 3;
+    const tooShort = analysis.durationSec < 1.5;
+    if (noSpeech || tooShort) {
+      const reason = noSpeech ? 'no_speech' : 'too_short';
+      r.status = 'failed'; r.reason = reason;
+      s.status = 'failed'; s.fail_reason = reason;
+      logSession(s);
+      return { status: 200, body: { ok: false, status: 'failed', reason, counted: false, retriesLeft } };
+    }
+
+    // 本地/云端 ASR
+    let asr;
+    try {
+      asr = await callAsr(pcmBuf, r, analysis);
+    } catch (e) {
+      r.status = 'failed'; r.reason = 'asr_timeout';
+      s.status = 'failed'; s.fail_reason = 'asr_timeout';
+      logSession(s);
+      return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft } };
+    }
+    r.asr = asr;
+    const content = contentCheck(r, asr, analysis);
+    const result = buildResult(r, asr, analysis, stream, content);
+    r.result = result;
+
+    // 内容未通过：计次失败
+    if (content.reason) {
+      return failAttempt(s, r, content.reason, publicDetail(result));
+    }
+    // 基频硬失败（明显男声/异常）
+    if (analysis.f0Median > 0 && analysis.f0Median < F0_FAIL) {
+      return failAttempt(s, r, 'pitch_low', publicDetail(result));
+    }
+
+    if (roundNo === 1 && s.mode === 'strict') {
+      // 进入第二轮：慢速逐位复读新的随机码（一次性、30s 过期）
+      r.status = 'round1_passed'; r.reason = null;
+      const code2 = randomCode();
+      const r2 = makeRound('repeat_code', '', code2);
+      s.rounds[2] = r2;
+      s.round = 2;
+      s.expires_at = r2.expiresAt;
+      logSession(s);
+      return {
+        status: 200,
+        body: {
+          ok: true, status: 'round1_passed', round: 2, roundType: 'repeat_code',
+          challengeCode: code2, codeDigits: code2.length, challengeText: r2.challenge_text,
+          expiresAt: r2.expiresAt, ttlMs: SESSION_TTL_MS,
+          pitchMedian: result.pitchMedian, similarity: result.similarity,
+        },
+      };
+    }
+
+    // 最终融合判定（严格模式第二轮 / 降级模式第一轮）
+    return finalize(s, r, result);
+  }
+
+  async function finalize(s, r, lastResult) {
+    const v = getOrCreate(s.user_id);
+    const r1 = s.rounds[1], r2 = s.rounds[2];
+    const res1 = (r1 && r1.result) || lastResult || {};
+    const res2 = (r2 && r2.result) || {};
+    const cross = res2.pitchMedian ? crossAnalysis(res1, res2) : { flags: [] };
+
+    // 反合成模型层（可选，仅在配置了 SPOOF_PROVIDER=http 时调用）
+    let spoof = null;
+    if (spoofEnabled() && s.spoofBuf) {
+      spoof = await callSpoof(s.spoofBuf);
+    }
+    s.spoofBuf = null;
+
+    const dev = deviceAnalysis(s);
+    const flags = [
+      ...(res1.flags || []),
+      ...(res2.flags || []),
+      ...(cross.flags || []),
+      ...(dev.flags || []),
+    ];
+    // 低音女声/边界基频 -> 人工复核
+    if ((res1.pitchMedian > 0 && res1.pitchMedian < F0_PASS) || (res2.pitchMedian > 0 && res2.pitchMedian < F0_PASS)) {
+      flags.push('pitch_borderline');
+    }
+    if (typeof spoof === 'number') {
+      if (spoof >= SPOOF_HIGH) flags.push('spoof_high');
+      else if (spoof >= SPOOF_BORDER) flags.push('spoof_borderline');
+    }
+    if (s.mode === 'fallback') flags.push('fallback_mode');
+    const uniqFlags = [...new Set(flags)];
+
+    // 融合风险分：反合成 0.35 + 流式时序 0.25 + 信号/规则层 0.20 + 设备 0.20（缺失层归一）
+    const layers = [];
+    if (typeof spoof === 'number') layers.push([0.35, spoof]);
+    layers.push([0.25, Math.max(res1.streamRisk || 0, res2.streamRisk || 0)]);
+    layers.push([0.20, Math.max(res1.signalRisk || 0, res2.signalRisk || 0)]);
+    layers.push([0.20, dev.risk]);
+    const wsum = layers.reduce((a, [w]) => a + w, 0) || 1;
+    const riskScore = +(layers.reduce((a, [w, val]) => a + w * val, 0) / wsum).toFixed(3);
+
+    s.spoofScore = spoof;
+    s.riskScore = riskScore;
+    s.riskFlags = uniqFlags;
+    const detail = {
+      pitchMedian: res2.pitchMedian || res1.pitchMedian || null,
+      pitchMedianRound1: res1.pitchMedian || null,
+      pitchMedianRound2: res2.pitchMedian || null,
+      asrText: res2.asrText || res1.asrText || '',
+      similarity: res2.similarity || res1.similarity || null,
+      riskScore, riskFlags: uniqFlags, riskDetail: { spoof, stream: Math.max(res1.streamRisk || 0, res2.streamRisk || 0), signal: Math.max(res1.signalRisk || 0, res2.signalRisk || 0), device: dev.risk },
+      vtlCm: res2.vtlCm || res1.vtlCm || null, f1: res2.f1 || res1.f1 || null, f2: res2.f2 || res1.f2 || null,
+    };
+
+    // 强信号（直接人工复核）：跨轮音高突变/流式异常/虚拟麦/多账号/自动化/反合成/边界音高/降级
+    const strongFlags = uniqFlags.filter((f) => f !== 'fallback_mode' && !WEAK_FLAGS.has(f));
+    const weakOnly = uniqFlags.filter((f) => f !== 'fallback_mode' && WEAK_FLAGS.has(f));
+    const signalMax = Math.max(res1.signalRisk || 0, res2.signalRisk || 0);
+    const reviewNeeded = s.mode === 'fallback' || strongFlags.length > 0 || signalMax >= REVIEW_RISK_THRESHOLD || riskScore >= REVIEW_RISK_THRESHOLD;
+
+    if (reviewNeeded) {
+      const reason = s.mode === 'fallback' ? 'fallback_review'
+        : (strongFlags[0] || (signalMax >= REVIEW_RISK_THRESHOLD ? (weakOnly[0] || 'risk_signal') : 'risk_signal'));
+      s.status = 'pending_review'; s.reason = reason;
+      r.status = 'pending_review'; r.reason = reason;
+      v.voiceReviewPending = true;
+      v.voiceReviewAt = Date.now();
+      v.voiceReviewReason = reason;
+      v.voiceReviewRisk = riskScore;
+      v.voiceReviewSession = s.id;
+      v.risk_flags = uniqFlags;
+      v.spoof_score = spoof;
+      v.voiceSession = logSession(s);
+      saveState();
+      return {
+        status: 200,
+        body: {
+          ok: true, status: 'pending_review', reason, counted: false,
+          retriesLeft: Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0)),
+          trustLevel: null, ...detail,
+        },
+      };
+    }
+
+    // 全部达标：通过（高信任）
+    v.voice = true;
+    v.hand = true;
+    v.decision = 'approved';
+    v.trust_level = 'high';
+    v.voice_verified_at = Date.now();
+    v.voice_verified_method = 'strict_asr_v3';
+    v.voiceMethod = 'asr+pitch+formant+stream';
+    v.voiceF0 = detail.pitchMedian;
+    v.voiceF0Round1 = res1.pitchMedian || null;
+    v.voiceF0Round2 = res2.pitchMedian || null;
+    v.voiceVtlCm = detail.vtlCm;
+    v.spoof_score = spoof;
+    v.risk_flags = uniqFlags;
+    v.voiceAttempts = 0;
+    v.voiceReviewPending = false;
+    v.voiceReviewReason = null;
+    v.voiceReviewAt = null;
+    if (s.device.fp) {
+      const d = devices[s.device.fp];
+      if (d) {
+        if (!Array.isArray(d.passed)) d.passed = [];
+        if (!d.passed.includes(s.user_id)) d.passed.push(s.user_id);
+        saveDevices();
+      }
+    }
+    s.status = 'passed'; s.reason = null;
+    r.status = 'passed'; r.reason = null;
+    v.voiceSession = logSession(s);
+    saveState();
+    return {
+      status: 200,
+      body: {
+        ok: true, status: 'passed', reason: null, trustLevel: 'high', counted: false,
+        retriesLeft: MAX_ATTEMPTS, ...detail,
+      },
+    };
+  }
+
+  function status(userId) {
+    const v = verifications[userId] || {};
+    const verified = !!(v.voice && (v.voice_verified_at || v.voiceAt));
+    const now = Date.now();
+    const exempt = !!(v.voice_exempt && (!v.voice_exempt_expires_at || v.voice_exempt_expires_at > now));
+    const attempts = Number(v.voiceAttempts || 0);
+    return {
+      requiresVoice: !verified && !exempt,
+      voiceVerified: verified,
+      voiceExempt: exempt,
+      exemptReason: v.voice_exempt_reason || null,
+      trustLevel: v.trust_level || null,
+      reviewPending: !!v.voiceReviewPending,
+      reviewReason: v.voiceReviewReason || null,
+      retriesLeft: Math.max(0, MAX_ATTEMPTS - attempts),
+      verifiedAt: v.voice_verified_at || null,
+      method: v.voice_verified_method || null,
+    };
+  }
+
+  return {
+    init, addChunk, submit, status, sessions,
+    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, formantFrame, yinF0Frame, SENTENCES },
+  };
+};

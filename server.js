@@ -26,8 +26,10 @@ function pickEnv(key, fallback) {
 const ADMIN_PASSWORD = pickEnv('ADMIN_PASSWORD', 'change-me-123456');
 const REPORT_AUTOBAN = Number(process.env.REPORT_AUTOBAN || 3); // 被举报达到该次数自动暂停匹配
 const ROOM_GRACE_MS = 90000; // 1v1 房间断线重连宽限期：切后台回来仍能续聊
-// 测试口令：输入后跳过语音/手部验证，仅用于测试聊天功能。设为空字符串可关闭测试入口。
-const TEST_CODE = pickEnv('TEST_CODE', 'zhimo-test-2026');
+// 测试入口：仅开发/内网或显式 SKIP_VERIFY=true 时启用；生产（NODE_ENV=production）默认关闭。
+const IS_PROD = process.env.NODE_ENV === 'production';
+const SKIP_VERIFY = process.env.SKIP_VERIFY === 'true' || (!IS_PROD && process.env.SKIP_VERIFY !== 'false');
+const TEST_CODE = SKIP_VERIFY ? pickEnv('TEST_CODE', 'zhimo-test-2026') : '';
 
 // ==================== 在线人数 ====================
 
@@ -47,6 +49,65 @@ function saveState() {
 }
 loadState();
 
+// ==================== GeoIP：中国大陆 IP 门槛（境外托管 + 国内用户需国际网络访问） ====================
+const BLOCK_CN = process.env.BLOCK_CN !== 'false'; // 默认开启；BLOCK_CN=false 关闭（本地调试）
+const CN_CIDR_FILE = path.join(DATA_DIR, 'cn-cidr.txt');
+let cnRanges = []; // [[start,end], ...] 升序
+function ipToInt(ip) {
+  const parts = String(ip || '').split('.');
+  if (parts.length !== 4) return -1;
+  let n = 0;
+  for (const p of parts) {
+    const v = parseInt(p, 10);
+    if (isNaN(v) || v < 0 || v > 255) return -1;
+    n = ((n << 8) | v) >>> 0;
+  }
+  return n;
+}
+function loadCnRanges() {
+  try {
+    if (!fs.existsSync(CN_CIDR_FILE)) return;
+    const ranges = [];
+    for (const line of fs.readFileSync(CN_CIDR_FILE, 'utf8').split('\n')) {
+      const cidr = line.trim();
+      if (!cidr || cidr.startsWith('#')) continue;
+      const sp = cidr.split('/');
+      if (sp.length !== 2) continue;
+      const ip = ipToInt(sp[0]);
+      const bits = parseInt(sp[1], 10);
+      if (ip === -1 || isNaN(bits)) continue;
+      const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+      const start = (ip & mask) >>> 0;
+      const end = (start | (~mask >>> 0)) >>> 0;
+      ranges.push([start, end]);
+    }
+    ranges.sort((a, b) => a[0] - b[0]);
+    cnRanges = ranges;
+  } catch {}
+}
+function isChinaIp(ipStr) {
+  if (!cnRanges.length || !ipStr) return false;
+  const m = String(ipStr).match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+  if (!m) return false;
+  const ip = ipToInt(m[1]);
+  if (ip === -1) return false;
+  const o = (ip >>> 24) & 255;
+  if (o === 10 || o === 127 || o === 0) return false; // 私网/回环
+  if (o === 172 && (((ip >>> 16) & 255) >= 16 && ((ip >>> 16) & 255) <= 31)) return false;
+  if (o === 192 && ((ip >>> 16) & 255) === 168) return false;
+  if (o === 169 && ((ip >>> 16) & 255) === 254) return false;
+  let lo = 0, hi = cnRanges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const s = cnRanges[mid][0], e = cnRanges[mid][1];
+    if (ip < s) hi = mid - 1;
+    else if (ip > e) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+loadCnRanges();
+
 function getOrCreate(anonId) {
   if (!verifications[anonId]) {
     verifications[anonId] = { voice: false, hand: false, banned: false, reports: 0, reportsFrom: [] };
@@ -54,6 +115,9 @@ function getOrCreate(anonId) {
   }
   return verifications[anonId];
 }
+
+const createVoiceVerify = require('./voiceverify');
+const voiceVerify = createVoiceVerify({ verifications, saveState, getOrCreate, dataDir: DATA_DIR });
 
 // ==================== 工具 ====================
 function parseCookies(header) {
@@ -97,6 +161,14 @@ const upload = multer({
   fileFilter: (req, file, cb) => cb(null, file.mimetype === 'video/webm' || file.mimetype === 'video/mp4' || file.mimetype === 'video/quicktime'),
 });
 
+// 中国大陆 IP 拒绝：境外托管形成访问门槛，国内用户需国际网络（VPN）访问；不承诺能检测 VPN。
+app.use((req, res, next) => {
+  if (BLOCK_CN && cnRanges.length && isChinaIp(clientIp(req))) {
+    return res.status(451).type('text/plain; charset=utf-8')
+      .send('本站仅面向国际网络环境访问。当前网络被识别为中国大陆直连，请通过合规的国际网络接入后重试。');
+  }
+  next();
+});
 app.use(express.json({ limit: '20mb' }));
 // 禁止浏览器缓存静态资源：避免改版后旧 HTML 配新 JS 导致部分文件错配、页面脚本中断
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -116,7 +188,7 @@ const audioUpload = multer({
 // ==================== 验证 API ====================
 // 是否开启测试入口
 app.get('/api/config', (req, res) => {
-  res.json({ testEnabled: Boolean(TEST_CODE) });
+  res.json({ testEnabled: Boolean(SKIP_VERIFY && TEST_CODE) });
 });
 
 // 测试账号：输入测试口令后跳过语音/手部验证（仅用于测试聊天）
@@ -155,79 +227,44 @@ app.get('/api/friends', anonMiddleware, (req, res) => {
   res.json({ ok: true, friends: (v && v.friends) ? v.friends : [] });
 });
 
-// 语音验证通过（前端完成朗读比对 + 声纹基频检测后上报；服务端二次硬校验防伪造）
-const F0_FEMALE_MIN = 165;
-app.post('/api/verify/voice', anonMiddleware, (req, res) => {
-  const { f0, frames, lowRatio } = req.body || {};
-  // 必须带合法的声纹基频数据，否则拒绝（防止直接 curl 或改前端绕过）
-  if (typeof f0 !== 'number' || f0 < F0_FEMALE_MIN || f0 > 300 || !Number.isFinite(f0)) {
-    return res.status(400).json({ ok: false, error: '声纹基频校验未通过' });
-  }
-  if (typeof frames !== 'number' || frames < 8) {
-    return res.status(400).json({ ok: false, error: '有效发声帧不足' });
-  }
-  if (typeof lowRatio === 'number' && lowRatio >= 0.25) {
-    return res.status(400).json({ ok: false, error: '低基频帧占比过高' });
-  }
-  const v = getOrCreate(req.anonId);
-  v.voice = true;
-  v.voiceMethod = 'speech+pitch';
-  v.voiceF0 = Math.round(f0);
-  v.voiceFrames = frames;
-  v.voiceLowRatio = lowRatio;
-  v.voiceAt = Date.now();
-  // 已去除手部活体验证：语音通过即完成验证，进入待人工复核（听声纹录音判断）
-  v.hand = true;
-  v.handAt = Date.now();
-  v.decision = 'pending';
-  saveState();
-  res.json({ ok: true });
+// ==================== 语音验证 v3 严格模式：两轮挑战 + 流式 PCM + 本地 ASR/声学/融合判定 ====================
+function clientIp(req) {
+  return String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '').trim();
+}
+function isSecureReq(req) {
+  const hostName = String(req.headers.host || '').toLowerCase().split(':')[0];
+  const localhost = hostName === 'localhost' || hostName === '127.0.0.1' || hostName === '[::1]' || hostName === '::1' || hostName.endsWith('.localhost');
+  return { secure: Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https'), localhost };
+}
+app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
+  const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
+  res.status(out.status).json(out.body);
 });
-
-// 语音录音证据上传（供管理员复核）
-app.post('/api/verify/voice-audio', anonMiddleware, audioUpload.single('audio'), (req, res) => {
-  const v = getOrCreate(req.anonId);
-  if (v.voiceAudio) { try { fs.unlinkSync(path.join(UPLOAD_DIR, v.voiceAudio)); } catch {} }
-  v.voiceAudio = req.file ? req.file.filename : null;
-  saveState();
-  res.json({ ok: true });
+app.post('/api/verification/voice/retry', anonMiddleware, (req, res) => {
+  const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
+  res.status(out.status).json(out.body);
 });
-
-// 随机数字挑战：生成 4 位随机数字，要求用户朗读（防 AI 预录女声）
-app.get('/api/verify/challenge', anonMiddleware, (req, res) => {
-  res.json({ code: String(Math.floor(1000 + Math.random() * 9000)) });
+app.post('/api/verification/voice/chunk', anonMiddleware,
+  express.raw({ type: 'application/octet-stream', limit: '64kb' }),
+  (req, res) => {
+    const sid = String(req.query.sid || '');
+    const seq = Number(req.query.seq);
+    const mode = req.query.mode ? String(req.query.mode) : null;
+    const round = Number(req.query.round) || null;
+    const out = voiceVerify.addChunk(req.anonId, sid, seq, req.body, mode, round);
+    res.status(out.status).json(out.body);
+  });
+app.post('/api/verification/voice/submit', anonMiddleware, async (req, res) => {
+  const body = req.body || {};
+  const out = await voiceVerify.submit(req.anonId, String(body.sessionId || ''), {
+    round: Number(body.round) || 1,
+    fp: body.deviceFp, ua: req.headers['user-agent'] || '',
+    virtualMic: body.virtualMic, micLabel: body.micLabel,
+  });
+  res.status(out.status).json(out.body);
 });
-
-// 随机数字朗读录音上传（供后台人工比对：应读数字 vs 录音）
-app.post('/api/verify/challenge-audio', anonMiddleware, audioUpload.single('audio'), (req, res) => {
-  const v = getOrCreate(req.anonId);
-  if (v.challengeAudio) { try { fs.unlinkSync(path.join(UPLOAD_DIR, v.challengeAudio)); } catch {} }
-  v.challengeCode = String(req.body.code || '');
-  v.challengeAudio = req.file ? req.file.filename : null;
-  saveState();
-  res.json({ ok: true });
-});
-
-// 手部活体检测完成（前端动作检测通过后上报）
-app.post('/api/verify/hand-complete', anonMiddleware, (req, res) => {
-  const v = getOrCreate(req.anonId);
-  v.hand = true;
-  v.handAt = Date.now();
-  v.decision = 'pending'; // 等待管理员复核
-  saveState();
-  res.json({ ok: true });
-});
-
-// 手部视频证据上传
-app.post('/api/verify/hand-video', anonMiddleware, upload.single('video'), (req, res) => {
-  const v = getOrCreate(req.anonId);
-  if (v.video) {
-    try { fs.unlinkSync(path.join(UPLOAD_DIR, v.video)); } catch {}
-  }
-  v.video = req.file ? req.file.filename : null;
-  v.videoAt = Date.now();
-  saveState();
-  res.json({ ok: true, video: v.video });
+app.get('/api/verification/status', anonMiddleware, (req, res) => {
+  res.json(voiceVerify.status(req.anonId));
 });
 
 // ==================== 后台审核 ====================
@@ -255,6 +292,15 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     anonId,
     voice: !!v.voice,
     voiceMethod: v.voiceMethod || null,
+    voiceVerifiedAt: v.voice_verified_at || null,
+    voiceVerifiedMethod: v.voice_verified_method || null,
+    trustLevel: v.trust_level || null,
+    spoofScore: v.spoof_score ?? null,
+    riskFlags: v.risk_flags || [],
+    voiceReviewPending: !!v.voiceReviewPending,
+    voiceReviewReason: v.voiceReviewReason || null,
+    voiceReviewRisk: v.voiceReviewRisk ?? null,
+    voiceSession: v.voiceSession || null,
     voiceF0: v.voiceF0 || null,
     voiceFrames: v.voiceFrames || null,
     voiceLowRatio: v.voiceLowRatio ?? null,
@@ -292,25 +338,35 @@ app.get('/api/admin/audio/:file', adminAuth, (req, res) => {
   res.sendFile(file);
 });
 
-// 复核手部视频
+// 复核语音验证（严格模式）：通过=人工放行；驳回只取消本次准入，不自动永久封禁（封禁走 /api/admin/ban）
 app.post('/api/admin/review', adminAuth, (req, res) => {
   const { anonId, action } = req.body; // action: 'approve' | 'reject'
   const v = verifications[anonId];
   if (!v) return res.status(404).json({ ok: false, error: '记录不存在' });
   if (action === 'reject') {
     v.decision = 'rejected';
-    v.voice = false; // 驳回后无法进入匹配
-    v.banned = true;
-    v.bannedReason = '声纹人工复核未通过';
-    v.bannedAt = Date.now();
+    v.voice = false;
+    v.hand = false;
+    v.voiceReviewPending = false;
+    v.voiceReviewReason = v.voiceReviewReason || 'manual_reject';
+    v.rejectedAt = Date.now();
+    // 不自动 banned：高风险只限制权限（需重新验证/邀请/担保），管理员可另行封禁
   } else {
     v.decision = 'approved';
+    v.voice = true;
+    v.hand = true;
+    v.trust_level = 'manual';
+    v.voice_verified_at = Date.now();
+    v.voice_verified_method = 'manual_review';
+    v.voiceReviewPending = false;
+    v.voiceReviewReason = null;
+    v.voiceAt = Date.now();
   }
   saveState();
   // 若该用户在线，通知其状态变化
   const sockets = onlineSockets(anonId);
   sockets.forEach((s) => {
-    if (action === 'reject') s.emit('error_message', { message: '你的声纹未通过人工复核，已被限制匹配。' });
+    if (action === 'reject') s.emit('error_message', { message: '你的语音验证人工复核未通过，请重新完成语音验证或使用邀请码/好友担保。' });
   });
   res.json({ ok: true });
 });
@@ -416,14 +472,14 @@ const socketToGroup = new Map(); // socketId -> topic
 function getGroup(topic) {
   let g = groups.get(topic);
   if (!g) {
-    g = { topic, members: new Map() };
+    g = { topic, members: new Map(), graceTimers: new Map() };
     groups.set(topic, g);
   }
   return g;
 }
 function groupCount(topic) {
   const g = groups.get(topic);
-  return g ? g.members.size : 0;
+  return g ? [...g.members.values()].filter((m) => !m.offline).length : 0;
 }
 function broadcastGroupCount(topic) {
   const g = groups.get(topic);
@@ -459,7 +515,11 @@ function leaveGroup(socketId) {
   if (!g) return;
   const info = g.members.get(socketId);
   g.members.delete(socketId);
-  if (info) broadcastGroupSystem(topic, info.nickname + ' 离开了群聊');
+  if (info) {
+    clearTimeout(g.graceTimers.get(info.anonId));
+    g.graceTimers.delete(info.anonId);
+    broadcastGroupSystem(topic, info.nickname + ' 离开了群聊');
+  }
   broadcastGroupCount(topic);
 }
 
@@ -554,6 +614,21 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true, ttl: 10 });
   });
 
+  // 限时视频消息（阅后即焚，仅内存转发不落盘；base64 走 socket，上限 12MB 字符）
+  socket.on('chat_video', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '会话不存在' });
+    const vid = data && data.data;
+    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 12 * 1024 * 1024) {
+      return ack && ack({ ok: false, message: '视频过大或格式错误' });
+    }
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    if (peer) peer.emit('video', { roomId: socketToRoom.get(socket.id), nickname, data: vid, ttl: 10 });
+    ack && ack({ ok: true, ttl: 10 });
+  });
+
   // 语音消息（所有房间开放）
   socket.on('chat_voice', (data, ack) => {
     const room = roomOf(socket.id);
@@ -642,9 +717,12 @@ io.on('connection', (socket) => {
     waiting.delete(socket.id);
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
-    if (g.members.size >= GROUP_MAX) return ack && ack({ ok: false, message: '该群已满，换个话题试试。' });
+    if (groupCount(topic) >= GROUP_MAX) return ack && ack({ ok: false, message: '该群已满，换个话题试试。' });
     const nickname = randomNickname();
-    g.members.set(socket.id, { nickname, anonId: anonId || socket.id });
+    const myAnon = anonId || socket.id;
+    clearTimeout(g.graceTimers.get(myAnon));
+    g.graceTimers.delete(myAnon);
+    g.members.set(socket.id, { nickname, anonId: myAnon, offline: false });
     socketToGroup.set(socket.id, topic);
     const members = [...g.members.values()].map((m) => m.nickname);
     ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname, members, count: groupCount(topic) });
@@ -672,6 +750,19 @@ io.on('connection', (socket) => {
     if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
     const nickname = g.members.get(socket.id).nickname;
     groupEmit(topic, 'group_photo', { topic, nickname, data: img, ttl: 10 }, socket.id);
+    ack && ack({ ok: true });
+  });
+
+  socket.on('group_video', (data, ack) => {
+    const topic = socketToGroup.get(socket.id);
+    const g = groups.get(topic);
+    if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
+    const vid = data && data.data;
+    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 12 * 1024 * 1024) {
+      return ack && ack({ ok: false, message: '视频过大或格式错误' });
+    }
+    const nickname = g.members.get(socket.id).nickname;
+    groupEmit(topic, 'group_video', { topic, nickname, data: vid, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -740,6 +831,30 @@ io.on('connection', (socket) => {
     if (peer) peer.emit('presence', { roomId, online: true });
   });
 
+  // 群聊重连恢复：按 anonId 认回成员槽位，重绑新 socket.id，取消宽限销毁
+  socket.on('resume_group', (data, ack) => {
+    const topic = data && data.topic;
+    if (!GROUP_TOPICS[topic]) return ack && ack({ ok: false });
+    const g = groups.get(topic);
+    if (!g) return ack && ack({ ok: false });
+    let foundKey = null, info = null;
+    for (const [sid, m] of g.members.entries()) {
+      if (anonId && m.anonId === anonId) { foundKey = sid; info = m; break; }
+    }
+    if (!info) return ack && ack({ ok: false });
+    clearTimeout(g.graceTimers.get(info.anonId));
+    g.graceTimers.delete(info.anonId);
+    if (foundKey !== socket.id) {
+      g.members.delete(foundKey);
+      socketToGroup.delete(foundKey);
+    }
+    info.offline = false;
+    g.members.set(socket.id, info);
+    socketToGroup.set(socket.id, topic);
+    ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname: info.nickname, count: groupCount(topic) });
+    broadcastGroupCount(topic);
+  });
+
   socket.on('keepalive', () => {});
 
   socket.on('disconnect', () => {
@@ -760,7 +875,32 @@ io.on('connection', (socket) => {
         if (live === room) leaveRoom(offlineId, true);
       }, ROOM_GRACE_MS);
     } else {
-      leaveGroup(socket.id);
+      // 群聊同样给 90s 宽限：标记离线保留成员槽位，等 resume_group 按 anonId 重绑，
+      // 不立刻广播离开/销毁，切后台回来还在原群。
+      const topic = socketToGroup.get(socket.id);
+      const g = topic ? groups.get(topic) : null;
+      const info = g ? g.members.get(socket.id) : null;
+      socketToGroup.delete(socket.id);
+      if (info) {
+        info.offline = true;
+        const anon = info.anonId;
+        clearTimeout(g.graceTimers.get(anon));
+        g.graceTimers.set(anon, setTimeout(() => {
+          const live = groups.get(topic);
+          if (!live) return;
+          for (const [sid, m] of live.members.entries()) {
+            if (m.anonId === anon) {
+              live.members.delete(sid);
+              socketToGroup.delete(sid);
+              broadcastGroupSystem(topic, m.nickname + ' 离开了群聊');
+              broadcastGroupCount(topic);
+              break;
+            }
+          }
+          live.graceTimers.delete(anon);
+        }, ROOM_GRACE_MS));
+        broadcastGroupCount(topic);
+      }
     }
     socketToAnon.delete(socket.id);
     broadcastOnline();
