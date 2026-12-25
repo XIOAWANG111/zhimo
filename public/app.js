@@ -545,6 +545,16 @@ async function recordRecorderV2(stream, round) {
     const ab = await blob.arrayBuffer();
     audioBuf = await ctx.decodeAudioData(ab);
   } catch { audioBuf = null; }
+  if (!audioBuf) {
+    // 部分安卓浏览器/WebView 的 blob MIME 标注不准导致解码失败：按常见容器格式重建 blob 逐个重试
+    for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
+      try {
+        const ab2 = await new Blob(chunks, { type: t }).arrayBuffer();
+        audioBuf = await ctx.decodeAudioData(ab2);
+        if (audioBuf) break;
+      } catch { audioBuf = null; }
+    }
+  }
   try { await ctx.close(); } catch {}
 
   if (!audioBuf) {
@@ -565,11 +575,21 @@ async function recordRecorderV2(stream, round) {
   }
   const ratio = sr / VOICE_V2_TARGET_RATE;
   const out = [];
-  {
+  if (Math.abs(ratio - Math.round(ratio)) < 1e-6) {
+    // 整数倍（48000/32000 等）：平均下采样
+    const k = Math.round(ratio);
     let acc = 0, n = 0;
     for (let i = 0; i < len; i++) {
       acc += mono[i]; n++;
-      if (n >= ratio) { out.push(acc / n); acc = 0; n = 0; }
+      if (n >= k) { out.push(acc / n); acc = 0; n = 0; }
+    }
+  } else {
+    // 非整数（如安卓 44100→16000）：线性插值重采样，避免时长/F0 系统偏差
+    const outLen = Math.floor(len / ratio);
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio, i0 = Math.floor(pos), f = pos - i0;
+      const a = mono[i0], b = i0 + 1 < len ? mono[i0 + 1] : a;
+      out.push(a * (1 - f) + b * f);
     }
   }
   let seq = 0;
