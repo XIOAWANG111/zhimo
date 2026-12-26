@@ -17,8 +17,11 @@ const MAX_ATTEMPTS = 3;
 const SAMPLE_RATE = 16000;
 const MAX_CHUNK_BYTES = 32 * 1024;
 const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
-const F0_FAIL = 120;   // <120Hz 明显男声/异常 -> 未通过（计次）
-const F0_PASS = 165;   // 120~165Hz 低音女声/边界 -> 人工复核
+// 性别门槛：男说话基频普遍 85~155Hz，年轻/音调偏高者可达 180Hz。
+// 原 F0_FAIL=120 只能拦极低男声，121~180Hz 男声全部漏过第一轮 —— 提到 165。
+const F0_FAIL = 165;        // <165Hz 判男声/异常 -> 未通过（计次）
+const F0_SUSPECT_MAX = 190; // 165~190Hz：音调高的男声与低音女声重叠区，一律人工复核
+const VTL_MALE = 17.5;      // 声道明显偏长（>17.5cm）作为加强信号；VTL 估计波动大，不单独做硬门槛
 // 中性关键词：保留 18+ 承诺原意，去掉「社区规则/隐私说明」等指向特定社区的词，避免公开录音泄露性取向
 const REQUIRED_WORDS = ['18周岁', '同意', '平台规则'];
 const REVIEW_RISK_THRESHOLD = 0.30;
@@ -266,11 +269,16 @@ function formantFrame(frame, sr) {
       if (f >= 220 && f <= 4200) peaks.push({ f, m: mag[k] });
     }
   }
-  peaks.sort((p, q) => q.m - p.m);
-  const top = peaks.slice(0, 5).map((p) => p.f).sort((p, q) => p - q);
-  const f1 = top.find((f) => f >= 250 && f <= 1100) || null;
-  const f2 = top.find((f) => f >= 700 && f <= 3200) || null;
-  const f3 = top.find((f) => f >= 1600 && f <= 4200) || null;
+  // 按频率升序挑真正的第1/2/3共振峰：原「按幅度取top5」会让 F1 被谐波/低频峰占据，
+  // 导致 VTL 系统性偏大且抖动（实测女声理论13cm却估到16cm）。加最小间隔200Hz约束。
+  const maxMag = peaks.reduce((m, p) => Math.max(m, p.m), 0);
+  const cand = peaks.filter((p) => p.m >= maxMag * 0.02).sort((p, q) => p.f - q.f).map((p) => p.f);
+  let f1 = null, f2 = null, f3 = null;
+  for (const f of cand) {
+    if (!f1) { if (f >= 250 && f <= 1100) f1 = f; continue; }
+    if (!f2) { if (f >= Math.max(700, f1 + 200) && f <= 3200) f2 = f; continue; }
+    if (f >= Math.max(1600, f2 + 200) && f <= 4200) { f3 = f; break; }
+  }
   if (!f1 || !f2) return null;
   const vtlArr = [34300 / (4 * f1), 3 * 34300 / (4 * f2)];
   if (f3) vtlArr.push(5 * 34300 / (4 * f3));
@@ -736,6 +744,15 @@ module.exports = function createVoiceVerify(opts) {
     return { risk: Math.min(1, risk), flags: [...new Set(flags)] };
   }
 
+  // 男声嫌疑 -> 人工复核，不直接放行。
+  // 实测：基频测量误差<2%（可靠）；VTL 估计波动 ±0.7cm 且男女区分度不足（不可靠）。
+  // 故以基频为主判据：165~190Hz 重叠区一律复核；VTL 仅作加强信号兜住更高基频的男声。
+  function maleSuspect(f0, vtl) {
+    if (!(f0 > 0)) return false;
+    if (f0 < F0_SUSPECT_MAX) return true;
+    return f0 < 230 && vtl > 0 && vtl > VTL_MALE;
+  }
+
   function contentCheck(r, asr, analysis) {
     const asrNorm = normText(asr.text);
     const targetNorm = normText(r.challenge_text);
@@ -1020,13 +1037,23 @@ module.exports = function createVoiceVerify(opts) {
       }
       return failAttempt(s, r, content.reason, publicDetail(result));
     }
-    // 基频硬失败（明显男声/异常）
-    if (analysis.f0Median > 0 && analysis.f0Median < F0_FAIL) {
+    // 基频硬失败（男声/异常）。原 >0 短路已移除：基频未检出一律不放行
+    if (!(analysis.f0Median > 0) || analysis.f0Median < F0_FAIL) {
+      const reason = analysis.f0Median > 0 ? 'pitch_low' : 'pitch_undetected';
       if (roundNo === 2) {
         resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
-        return retryRound2(s, r, 'pitch_low', false, publicDetail(result));
+        return retryRound2(s, r, reason, false, publicDetail(result));
       }
-      return failAttempt(s, r, 'pitch_low', publicDetail(result));
+      if (reason === 'pitch_undetected') {
+        // 未检出基频属采集质量问题，不计次，允许重录
+        return { status: 200, body: { ok: false, status: 'failed', reason, counted: false, retryable: true,
+          retriesLeft: Math.max(0, MAX_ATTEMPTS - Number(getOrCreate(s.user_id).voiceAttempts || 0)), ...publicDetail(result) } };
+      }
+      return failAttempt(s, r, reason, publicDetail(result));
+    }
+    // 男声嫌疑（边界基频 + 男性声道）：第一轮就转人工复核，不放行进第二轮
+    if (maleSuspect(analysis.f0Median, analysis.vtlCm)) {
+      return finalize(s, r, result, 'male_voice_suspect');
     }
 
     if (roundNo === 1 && s.mode === 'strict') {
@@ -1053,7 +1080,7 @@ module.exports = function createVoiceVerify(opts) {
     return finalize(s, r, result);
   }
 
-  async function finalize(s, r, lastResult) {
+  async function finalize(s, r, lastResult, forceReviewReason) {
     const v = getOrCreate(s.user_id);
     const r1 = s.rounds[1], r2 = s.rounds[2];
     const res1 = (r1 && r1.result) || lastResult || {};
@@ -1074,9 +1101,9 @@ module.exports = function createVoiceVerify(opts) {
       ...(cross.flags || []),
       ...(dev.flags || []),
     ];
-    // 低音女声/边界基频 -> 人工复核
-    if ((res1.pitchMedian > 0 && res1.pitchMedian < F0_PASS) || (res2.pitchMedian > 0 && res2.pitchMedian < F0_PASS)) {
-      flags.push('pitch_borderline');
+    // 边界基频 + 男性声道 -> 男声嫌疑（原只查基频<F0_PASS，阈值提高后已成死代码，改为联合判定）
+    if (maleSuspect(res1.pitchMedian, res1.vtlCm) || maleSuspect(res2.pitchMedian, res2.vtlCm)) {
+      flags.push('male_voice_suspect');
     }
     if (typeof spoof === 'number') {
       if (spoof >= SPOOF_HIGH) flags.push('spoof_high');
@@ -1111,11 +1138,11 @@ module.exports = function createVoiceVerify(opts) {
     const strongFlags = uniqFlags.filter((f) => f !== 'fallback_mode' && !WEAK_FLAGS.has(f));
     const weakOnly = uniqFlags.filter((f) => f !== 'fallback_mode' && WEAK_FLAGS.has(f));
     const signalMax = Math.max(res1.signalRisk || 0, res2.signalRisk || 0);
-    const reviewNeeded = s.mode === 'fallback' || strongFlags.length > 0 || signalMax >= REVIEW_RISK_THRESHOLD || riskScore >= REVIEW_RISK_THRESHOLD;
+    const reviewNeeded = !!forceReviewReason || s.mode === 'fallback' || strongFlags.length > 0 || signalMax >= REVIEW_RISK_THRESHOLD || riskScore >= REVIEW_RISK_THRESHOLD;
 
     if (reviewNeeded) {
-      const reason = s.mode === 'fallback' ? 'fallback_review'
-        : (strongFlags[0] || (signalMax >= REVIEW_RISK_THRESHOLD ? (weakOnly[0] || 'risk_signal') : 'risk_signal'));
+      const reason = forceReviewReason || (s.mode === 'fallback' ? 'fallback_review'
+        : (strongFlags[0] || (signalMax >= REVIEW_RISK_THRESHOLD ? (weakOnly[0] || 'risk_signal') : 'risk_signal')));
       s.status = 'pending_review'; s.reason = reason;
       r.status = 'pending_review'; r.reason = reason;
       v.voiceReviewPending = true;
