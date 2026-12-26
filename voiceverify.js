@@ -597,10 +597,14 @@ function transcribeQueued(pcmBuf) {
   asrChain = p.catch(() => {});
   return p;
 }
-// 云端 ASR（腾讯云一句话识别）串行队列：并发控制在 1，避免瞬时多请求触发限频
+// 云端 ASR 串行队列：并发控制在 1，避免瞬时多请求触发限频
 let asrCloudChain = Promise.resolve();
-function transcribeCloudQueued(pcmBuf) {
-  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf));
+function transcribeCloudQueued(pcmBuf, round) {
+  // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码
+  const prompt = (round && round.type === 'repeat_code')
+    ? '这是一段清晰逐位读出的中文数字验证码，请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。'
+    : '以下是一段简体中文普通话朗读，内容为身份承诺句子与数字，请用简体中文转写，数字用阿拉伯数字表示。';
+  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt }));
   asrCloudChain = p.catch(() => {});
   return p;
 }
@@ -613,7 +617,7 @@ async function callAsr(pcmBuf, round, analysis) {
   }
   if (ASR_PROVIDER === 'cloud') {
     if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
-    return await transcribeCloudQueued(pcmBuf);
+    return await transcribeCloudQueued(pcmBuf, round);
   }
   if (ASR_PROVIDER === 'mock') {
     // 生产环境禁止 mock 产生“通过”：直接当作 ASR 不可用

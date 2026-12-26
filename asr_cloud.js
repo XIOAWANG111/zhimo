@@ -48,7 +48,11 @@ async function postWhisper(url, apiKey, wav, model, extraFields) {
   fd.append('model', model);
   fd.append('language', 'zh');
   fd.append('response_format', 'json');
-  for (const [k, v] of Object.entries(extraFields || {})) fd.append(k, v);
+  // temperature=0 取确定解码，显著减少数字串漏位/并位与同音错字
+  fd.append('temperature', '0');
+  for (const [k, v] of Object.entries(extraFields || {})) {
+    if (v !== undefined && v !== null && v !== '') fd.append(k, v);
+  }
   let resp;
   try {
     resp = await fetch(url, {
@@ -72,15 +76,16 @@ async function postWhisper(url, apiKey, wav, model, extraFields) {
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 主模型 429 限流时自动切到备用模型桶重试（turbo 与 large-v3 配额桶独立）
-async function groqWhisper(wav) {
-  const primary = process.env.GROQ_ASR_MODEL || 'whisper-large-v3-turbo';
-  const backup = primary === 'whisper-large-v3-turbo' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
+// 主模型默认用完整版 large-v3（中文/数字串识别明显优于蒸馏 turbo）；429 时切备用模型桶重试
+// 仅当显式设置 GROQ_ASR_MODEL 才覆盖默认
+async function groqWhisper(wav, extraFields) {
+  const primary = process.env.GROQ_ASR_MODEL || 'whisper-large-v3';
+  const backup = primary === 'whisper-large-v3' ? 'whisper-large-v3-turbo' : 'whisper-large-v3';
   const candidates = [primary, backup];
   let lastErr = null;
   for (let i = 0; i < candidates.length; i++) {
     try {
-      return await postWhisper(GROQ_URL, process.env.GROQ_API_KEY, wav, candidates[i]);
+      return await postWhisper(GROQ_URL, process.env.GROQ_API_KEY, wav, candidates[i], extraFields);
     } catch (e) {
       lastErr = e;
       const isRateLimit = /429|rate limit/i.test(e.message || '');
@@ -91,9 +96,9 @@ async function groqWhisper(wav) {
   }
   throw lastErr;
 }
-async function openaiWhisper(wav) {
+async function openaiWhisper(wav, extraFields) {
   const model = process.env.OPENAI_ASR_MODEL || 'whisper-1';
-  return postWhisper('https://api.openai.com/v1/audio/transcriptions', process.env.OPENAI_API_KEY, wav, model);
+  return postWhisper('https://api.openai.com/v1/audio/transcriptions', process.env.OPENAI_API_KEY, wav, model, extraFields);
 }
 // Cloudflare Workers AI（@cf/openai/whisper）：multipart 上传并指定中文，减少语种误判
 async function cfWhisper(wav) {
@@ -126,22 +131,26 @@ async function azureStt() {
   throw Object.assign(new Error('azure provider 未实现，请用 groq/openai/cloudflare'), { code: 'asr_unavailable' });
 }
 
+// 仅作语言/数字格式偏置，绝不包含当轮验证码或承诺句答案，避免透题
+const DEFAULT_PROMPT = '以下是一段简体中文普通话朗读，内容为身份承诺与逐位读出的数字，请用简体中文转写，数字一律用阿拉伯数字表示。';
+
 async function recognize(pcm16, opts = {}) {
   const p = provider();
   const wav = pcm16ToWav(pcm16, opts.sampleRate || 16000);
   const cfReady = !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
+  const extraFields = { prompt: opts.prompt || DEFAULT_PROMPT };
   let text = '';
   let used = p;
   if (p === 'groq') {
     try {
-      text = await groqWhisper(wav); // 内部已含 turbo↔large-v3 的 429 互切
+      text = await groqWhisper(wav, extraFields); // 内部已含 large-v3↔turbo 的 429 互切
     } catch (e) {
       // Groq 全桶限流/不可用时，自动切 Cloudflare Whisper 兜底（额度更大、独立配额）
       if (!cfReady) throw e;
       text = await cfWhisper(wav);
       used = 'cloudflare(fallback)';
     }
-  } else if (p === 'openai') text = await openaiWhisper(wav);
+  } else if (p === 'openai') text = await openaiWhisper(wav, extraFields);
   else if (p === 'cloudflare') text = await cfWhisper(wav);
   else if (p === 'azure') text = await azureStt(wav);
   else throw Object.assign(new Error('unknown ASR cloud provider: ' + p), { code: 'asr_unavailable' });
