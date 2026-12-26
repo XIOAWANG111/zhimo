@@ -600,10 +600,12 @@ function transcribeQueued(pcmBuf) {
 // 云端 ASR 串行队列：并发控制在 1，避免瞬时多请求触发限频
 let asrCloudChain = Promise.resolve();
 function transcribeCloudQueued(pcmBuf, round) {
-  // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码
+  // 上下文偏置：第二轮只读数字串、绝不含具体验证码；
+  // 第一轮把「屏幕上给用户读的目标句」作为软提示，让 Whisper 把读快时的同音字纠到正确词
+  // （Whisper prompt 是软偏置非硬替换，乱读仍按实际音频转写，后面有实测验证；目标句非秘密）
   const prompt = (round && round.type === 'repeat_code')
     ? '这是一段清晰逐位读出的中文数字验证码，请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。'
-    : '简体中文普通话朗读，身份承诺句。词表：我已年满十八周岁、本人已满、我声明、我确认、同意遵守平台规则、现在开始验证、谢谢。请用简体中文转写，数字用阿拉伯数字表示。';
+    : '以下是普通话朗读的身份承诺句，请据实转写为简体中文，数字用阿拉伯数字。参考原文：' + (round && round.challenge_text ? round.challenge_text : '我已年满十八周岁，同意遵守平台规则。');
   const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt }));
   asrCloudChain = p.catch(() => {});
   return p;
