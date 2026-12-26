@@ -32,10 +32,13 @@ const REQUIRED_WORDS = ['18周岁', '同意', '平台规则'];
 const NEGATION_WORDS = ['不同意', '不遵守', '不愿遵守', '未满', '不满18', '未年满', '不承诺', '拒绝遵守', '并非年满'];
 const REVIEW_RISK_THRESHOLD = 0.30;
 // 仅作累加信号风险的弱信号（不单独触发人工复核；由 signalRisk >= 0.30 聚合触发）
+// 2026-12-27 校准：手机麦+安静房间普遍触发 high_freq_cut/spectrum_too_clean/no_noise_floor 三件套
+// （线上 10 例识别全对的女声被 no_noise_floor 直接卡人工），降权后三件套合计 0.13 不再触发，
+// 合成音频特征（energy_flat+monotone+no_natural_pause+底噪平）聚合仍能过 0.30。
 const WEAK_FLAGS = new Set([
   'high_freq_cut', 'spectrum_too_clean', 'no_natural_pause', 'clipping', 'energy_flat',
   'monotone_pitch', 'pitch_unstable', 'formant_outlier', 'cross_round_formant_shift',
-  'cross_round_energy_gap', 'shared_device',
+  'cross_round_energy_gap', 'shared_device', 'no_noise_floor',
 ]);
 
 const SENTENCES = [
@@ -92,6 +95,18 @@ function toSimplified(s) {
 function normText(s) {
   return toSimplified(String(s || '')).normalize('NFKC').toLowerCase()
     .replace(/十八/g, '18')
+    // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
+    // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
+    .replace(/\b(zero|oh)\b/g, '0')
+    .replace(/\bone\b/g, '1')
+    .replace(/\btwo\b/g, '2')
+    .replace(/\bthree\b/g, '3')
+    .replace(/\bfour\b/g, '4')
+    .replace(/\bfive\b/g, '5')
+    .replace(/\bsix\b/g, '6')
+    .replace(/\bseven\b/g, '7')
+    .replace(/\beight\b/g, '8')
+    .replace(/\bnine\b/g, '9')
     .replace(/[幺]/g, '1')
     .replace(/[零〇]/g, '0')
     .replace(/两/g, '2')
@@ -431,16 +446,16 @@ function analyzePcm(buf) {
   const flags = [];
   let signalRisk = 0;
   if (used > 0) {
-    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.15; }
-    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.1; }
-    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.2; }
+    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.05; }
+    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.03; }
+    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.05; }
   }
   if (clipRatio > 0.02) { flags.push('clipping'); signalRisk += 0.1; }
   if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.1; }
   if (f0s.length >= 8 && f0CV > 0 && f0CV < 0.025) { flags.push('monotone_pitch'); signalRisk += 0.1; }
   if (f0s.length >= 8 && f0CV > 0.55) { flags.push('pitch_unstable'); signalRisk += 0.1; }
-  if (vtlCm > 0 && (vtlCm > 19.5 || vtlCm < 10.5)) { flags.push('formant_outlier'); signalRisk += 0.15; }
-  if (durationSec > 4 && innerPauses === 0) { flags.push('no_natural_pause'); signalRisk += 0.1; }
+  if (vtlCm > 0 && (vtlCm > 19.5 || vtlCm < 10.5)) { flags.push('formant_outlier'); signalRisk += 0.08; }
+  if (durationSec > 4 && innerPauses === 0) { flags.push('no_natural_pause'); signalRisk += 0.08; }
   signalRisk = Math.min(1, +signalRisk.toFixed(2));
 
   return {
@@ -602,26 +617,33 @@ function transcribeQueued(pcmBuf) {
   return p;
 }
 // 云端 ASR 串行队列：并发控制在 1，避免瞬时多请求触发限频
+// opts.slowdown：送云端前的音频降速（1=不降速保音高/声调）；opts.alt：第二版提示词（换参重试用）
 let asrCloudChain = Promise.resolve();
-function transcribeCloudQueued(pcmBuf, round) {
-  // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码
-  const prompt = (round && round.type === 'repeat_code')
-    ? '这是一段清晰逐位读出的中文数字验证码，请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。'
-    : '简体中文普通话朗读，身份承诺句。词表：我已年满十八周岁、本人已满、我声明、我确认、同意遵守平台规则、现在开始验证、谢谢。请用简体中文转写，数字用阿拉伯数字表示。';
-  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt }));
+function transcribeCloudQueued(pcmBuf, round, opts) {
+  // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码。
+  // 数字明确告知中/英文读法均可（Whisper 对英文数字词归一最稳，用户实测「读英文才过」，正式双语支持）
+  const isCode = round && round.type === 'repeat_code';
+  const prompt = isCode
+    ? (opts && opts.alt
+      ? '逐位读出的数字验证码，读数可能是中文或英文（如 三八二三 或 three eight two three），请把每个数字依次转写成阿拉伯数字，只输出数字。'
+      : '这是一段清晰逐位读出的数字验证码（中文或英文读法均可），请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。')
+    : (opts && opts.alt
+      ? '请逐字仔细听这段简体中文普通话朗读并转写为简体中文，数字用阿拉伯数字表示。'
+      : '简体中文普通话朗读，身份承诺句。词表：我已年满十八周岁、本人已满、我声明、我确认、同意遵守平台规则、现在开始验证、谢谢。请用简体中文转写，数字用阿拉伯数字表示。');
+  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown }));
   asrCloudChain = p.catch(() => {});
   return p;
 }
 
 // ---------- ASR provider：local | cloud | mock(仅非生产联调) ----------
-async function callAsr(pcmBuf, round, analysis) {
+async function callAsr(pcmBuf, round, analysis, asrOpts) {
   if (ASR_PROVIDER === 'local') {
     if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
     return await transcribeQueued(pcmBuf);
   }
   if (ASR_PROVIDER === 'cloud') {
     if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
-    return await transcribeCloudQueued(pcmBuf, round);
+    return await transcribeCloudQueued(pcmBuf, round, asrOpts);
   }
   if (ASR_PROVIDER === 'mock') {
     // 生产环境禁止 mock 产生“通过”：直接当作 ASR 不可用
@@ -752,12 +774,17 @@ module.exports = function createVoiceVerify(opts) {
   }
 
   // 男声嫌疑 -> 人工复核，不直接放行。
-  // 实测：基频测量误差<2%（可靠）；VTL 估计波动 ±0.7cm 且男女区分度不足（不可靠）。
-  // 故以基频为主判据：165~190Hz 重叠区一律复核；VTL 仅作加强信号兜住更高基频的男声。
+  // 2026-12-27 线上 198 身份数据校准（16 例 male_voice_suspect 全是 F0 155~229 的女声误伤）：
+  // - ≥200Hz：实测该区全是女声，且手机麦 VTL 估计常失真到 21~30cm（formant_outlier），整体放行；
+  // - 190~200Hz：仅「可靠区间(11~19.5cm)内明显偏长(>17.5cm)」的男性声道才疑，VTL 失真值不作数；
+  // - 150~190Hz 重叠区：实测男女 VTL 分布仅差 1cm（合成男 13.7~14.2 / 女 12.7~13.3，且抖动），
+  //   无法自动区分，一律人工复核（不计次），守住高音男声防线（曾试 VTL 阈值放行，170/185Hz 男声漏过）。
   function maleSuspect(f0, vtl) {
     if (!(f0 > 0)) return false;
-    if (f0 < F0_SUSPECT_MAX) return true;
-    return f0 < 230 && vtl > 0 && vtl > VTL_MALE;
+    if (f0 >= 200) return false;
+    const vtlReliable = vtl > 0 && vtl >= 11 && vtl <= 19.5;
+    if (f0 >= F0_SUSPECT_MAX) return vtlReliable && vtl > VTL_MALE; // 190~200
+    return true; // 150~190 重叠区一律人工
   }
 
   function contentCheck(r, asr, analysis) {
@@ -1019,10 +1046,10 @@ module.exports = function createVoiceVerify(opts) {
       return { status: 200, body: { ok: false, status: 'failed', reason, counted: false, retriesLeft } };
     }
 
-    // 本地/云端 ASR
+    // 本地/云端 ASR：第一遍按自然语速（不降速、保声调与音高）
     let asr;
     try {
-      asr = await callAsr(pcmBuf, r, analysis);
+      asr = await callAsr(pcmBuf, r, analysis, { slowdown: 1 });
     } catch (e) {
       // ASR 异常（429/超时/网络）一律不计次数；第二轮原地重录验证码
       if (roundNo === 2) {
@@ -1033,6 +1060,28 @@ module.exports = function createVoiceVerify(opts) {
       s.status = 'failed'; s.fail_reason = 'asr_timeout';
       logSession(s);
       return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft, asrError: String((e && e.message) || e).slice(0, 200) } };
+    }
+    // 换参重试（best-of-two）：第一遍不匹配/乱码时，换降速 0.68 + 备用提示词再试一遍取更优。
+    // 快读/连读用户由重试兜底；正常语速不再被固定降速（音高被压、声调变形）拖累识别。
+    {
+      const speechLikeOf = (t) => {
+        const raw = String((t && t.text) || '').trim();
+        const n = normText(raw);
+        return (r.type === 'repeat_code')
+          ? /\d/.test(n)
+          : (raw.length >= 4 && /[\u4e00-\u9fff]/.test(raw) && n.length >= 6);
+      };
+      const scoreOf = (t) => {
+        if (!speechLikeOf(t)) return 0;
+        const c = contentCheck(r, t, analysis);
+        return c.reason ? 1 + (c.similarity || 0) * 0.5 : 2;
+      };
+      if (scoreOf(asr) < 2) {
+        try {
+          const asr2 = await callAsr(pcmBuf, r, analysis, { slowdown: 0.68, alt: true });
+          if (scoreOf(asr2) > scoreOf(asr)) asr = asr2;
+        } catch { /* 换参重试异常就按第一遍结果走 */ }
+      }
     }
     r.asr = asr;
     // ASR 幻觉守卫：静音/噪声录音会被 Whisper 转成英文乱码（如 "Femba, orison."）或「谢谢观看」类
@@ -1287,6 +1336,6 @@ module.exports = function createVoiceVerify(opts) {
 
   return {
     init, addChunk, submit, refresh, status, sessions,
-    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, codeMatchesLoose, extractCodeDigits, formantFrame, yinF0Frame, SENTENCES, ROUND1_TTL_MS, ROUND2_TTL_MS },
+    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, codeMatchesLoose, extractCodeDigits, formantFrame, yinF0Frame, maleSuspect, SENTENCES, ROUND1_TTL_MS, ROUND2_TTL_MS },
   };
 };

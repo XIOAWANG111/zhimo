@@ -165,11 +165,11 @@ function applyVoiceRoundUI() {
   $('voiceRetry').hidden = true;
   $('voiceResult').innerHTML = '';
   if (s.roundType === 'repeat_code') {
-    $('voiceScript').textContent = '第二轮：逐位清晰读出下方随机验证码';
+    $('voiceScript').textContent = '第二轮：逐位清晰读出下方随机验证码（中文或英文读法都可以，如 3 8 2 3 或 three eight two three）';
     $('voiceCode').textContent = s.challengeCode || '----';
     $('challengeHint').classList.remove('hidden');
     $('voiceStart').textContent = '开始读验证码';
-    $('voiceStatus').textContent = '点击「开始读验证码」，逐位清晰读出每个数字（如 1、2、3、4，别连读太快），读完停顿一下自动判定。';
+    $('voiceStatus').textContent = '点击「开始读验证码」，逐位清晰读出每个数字（如 1、2、3、4 或 one two three four，别连读太快），读完停顿一下自动判定。';
   } else {
     $('voiceScript').textContent = s.sentence || '正在获取验证句…';
     $('challengeHint').classList.add('hidden'); // 第一轮只读句子，不显示验证码
@@ -555,7 +555,7 @@ async function recordStreamV2(stream, round, acCtx) {
   };
 
   $('voiceStatus').textContent = roundNo === 2
-    ? '正在聆听… 请逐位清晰读出验证码数字（别连读太快），读完停顿一下。'
+    ? '正在聆听… 请逐位清晰读出验证码数字（中文或英文均可，别连读太快），读完停顿一下。'
     : '正在聆听… 请清晰朗读上方句子，中途不用刻意停顿，读完停一下。';
 
   await new Promise((resolve) => {
@@ -645,7 +645,7 @@ async function recordRecorderV2(stream, round, acCtx) {
   rec.start();
 
   $('voiceStatus').textContent = roundNo === 2
-    ? '正在聆听… 请逐位清晰读出验证码数字（别连读太快），读完停顿一下。'
+    ? '正在聆听… 请逐位清晰读出验证码数字（中文或英文均可，别连读太快），读完停顿一下。'
     : '正在聆听… 请清晰朗读上方句子，中途不用刻意停顿，读完停一下。';
   await new Promise((resolve) => {
     const timer = setInterval(() => {

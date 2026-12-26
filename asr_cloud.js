@@ -152,7 +152,7 @@ async function azureStt() {
 }
 
 // 仅作语言/数字格式偏置，绝不包含当轮验证码或承诺句答案，避免透题
-const DEFAULT_PROMPT = '以下是一段简体中文普通话朗读，内容为身份承诺与逐位读出的数字，请用简体中文转写，数字一律用阿拉伯数字表示。';
+const DEFAULT_PROMPT = '以下是一段简体中文普通话朗读，内容为身份承诺与逐位读出的数字（数字可能用中文或英文读出），请用简体中文转写，数字一律用阿拉伯数字表示。';
 
 async function recognize(pcm16, opts = {}) {
   const p = provider();
