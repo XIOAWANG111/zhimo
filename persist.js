@@ -10,7 +10,7 @@ function enabled() { return ENABLED; }
 
 // Upstash REST pipeline：一次请求执行单条命令，避免 URL 编码/body 解析歧义
 async function cmd(...args) {
-  const r = await fetch(URL, {
+  const r = await fetch(URL.replace(/\/$/, '') + '/pipeline', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
     body: JSON.stringify([args]),
