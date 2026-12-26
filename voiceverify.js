@@ -693,7 +693,7 @@ module.exports = function createVoiceVerify(opts) {
       if (!r) continue;
       const d = r.result || {};
       rounds['round' + k] = {
-        type: r.type, code: r.code, asrText: r.asr ? (r.asr.text || '') : '', similarity: d.similarity ?? null,
+        type: r.type, code: r.code, asrText: r.asr ? toSimplified(r.asr.text || '') : '', similarity: d.similarity ?? null,
         codeOk: d.codeOk ?? null, pitchMedian: d.pitchMedian ?? null, f0CV: d.f0CV ?? null,
         f1: d.f1 ?? null, f2: d.f2 ?? null, f3: d.f3 ?? null, vtlCm: d.vtlCm ?? null,
         durationSec: d.durationSec ?? null, innerPauses: d.innerPauses ?? null,
@@ -775,7 +775,8 @@ module.exports = function createVoiceVerify(opts) {
 
   function buildResult(r, asr, analysis, stream, content) {
     return {
-      type: r.type, asrText: asr.text || '', similarity: content.similarity, codeOk: content.codeOk,
+      // 显示层统一转简体：Whisper 常吐繁体，判定已用 normText 归一化，这里只让前端/后台展示更易读
+      type: r.type, asrText: toSimplified(asr.text || ''), similarity: content.similarity, codeOk: content.codeOk,
       textOk: content.textOk, requiredHits: content.requiredHits,
       pitchMedian: analysis.f0Median, f0CV: analysis.f0CV,
       f1: analysis.f1, f2: analysis.f2, f3: analysis.f3, vtlCm: analysis.vtlCm,
