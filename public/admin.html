@@ -27,6 +27,13 @@ video{max-width:100%;max-height:260px;border-radius:10px;background:#000;display
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .meta{font-size:12px;color:var(--muted);margin:4px 0}
 a{color:var(--accent)}
+.iv-title{font-size:15px;margin:0 0 6px;color:#3a6a5a}
+.iv-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:10px 0}
+.iv-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.iv-form input{padding:8px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;width:92px;background:#fff;color:var(--ink)}
+.iv-form .iv-note input{width:190px}
+.iv-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;letter-spacing:.05em;background:var(--accent2);border:1px solid #bfd7cb;border-radius:8px;padding:5px 10px;display:inline-block;margin:4px 6px 4px 0}
+.iv-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fffdf8}
 </style>
 </head>
 <body>
@@ -41,6 +48,22 @@ a{color:var(--accent)}
   <div id="panel" hidden>
     <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
+
+    <div class="card" id="inviteCard">
+      <h2 class="iv-title">邀请码 · 免语音验证</h2>
+      <p class="meta">生成后把码发给对方，在验证页点「我有邀请码」输入即可跳过语音验证。每码次数填 0 = 不限次数；有效天数填 0 = 永久有效。</p>
+      <div class="iv-form">
+        <label>数量<input type="number" id="ivCount" value="1" min="1" max="50"></label>
+        <label>每码次数<input type="number" id="ivUses" value="1" min="0"></label>
+        <label>有效天数<input type="number" id="ivDays" value="7" min="0"></label>
+        <label class="iv-note">备注<input type="text" id="ivNote" placeholder="发给谁 / 用途" maxlength="120"></label>
+        <button class="primary" id="ivGen">生成邀请码</button>
+      </div>
+      <p class="meta" id="ivMsg"></p>
+      <div id="ivNew"></div>
+      <div id="ivList"></div>
+    </div>
+
     <div id="list"></div>
   </div>
 </div>
@@ -62,8 +85,80 @@ $('loginBtn').onclick = async () => {
 };
 $('logout').onclick = () => { localStorage.removeItem('zhimo_admin_token'); token = ''; location.reload(); };
 
-function showPanel() { $('loginBox').hidden = true; $('panel').hidden = false; load(); }
-$('refresh').onclick = load;
+function showPanel() { $('loginBox').hidden = true; $('panel').hidden = false; load(); loadInvites(); }
+$('refresh').onclick = () => { load(); loadInvites(); };
+
+// ==================== 邀请码管理 ====================
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function fmtDate(ts) { return ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '永久'; }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch { return false; }
+}
+async function loadInvites() {
+  const d = await api('/api/admin/invites');
+  if (!d || !d.ok) { $('ivList').innerHTML = ''; return; }
+  const rows = d.invites || [];
+  if (!rows.length) { $('ivList').innerHTML = '<p class="meta">还没有邀请码，点上方「生成邀请码」创建。</p>'; return; }
+  $('ivList').innerHTML = rows.map((it) => {
+    const badge = it.state === 'active' ? '<span class="badge ok">可用</span>'
+      : it.state === 'revoked' ? '<span class="badge no">已吊销</span>'
+      : it.state === 'expired' ? '<span class="badge warn">已过期</span>'
+      : '<span class="badge warn">已用完</span>';
+    const uses = it.maxUses > 0 ? (it.uses + '/' + it.maxUses) : (it.uses + '/不限');
+    const who = (it.usedBy || []).length
+      ? '<div class="meta">使用记录：' + it.usedBy.map((u) => esc(u.anonId) + ' @' + new Date(u.at).toLocaleString('zh-CN', { hour12: false })).join('；') + '</div>'
+      : '';
+    return '<div class="iv-row"><div><span class="iv-code">' + esc(it.code) + '</span>' + badge
+      + '<div class="meta">已用 ' + uses + ' · 到期 ' + fmtDate(it.expiresAt) + (it.note ? ' · ' + esc(it.note) : '') + '</div>' + who + '</div>'
+      + '<div class="actions"><button class="secondary" data-copy="' + esc(it.code) + '">复制</button>'
+      + (it.state === 'active' ? '<button class="danger" data-revoke="' + esc(it.code) + '">吊销</button>' : '')
+      + '</div></div>';
+  }).join('');
+}
+$('ivGen').onclick = async () => {
+  const body = {
+    count: Number($('ivCount').value) || 1,
+    maxUses: Number($('ivUses').value),
+    ttlDays: Number($('ivDays').value),
+    note: $('ivNote').value.trim(),
+  };
+  $('ivGen').disabled = true;
+  $('ivMsg').textContent = '正在生成…';
+  const d = await api('/api/admin/invites', { method: 'POST', body: JSON.stringify(body) });
+  $('ivGen').disabled = false;
+  if (!d || !d.ok) { $('ivMsg').textContent = '生成失败：' + ((d && d.error) || '未知错误'); return; }
+  $('ivMsg').textContent = '已生成 ' + d.codes.length + ' 个邀请码（到期 ' + fmtDate(d.expiresAt) + '）';
+  $('ivNew').innerHTML = d.codes.map((c) => '<span class="iv-code">' + esc(c) + '</span>').join('')
+    + '<div class="actions"><button class="secondary" id="ivCopyAll">复制全部</button></div>';
+  $('ivCopyAll').onclick = async () => {
+    const ok = await copyText(d.codes.join('\n'));
+    $('ivMsg').textContent = ok ? '已复制全部邀请码到剪贴板。' : '复制失败，请手动选择复制。';
+  };
+  loadInvites();
+};
+$('ivList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.copy) {
+    const ok = await copyText(btn.dataset.copy);
+    $('ivMsg').textContent = ok ? ('已复制 ' + btn.dataset.copy) : '复制失败，请手动选择复制。';
+    return;
+  }
+  if (btn.dataset.revoke) {
+    if (!confirm('确认吊销邀请码 ' + btn.dataset.revoke + '？吊销后该码立即失效（已凭码通过的用户不受影响）。')) return;
+    const d = await api('/api/admin/invites/revoke', { method: 'POST', body: JSON.stringify({ code: btn.dataset.revoke }) });
+    $('ivMsg').textContent = d && d.ok ? ('已吊销 ' + btn.dataset.revoke) : ('吊销失败：' + ((d && d.error) || '未知错误'));
+    loadInvites();
+  }
+});
 
 async function load() {
   const d = await api('/api/admin/records');
@@ -78,6 +173,7 @@ async function load() {
       r.voice ? `<span class="badge ok">语音 ✓ ${r.voiceF0 ? '· ' + r.voiceF0 + 'Hz' : ''}</span>` : '<span class="badge no">语音 ✗</span>',
       r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待复核'}</span>` : '<span class="badge">未复核</span>',
       r.isTest ? '<span class="badge warn">测试号</span>' : '',
+      r.voiceMethod === 'invite' ? `<span class="badge warn">邀请码免验证${r.inviteCode ? ' · ' + r.inviteCode : ''}</span>` : '',
       r.banned ? '<span class="badge no">已封禁</span>' : '',
       r.reports > 0 ? `<span class="badge warn">举报 ${r.reports}</span>` : '',
     ].join('');
@@ -85,7 +181,6 @@ async function load() {
       <div class="rec-head"><div class="id">${r.anonId}</div></div>
       <div class="badges">${badges}</div>
       ${r.voiceF0 ? `<div class="meta">声纹基频 ${r.voiceF0}Hz · 有效帧 ${r.voiceFrames || '—'} · 低音帧占比 ${r.voiceLowRatio != null ? Math.round(r.voiceLowRatio * 100) + '%' : '—'}（女声线 ≥165Hz）</div>` : ''}
-      ${r.voiceSession && r.voiceSession.rounds ? (() => { const s = r.voiceSession; const a = s.rounds.round1 || {}; const b = s.rounds.round2 || {}; const fl = (s.riskFlags || []).join('、') || '无'; return `<div class="meta">严格模式 · ${s.mode} · ${s.result || ''}${s.reason ? '（' + s.reason + '）' : ''} · 风险分 ${s.riskScore != null ? s.riskScore : '—'} · 标志 ${fl}</div><div class="meta">第1轮 识别：${String(a.asrText || '—').slice(0, 40)} ｜ F0 ${a.pitchMedian || '—'}Hz ｜ 共振峰 ${a.f1 || '—'}/${a.f2 || '—'}Hz ｜ 时长 ${a.durationSec ?? '—'}s</div><div class="meta">第2轮 识别：${String(b.asrText || '—').slice(0, 30)} ｜ F0 ${b.pitchMedian || '—'}Hz ｜ 停顿 ${b.innerPauses ?? '—'} ｜ 时长 ${b.durationSec ?? '—'}s</div>`; })() : ''}
       ${r.voiceSession && r.voiceSession.rounds ? (() => { const s = r.voiceSession; const a = s.rounds.round1 || {}; const b = s.rounds.round2 || {}; const fl = (s.riskFlags || []).join('、') || '无'; return `<div class="meta">严格模式 · ${s.mode} · ${s.result || ''}${s.reason ? '（' + s.reason + '）' : ''} · 风险分 ${s.riskScore != null ? s.riskScore : '—'} · 标志 ${fl}</div><div class="meta">第1轮 识别：${String(a.asrText || '—').slice(0, 40)} ｜ F0 ${a.pitchMedian || '—'}Hz ｜ 共振峰 ${a.f1 || '—'}/${a.f2 || '—'}Hz ｜ 时长 ${a.durationSec ?? '—'}s</div><div class="meta">第2轮 识别：${String(b.asrText || '—').slice(0, 30)} ｜ F0 ${b.pitchMedian || '—'}Hz ｜ 停顿 ${b.innerPauses ?? '—'} ｜ 时长 ${b.durationSec ?? '—'}s</div>`; })() : ''}
       ${r.voiceAudio ? '<audio controls preload="none" data-audio="' + r.voiceAudio + '" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.challengeCode ? `<div class="meta">随机数字应读：<b style="font-size:16px;letter-spacing:4px;color:#b3564a">${r.challengeCode}</b></div>` : ''}

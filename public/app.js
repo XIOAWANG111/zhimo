@@ -767,7 +767,64 @@ $('testActivate').onclick = async () => {
     showStep('stepDone');
   } catch { msg.textContent = '网络错误，请重试。'; }
 };
+// ==================== 邀请码免语音验证 ====================
+let inviteBusy = false;
+function applyInvitePassed() {
+  voicePassed = true;
+  $('voiceStart').hidden = true;
+  $('voiceRetry').hidden = true;
+  $('doneText').textContent = '邀请码已核验，免语音验证通过。进入匹配后请遵守社区规则。';
+  showStep('stepDone');
+}
+$('inviteToggle').onclick = () => {
+  const box = $('inviteBox');
+  box.classList.toggle('hidden');
+  if (!box.classList.contains('hidden')) $('inviteCode').focus();
+};
+async function submitInvite() {
+  if (inviteBusy) return;
+  const code = $('inviteCode').value.trim();
+  const msg = $('inviteMsg');
+  msg.className = 'tiny';
+  if (!code) { msg.textContent = '请输入邀请码。'; msg.classList.add('bad'); return; }
+  inviteBusy = true;
+  $('inviteSubmit').disabled = true;
+  msg.textContent = '正在核验邀请码…';
+  try {
+    const res = await fetch('/api/verification/invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const d = await res.json().catch(() => null);
+    if (!res.ok || !d || !d.ok) {
+      msg.textContent = (d && d.error) || '邀请码核验失败，请重试。';
+      msg.classList.add('bad');
+      return;
+    }
+    msg.textContent = '邀请码有效，已免语音验证。';
+    msg.classList.add('ok');
+    applyInvitePassed();
+  } catch {
+    msg.textContent = '网络错误，请重试。';
+    msg.classList.add('bad');
+  } finally {
+    inviteBusy = false;
+    $('inviteSubmit').disabled = false;
+  }
+}
+$('inviteSubmit').onclick = submitInvite;
+$('inviteCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitInvite(); } });
+// 已用邀请码核验过的身份：刷新/重进免重输（语音验证仍保持每次重验策略）
+async function initInviteEntry() {
+  try {
+    const st = await (await fetch('/api/verification/status')).json();
+    if (st && st.voiceVerified && st.method === 'invite_code') applyInvitePassed();
+  } catch {}
+}
+
 initTestEntry();
+initInviteEntry();
 loadFriends();
 initVoiceSessionV2();
 

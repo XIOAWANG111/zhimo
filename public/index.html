@@ -48,6 +48,17 @@
     <div class="voice-result" id="voiceResult"></div>
     <p class="tiny" id="voiceModeTip" style="margin-top:10px"></p>
     <p class="tiny" id="voiceFallbackHint" style="margin-top:6px">与已验证成员成为好友后，下次可免语音验证。</p>
+    <div class="invite-entry">
+      <button class="test-toggle" id="inviteToggle" type="button">我有邀请码 · 免语音验证</button>
+      <div class="test-box hidden" id="inviteBox">
+        <p class="tiny">输入站长发放的邀请码即可跳过语音验证。邀请码有有效期与使用次数限制，用完或过期需重新获取。</p>
+        <div class="test-row">
+          <input class="control" id="inviteCode" placeholder="邀请码，如 ZM-XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="24">
+          <button class="secondary" id="inviteSubmit" type="button">免验证进入</button>
+        </div>
+        <p class="tiny" id="inviteMsg" role="status"></p>
+      </div>
+    </div>
   </section>
 
   <!-- 完成提示 -->

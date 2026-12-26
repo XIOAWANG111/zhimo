@@ -226,6 +226,9 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .test-toggle{background:none;border:0;color:var(--dim);font-size:11.5px;text-decoration:underline;cursor:pointer;padding:8px}
 .test-box{background:var(--glass);border:1px dashed var(--line);border-radius:14px;padding:14px;margin-top:8px;text-align:left}
 .test-row{display:flex;gap:8px;margin-top:10px}.test-row input{flex:1}.test-row button{flex:0 0 auto}
+.invite-entry{margin-top:14px;text-align:center}
+#inviteCode{text-transform:uppercase;letter-spacing:.06em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#inviteMsg.ok{color:var(--mint2);font-weight:700}#inviteMsg.bad{color:var(--danger);font-weight:700}
 
 .footer{text-align:center;color:var(--dim);font-size:11.5px;margin-top:28px;line-height:1.9}
 

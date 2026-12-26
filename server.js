@@ -49,6 +49,39 @@ function saveState() {
 }
 loadState();
 
+// ==================== 邀请码（站长发放，凭码免语音验证） ====================
+const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
+let invites = {}; // code -> { createdAt, expiresAt, maxUses, uses, usedBy[], note, revoked }
+function loadInvites() {
+  try { invites = JSON.parse(fs.readFileSync(INVITES_FILE, 'utf8')) || {}; } catch {}
+}
+function saveInvites() {
+  try { fs.writeFileSync(INVITES_FILE, JSON.stringify(invites, null, 2)); } catch {}
+}
+loadInvites();
+
+// 去掉易混淆字符 I/O/0/1，方便口头传达与手抄
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function genInviteCode() {
+  const pick = (n) => Array.from(crypto.randomBytes(n)).map((b) => INVITE_ALPHABET[b % INVITE_ALPHABET.length]).join('');
+  return 'ZM-' + pick(4) + '-' + pick(4);
+}
+function normalizeInviteCode(s) {
+  return String(s || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+function inviteState(code) {
+  const it = invites[code];
+  if (!it) return { ok: false, error: '邀请码不存在' };
+  if (it.revoked) return { ok: false, error: '邀请码已被吊销' };
+  if (it.expiresAt && Date.now() > it.expiresAt) return { ok: false, error: '邀请码已过期' };
+  if (it.maxUses > 0 && Number(it.uses || 0) >= it.maxUses) return { ok: false, error: '邀请码使用次数已用完' };
+  return { ok: true, it };
+}
+// 防暴力猜码：同一匿名身份 1 小时内最多 10 次尝试
+const inviteTries = new Map();
+const INVITE_TRY_LIMIT = 10;
+const INVITE_TRY_WINDOW_MS = 3600000;
+
 // ==================== GeoIP：中国大陆 IP 门槛（境外托管 + 国内用户需国际网络访问） ====================
 const BLOCK_CN = process.env.BLOCK_CN !== 'false'; // 默认开启；BLOCK_CN=false 关闭（本地调试）
 const CN_CIDR_FILE = path.join(DATA_DIR, 'cn-cidr.txt');
@@ -276,6 +309,46 @@ app.get('/api/verification/status', anonMiddleware, (req, res) => {
   res.json(voiceVerify.status(req.anonId));
 });
 
+// 凭邀请码免语音验证：站长发放的码视为已授权，直接放行（信任级别 invite，低于语音严格验证 high）
+app.post('/api/verification/invite', anonMiddleware, (req, res) => {
+  const code = normalizeInviteCode(req.body && req.body.code);
+  if (!code) return res.status(400).json({ ok: false, error: '请输入邀请码' });
+  const now = Date.now();
+  let rec = inviteTries.get(req.anonId);
+  if (!rec || now > rec.resetAt) { rec = { count: 0, resetAt: now + INVITE_TRY_WINDOW_MS }; inviteTries.set(req.anonId, rec); }
+  if (rec.count >= INVITE_TRY_LIMIT) {
+    return res.status(429).json({ ok: false, error: '尝试过于频繁，请 1 小时后再试' });
+  }
+  rec.count++;
+  const it = invites[code];
+  if (!it) return res.status(403).json({ ok: false, error: '邀请码不存在' });
+  const v = getOrCreate(req.anonId);
+  if (v.banned) return res.status(403).json({ ok: false, error: '该身份已被暂停匹配，无法使用邀请码' });
+  if (!Array.isArray(it.usedBy)) it.usedBy = [];
+  // 幂等优先：本身份已凭此码通过过，直接恢复免验证（不重复计次，也不受此后用尽/过期/吊销影响）
+  const already = it.usedBy.some((u) => u.anonId === req.anonId);
+  if (!already) {
+    const st = inviteState(code);
+    if (!st.ok) return res.status(403).json({ ok: false, error: st.error });
+    it.uses = Number(it.uses || 0) + 1;
+    it.usedBy.push({ anonId: req.anonId, at: now });
+    saveInvites();
+  }
+  v.voice = true;
+  v.hand = true;
+  v.decision = 'approved';
+  v.trust_level = 'invite';
+  v.voiceMethod = 'invite';
+  v.voice_verified_method = 'invite_code';
+  v.voiceAt = v.handAt = v.voice_verified_at = now;
+  v.inviteCode = code;
+  v.voiceReviewPending = false;
+  v.voiceReviewReason = null;
+  v.voiceAttempts = 0;
+  saveState();
+  res.json({ ok: true, trustLevel: 'invite', method: 'invite_code' });
+});
+
 // ==================== 后台审核 ====================
 const adminTokens = new Set();
 
@@ -296,11 +369,57 @@ function adminAuth(req, res, next) {
   res.status(401).json({ ok: false, error: '未授权' });
 }
 
+// ==================== 邀请码管理（站长） ====================
+// 生成：count 数量(1~50)、maxUses 每码可用次数(0=不限)、ttlDays 有效天数(0=永久)、note 备注
+app.post('/api/admin/invites', adminAuth, (req, res) => {
+  const b = req.body || {};
+  const count = Math.min(50, Math.max(1, Number(b.count) || 1));
+  const maxUses = Math.max(0, Number(b.maxUses === undefined ? 1 : b.maxUses) || 0);
+  const ttlDays = Math.max(0, Number(b.ttlDays === undefined ? 7 : b.ttlDays) || 0);
+  const note = String(b.note || '').slice(0, 120);
+  const now = Date.now();
+  const codes = [];
+  for (let i = 0; i < count; i++) {
+    let code;
+    do { code = genInviteCode(); } while (invites[code]);
+    invites[code] = {
+      createdAt: now, expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0,
+      maxUses, uses: 0, usedBy: [], note, revoked: false,
+    };
+    codes.push(code);
+  }
+  saveInvites();
+  res.json({ ok: true, codes, maxUses, expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
+});
+
+app.get('/api/admin/invites', adminAuth, (req, res) => {
+  const list = Object.entries(invites).map(([code, it]) => {
+    const st = inviteState(code);
+    return {
+      code, createdAt: it.createdAt, expiresAt: it.expiresAt || 0,
+      maxUses: it.maxUses, uses: Number(it.uses || 0),
+      usedBy: (it.usedBy || []).map((u) => ({ anonId: u.anonId, at: u.at })),
+      note: it.note || '', revoked: !!it.revoked,
+      state: st.ok ? 'active' : (it.revoked ? 'revoked' : (it.expiresAt && Date.now() > it.expiresAt ? 'expired' : 'used_up')),
+    };
+  }).sort((a, b) => b.createdAt - a.createdAt);
+  res.json({ ok: true, invites: list });
+});
+
+app.post('/api/admin/invites/revoke', adminAuth, (req, res) => {
+  const code = normalizeInviteCode(req.body && req.body.code);
+  if (!invites[code]) return res.status(404).json({ ok: false, error: '邀请码不存在' });
+  invites[code].revoked = true;
+  saveInvites();
+  res.json({ ok: true });
+});
+
 app.get('/api/admin/records', adminAuth, (req, res) => {
   const list = Object.entries(verifications).map(([anonId, v]) => ({
     anonId,
     voice: !!v.voice,
     voiceMethod: v.voiceMethod || null,
+    inviteCode: v.inviteCode || null,
     voiceVerifiedAt: v.voice_verified_at || null,
     voiceVerifiedMethod: v.voice_verified_method || null,
     trustLevel: v.trust_level || null,
