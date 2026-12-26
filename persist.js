@@ -1,0 +1,48 @@
+// 可插拔持久化层：配置了 UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN 时，
+// 用 Upstash Redis（REST，零依赖）持久化；未配置时完全退回本地文件。
+// 用 Upstash 而非 Supabase/Neon 的原因：Redis 常驻不因闲置暂停，免费层够用小站。
+'use strict';
+const URL = process.env.UPSTASH_REDIS_REST_URL || '';
+const TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const ENABLED = !!(URL && TOKEN);
+
+function enabled() { return ENABLED; }
+
+// Upstash REST pipeline：一次请求执行单条命令，避免 URL 编码/body 解析歧义
+async function cmd(...args) {
+  const r = await fetch(URL, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify([args]),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) throw new Error('upstash http ' + r.status);
+  const j = await r.json();
+  if (j && j.error) throw new Error('upstash error: ' + j.error);
+  return (j && Array.isArray(j.result) && j.result[0]) ? j.result[0].result : null;
+}
+
+async function load(key) {
+  if (!ENABLED) return null;
+  try {
+    const raw = await cmd('GET', key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    console.error('[persist] load ' + key + ' failed:', e.message);
+    return null;
+  }
+}
+
+// 串行写穿队列：保证后写不被先写覆盖（同一进程内），失败只记日志不影响主流程
+let chain = Promise.resolve();
+function save(key, obj) {
+  if (!ENABLED) return chain;
+  const payload = JSON.stringify(obj);
+  const p = chain.then(() => cmd('SET', key, payload)).catch((e) => {
+    console.error('[persist] save ' + key + ' failed:', e.message);
+  });
+  chain = p;
+  return p;
+}
+
+module.exports = { enabled, load, save };

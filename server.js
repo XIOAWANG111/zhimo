@@ -5,6 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
 const { Server } = require('socket.io');
+const persist = require('./persist');
 
 const app = express();
 const server = http.createServer(app);
@@ -46,6 +47,7 @@ function loadState() {
 }
 function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
+  persist.save('zhimo:verifications', verifications);
 }
 loadState();
 
@@ -57,8 +59,24 @@ function loadInvites() {
 }
 function saveInvites() {
   try { fs.writeFileSync(INVITES_FILE, JSON.stringify(invites, null, 2)); } catch {}
+  persist.save('zhimo:invites', invites);
 }
 loadInvites();
+
+// 启动同步：若配置了云持久化，先从云拉取覆盖本地内存，再开始监听端口；
+// 云为空但本地有数据时反向推上去（首次迁移）。失败只记日志，退回本地文件模式。
+async function syncFromCloud() {
+  if (!persist.enabled()) return;
+  const [cv, ci] = await Promise.all([
+    persist.load('zhimo:verifications'),
+    persist.load('zhimo:invites'),
+  ]);
+  if (cv && typeof cv === 'object') verifications = cv;
+  else persist.save('zhimo:verifications', verifications);
+  if (ci && typeof ci === 'object') invites = ci;
+  else persist.save('zhimo:invites', invites);
+  console.log('[persist] Upstash enabled, verifications=' + Object.keys(verifications).length + ', invites=' + Object.keys(invites).length);
+}
 
 // 去掉易混淆字符 I/O/0/1，方便口头传达与手抄
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -390,6 +408,11 @@ app.post('/api/admin/invites', adminAuth, (req, res) => {
   }
   saveInvites();
   res.json({ ok: true, codes, maxUses, expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
+});
+
+app.get('/api/admin/persist', adminAuth, (req, res) => {
+  res.json({ ok: true, cloud: persist.enabled(), backend: persist.enabled() ? 'upstash-redis' : 'local-file',
+    verifications: Object.keys(verifications).length, invites: Object.keys(invites).length });
 });
 
 app.get('/api/admin/invites', adminAuth, (req, res) => {
@@ -1035,6 +1058,8 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`指茉 zhimo running on port ${PORT}`);
+syncFromCloud().finally(() => {
+  server.listen(PORT, () => {
+    console.log(`指茉 zhimo running on port ${PORT}`);
+  });
 });
