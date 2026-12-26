@@ -396,7 +396,22 @@ async function recordStreamV2(stream, round) {
   let outBuf = [];
   // 线性插值重采样状态（跨块保留）：处理非整数采样率比(如 44100→16000)，避免变速/F0 偏移
   let rsPhase = 0, rsPrev = 0, rsHave = false;
-  let seq = 0, sendChain = Promise.resolve();
+  // 有限并发上传窗口（最多 3 片在飞）：VPN/高延迟下把串行 RTT 重叠，服务端按 seq 缓冲重组
+  let seq = 0, activeSend = 0;
+  const MAX_CONCURRENT = 3;
+  const sendQueue = [];
+  const pumpSend = () => {
+    while (activeSend < MAX_CONCURRENT && sendQueue.length) {
+      const { s, body } = sendQueue.shift();
+      activeSend++;
+      fetch('/api/verification/voice/chunk?sid=' + encodeURIComponent(voiceSession.sessionId) + '&round=' + roundNo + '&seq=' + s + '&mode=stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+        signal: AbortSignal.timeout(12000),
+      }).catch(() => null).finally(() => { activeSend--; pumpSend(); });
+    }
+  };
   let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
   let finished = false, silentWarned = false, shortWarned = false;
   // 自适应静音判定：跟踪底噪 + 滞回（说过话后阈值降低），防手机/低增益麦克风把句中音量低的音节误判为静音导致截断
@@ -404,12 +419,8 @@ async function recordStreamV2(stream, round) {
   const minRecMs = roundNo === 2 ? 1800 : 4000; // 最短录音时长保障：不到一句话长度不允许因静音停止
 
   const sendChunk = (int16) => {
-    const body = int16.buffer;
-    sendChain = sendChain.then(() => fetch('/api/verification/voice/chunk?sid=' + encodeURIComponent(voiceSession.sessionId) + '&round=' + roundNo + '&seq=' + (seq++) + '&mode=stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body,
-    }).catch(() => null));
+    sendQueue.push({ s: seq++, body: int16.buffer });
+    pumpSend();
   };
   const toInt16 = (floatBuf) => {
     const pcm = new Int16Array(floatBuf.length);
@@ -473,7 +484,12 @@ async function recordStreamV2(stream, round) {
   try { src.disconnect(); node.disconnect(); } catch {}
   stopTracks(stream);
   try { await ctx.close(); } catch {}
-  await sendChain;
+  // 等待并发窗口全部分片上传完成（含失败重试窗口）再提交判定
+  await new Promise((resolve) => {
+    const t = setInterval(() => {
+      if (activeSend === 0 && sendQueue.length === 0) { clearInterval(t); resolve(); }
+    }, 40);
+  });
   await finalizeVoiceV2(roundNo);
 }
 

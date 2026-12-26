@@ -457,7 +457,7 @@ function streamAnalysis(round, modeOverride) {
   const flags = [];
   let risk = 0;
   const times = round.chunkTimes || [];
-  const chunks = round.chunks || [];
+  const chunks = round.chunkMap ? Array.from(round.chunkMap.values()) : (round.chunks || []);
   const n = times.length;
   const bytes = round.bytes || 0;
   const audioMs = bytes / 32; // 16k mono pcm16: 32 bytes/ms
@@ -654,7 +654,7 @@ module.exports = function createVoiceVerify(opts) {
     const challenge_text = type === 'sentence' ? sentence : ('验证码 ' + code + '。');
     return {
       type, sentence: sentence || '', code: code || '', challenge_text,
-      expiresAt: Date.now() + SESSION_TTL_MS, chunks: [], chunkTimes: [], nextSeq: 0, bytes: 0,
+      expiresAt: Date.now() + SESSION_TTL_MS, chunkMap: new Map(), chunkTimes: [], nextSeq: 0, bytes: 0,
       mode: null, modeExplicit: false, submitted: false, status: 'pending', reason: null, result: null, asr: null,
     };
   }
@@ -822,7 +822,10 @@ module.exports = function createVoiceVerify(opts) {
       s.status = 'failed'; s.fail_reason = 'expired';
       return { status: 410, body: { ok: false, reason: 'expired' } };
     }
-    if (seq !== r.nextSeq) return { status: 409, body: { ok: false, error: 'bad_seq', expected: r.nextSeq } };
+    // 有限并发上传：允许乱序到达，按 seq 缓冲重组；拒绝越界/重复(seq 幂等忽略)
+    if (!Number.isInteger(seq) || seq < 0 || seq >= 512) {
+      return { status: 400, body: { ok: false, error: 'bad_seq' } };
+    }
     if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.length > MAX_CHUNK_BYTES) {
       return { status: 400, body: { ok: false, error: 'bad_chunk' } };
     }
@@ -831,12 +834,13 @@ module.exports = function createVoiceVerify(opts) {
       return { status: 400, body: { ok: false, error: 'recorder_not_allowed', message: '严格模式仅接受浏览器实时流式分片' } };
     }
     if (!r.modeExplicit) { r.mode = m; r.modeExplicit = true; }
+    if (r.chunkMap.has(seq)) return { status: 200, body: { ok: true, received: r.chunkMap.size, dup: true, round: rn } };
     if (r.bytes + buf.length > MAX_ROUND_BYTES) return { status: 413, body: { ok: false, error: 'round_too_long' } };
-    r.nextSeq++;
-    r.chunks.push(buf);
+    r.chunkMap.set(seq, buf);
     r.chunkTimes.push(Date.now());
     r.bytes += buf.length;
-    return { status: 200, body: { ok: true, received: r.nextSeq, round: rn } };
+    if (seq + 1 > r.nextSeq) r.nextSeq = seq + 1;
+    return { status: 200, body: { ok: true, received: r.chunkMap.size, round: rn } };
   }
 
   function failAttempt(s, r, reason, payload) {
@@ -885,15 +889,20 @@ module.exports = function createVoiceVerify(opts) {
     r.submitted = true;
 
     const v = getOrCreate(userId);
-    const pcmBuf = Buffer.concat(r.chunks);
+    // 按 seq 升序重组（并发乱序到达）；检测丢片，避免音频错位仍被当作完整通过
+    const seqs = Array.from(r.chunkMap.keys()).sort((a, b) => a - b);
+    const missingChunks = seqs.length ? (seqs[seqs.length - 1] + 1 - seqs.length) : 0;
+    const pcmBuf = Buffer.concat(seqs.map((k) => r.chunkMap.get(k)));
     const analysis = pcmBuf.length ? analyzePcm(pcmBuf) : emptyAnalysis(0);
     const stream = streamAnalysis(r, s.mode === 'strict' ? 'stream' : r.mode);
+    if (missingChunks > 0) { stream.flags.push('chunk_gap'); stream.risk = Math.min(1, stream.risk + 0.3); }
     // 反合成模型层需要原始音频：仅在配置了 SPOOF_PROVIDER=http 时暂存内存到最终判定（不落盘）
     if (spoofEnabled()) {
       s.spoofBuf = s.spoofBuf ? Buffer.concat([s.spoofBuf, pcmBuf]) : pcmBuf;
     }
     // 音频用后即清（仅内存）
-    r.chunks = [];
+    r.chunkMap = new Map();
+    r.chunkTimes = [];
     r.bytes = 0;
 
     const retriesLeft = Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0));
