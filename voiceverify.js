@@ -8,19 +8,23 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const asrCloud = require('./asr_cloud');
+const persist = require('./persist');
 
 // 第一轮 60s（读承诺句可稍长），第二轮 120s（验证码关，VPN/ASR 慢时留足时间）
 const ROUND1_TTL_MS = Number(process.env.VOICE_ROUND1_TTL_MS || 60000);
 const ROUND2_TTL_MS = Number(process.env.VOICE_ROUND2_TTL_MS || 120000);
 const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 5;
 const SAMPLE_RATE = 16000;
 const MAX_CHUNK_BYTES = 32 * 1024;
 const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
-// 性别门槛：男说话基频普遍 85~155Hz，年轻/音调偏高者可达 180Hz。
-// 原 F0_FAIL=120 只能拦极低男声，121~180Hz 男声全部漏过第一轮 —— 提到 165。
-const F0_FAIL = 165;        // <165Hz 判男声/异常 -> 未通过（计次）
-const F0_SUSPECT_MAX = 190; // 165~190Hz：音调高的男声与低音女声重叠区，一律人工复核
+// 性别门槛：男说话基频普遍 85~155Hz，年轻/音调偏高者可达 180Hz；
+// 成年女性基频多在 165~255Hz，但低音/轻声/手机麦采集可低至 150~170Hz。
+// 原 165/190 把大量低音女声误判为男声或卡在人工复核，放宽到 150/175：
+// <150 判男声（计次），150~190 重叠区转人工复核（不计次、不耗尽次数），≥190 自动放行。
+// 重叠区上限保持 190 是守住高音男声防线：实测降到 175 会让 185Hz 男声直接过第一轮。
+const F0_FAIL = 150;        // <150Hz 判男声/异常 -> 未通过（计次）
+const F0_SUSPECT_MAX = 190; // 150~190Hz：高音男声与低音女声重叠区，转人工复核
 const VTL_MALE = 17.5;      // 声道明显偏长（>17.5cm）作为加强信号；VTL 估计波动大，不单独做硬门槛
 // 中性关键词：保留 18+ 承诺原意，去掉「社区规则/隐私说明」等指向特定社区的词，避免公开录音泄露性取向
 const REQUIRED_WORDS = ['18周岁', '同意', '平台规则'];
@@ -649,6 +653,10 @@ module.exports = function createVoiceVerify(opts) {
   let sessionsLog = [];
   try { devices = JSON.parse(fs.readFileSync(deviceFile, 'utf8')) || {}; } catch { devices = {}; }
   try { const j = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')); if (Array.isArray(j)) sessionsLog = j; } catch { sessionsLog = []; }
+  // 云持久化：启动时从 Upstash 拉取会话明细（含失败原因/识别文本/F0），覆盖本地临时盘
+  persist.load('zhimo:sessions').then((j) => {
+    if (Array.isArray(j) && j.length) sessionsLog = j;
+  }).catch(() => {});
   function saveDevices() { try { fs.writeFileSync(deviceFile, JSON.stringify(devices)); } catch {} }
 
   function pickSentence() { return SENTENCES[Math.floor(Math.random() * SENTENCES.length)]; }
@@ -717,6 +725,7 @@ module.exports = function createVoiceVerify(opts) {
     if (idx >= 0) sessionsLog[idx] = summary; else sessionsLog.push(summary);
     if (sessionsLog.length > 200) sessionsLog = sessionsLog.slice(-200);
     try { fs.writeFileSync(sessionsFile, JSON.stringify(sessionsLog)); } catch {}
+    persist.save('zhimo:sessions', sessionsLog);
     return summary;
   }
 
