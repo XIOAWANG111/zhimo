@@ -76,6 +76,26 @@ async function postWhisper(url, apiKey, wav, model, extraFields) {
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 读快缓解：把送 ASR 的音频副本线性降速拉长（factor<1 表示拉长），让快读回到接近正常语速，
+// 显著提升 Whisper 对连读/同音粘连的识别率。仅作用于 ASR 副本，F0 性别校验用原始 PCM 不受影响。
+function slowdownPcm(pcm16, factor) {
+  const n = Math.floor(pcm16.length / 2);
+  if (!factor || factor >= 0.999 || n < 400) return pcm16;
+  const outN = Math.floor(n / factor);
+  const out = Buffer.alloc(outN * 2);
+  for (let i = 0; i < outN; i++) {
+    const p = i * factor;
+    const i0 = Math.floor(p);
+    const f = p - i0;
+    const a = pcm16.readInt16LE(i0 * 2);
+    const b = pcm16.readInt16LE(Math.min(i0 + 1, n - 1) * 2);
+    let v = Math.round(a + (b - a) * f);
+    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+    out.writeInt16LE(v, i * 2);
+  }
+  return out;
+}
+
 // 主模型默认用完整版 large-v3（中文/数字串识别明显优于蒸馏 turbo）；429 时切备用模型桶重试
 // 仅当显式设置 GROQ_ASR_MODEL 才覆盖默认
 async function groqWhisper(wav, extraFields) {
@@ -136,7 +156,10 @@ const DEFAULT_PROMPT = '以下是一段简体中文普通话朗读，内容为�
 
 async function recognize(pcm16, opts = {}) {
   const p = provider();
-  const wav = pcm16ToWav(pcm16, opts.sampleRate || 16000);
+  // 默认降速到 0.78x（拉长约 1.28 倍）缓解读快；ASR_SLOWDOWN=1 关闭
+  const factor = opts.slowdown !== undefined ? opts.slowdown
+    : (process.env.ASR_SLOWDOWN === '1' ? 1 : Number(process.env.ASR_SLOWDOWN || 0.78));
+  const wav = pcm16ToWav(slowdownPcm(pcm16, factor), opts.sampleRate || 16000);
   const cfReady = !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
   const extraFields = { prompt: opts.prompt || DEFAULT_PROMPT };
   let text = '';
