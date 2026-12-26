@@ -126,13 +126,23 @@ async function azureStt() {
 async function recognize(pcm16, opts = {}) {
   const p = provider();
   const wav = pcm16ToWav(pcm16, opts.sampleRate || 16000);
+  const cfReady = !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
   let text = '';
-  if (p === 'groq') text = await groqWhisper(wav);
-  else if (p === 'openai') text = await openaiWhisper(wav);
+  let used = p;
+  if (p === 'groq') {
+    try {
+      text = await groqWhisper(wav); // 内部已含 turbo↔large-v3 的 429 互切
+    } catch (e) {
+      // Groq 全桶限流/不可用时，自动切 Cloudflare Whisper 兜底（额度更大、独立配额）
+      if (!cfReady) throw e;
+      text = await cfWhisper(wav);
+      used = 'cloudflare(fallback)';
+    }
+  } else if (p === 'openai') text = await openaiWhisper(wav);
   else if (p === 'cloudflare') text = await cfWhisper(wav);
   else if (p === 'azure') text = await azureStt(wav);
   else throw Object.assign(new Error('unknown ASR cloud provider: ' + p), { code: 'asr_unavailable' });
-  return { text, confidence: null };
+  return { text, confidence: null, provider: used };
 }
 
 module.exports = { recognize, configured, provider, pcm16ToWav };

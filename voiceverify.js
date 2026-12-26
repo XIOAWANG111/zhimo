@@ -721,7 +721,8 @@ module.exports = function createVoiceVerify(opts) {
       // 第一轮：只校验承诺句内容（不含随机码）
       const sim = similarity(asrNorm, targetNorm);
       const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
-      const textOk = sim >= 0.75 && hits >= 2; // 3 个中性关键词命中≥2 + 整句相似度兜底
+      // 3 个中性关键词命中≥2；或相似度≥0.78 且命中≥1（兼容 Cloudflare 兜底时繁体/同音字误差）
+      const textOk = sim >= 0.75 && (hits >= 2 || (hits >= 1 && sim >= 0.78));
       let reason = null;
       if (!textOk) reason = 'text_mismatch';
       return { similarity: +sim.toFixed(3), codeOk: true, textOk, requiredHits: hits, reason };
