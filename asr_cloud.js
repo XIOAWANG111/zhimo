@@ -69,9 +69,27 @@ async function postWhisper(url, apiKey, wav, model, extraFields) {
   return text.trim();
 }
 
+const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 主模型 429 限流时自动切到备用模型桶重试（turbo 与 large-v3 配额桶独立）
 async function groqWhisper(wav) {
-  const model = process.env.GROQ_ASR_MODEL || 'whisper-large-v3';
-  return postWhisper('https://api.groq.com/openai/v1/audio/transcriptions', process.env.GROQ_API_KEY, wav, model);
+  const primary = process.env.GROQ_ASR_MODEL || 'whisper-large-v3-turbo';
+  const backup = primary === 'whisper-large-v3-turbo' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
+  const candidates = [primary, backup];
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await postWhisper(GROQ_URL, process.env.GROQ_API_KEY, wav, candidates[i]);
+    } catch (e) {
+      lastErr = e;
+      const isRateLimit = /429|rate limit/i.test(e.message || '');
+      if (!isRateLimit || i === candidates.length - 1) throw e;
+      // 短暂退避后切备用模型桶，避免瞬时连打；总耗时仍远低于 submit 超时
+      await sleep(300);
+    }
+  }
+  throw lastErr;
 }
 async function openaiWhisper(wav) {
   const model = process.env.OPENAI_ASR_MODEL || 'whisper-1';
