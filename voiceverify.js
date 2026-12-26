@@ -9,7 +9,10 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const asrCloud = require('./asr_cloud');
 
-const SESSION_TTL_MS = Number(process.env.VOICE_SESSION_TTL_MS || 30000);
+// 第一轮 60s（读承诺句可稍长），第二轮 120s（验证码关，VPN/ASR 慢时留足时间）
+const ROUND1_TTL_MS = Number(process.env.VOICE_ROUND1_TTL_MS || 60000);
+const ROUND2_TTL_MS = Number(process.env.VOICE_ROUND2_TTL_MS || 120000);
+const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
 const MAX_ATTEMPTS = 3;
 const SAMPLE_RATE = 16000;
 const MAX_CHUNK_BYTES = 32 * 1024;
@@ -70,15 +73,19 @@ function spoofEnabled() {
 }
 
 // ---------- 文本工具 ----------
-// 常见繁体→简体映射（Groq/Whisper 偶发输出繁体，避免关键词/相似度误判）
+// 常见繁体→简体映射（Groq/Cloudflare Whisper 常输出繁体，避免关键词/相似度误判）
 const TC_MAP = {
   '歲':'岁','滿':'满','則':'则','驗':'验','證':'证','碼':'码','語':'语','聲':'声','認':'认','確':'确',
   '開':'开','現':'现','說':'说','讀':'读','隱':'隐','規':'规','護':'护','條':'条','約':'约','範':'范',
   '號':'号','時':'时','間':'间','後':'后','來':'来','個':'个','麼':'么','這':'这','還':'还','進':'进',
   '過':'过','體':'体','實':'实','從':'从','對':'对','會':'会','為':'为','與':'与','於':'于','點':'点',
-  '數':'数','單':'单','沒':'没','麼':'么','讓':'让','該':'该','應':'应','無':'无','請':'请','經':'经',
+  '數':'数','單':'单','沒':'没','讓':'让','該':'该','應':'应','無':'无','請':'请','經':'经',
   '連':'连','錄':'录','參':'参','帶':'带','幫':'帮','並':'并','關':'关','係':'系','選':'选','擇':'择',
   '聯':'联','車':'车','風':'风','電':'电','頭':'头','寫':'写','見':'见','覺':'觉',
+  // 补充常见繁体字（Cloudflare/Whisper 输出繁体时统一转简）
+  '週':'周','買':'买','賣':'卖','準':'准','備':'备','許':'许','諾':'诺','稱':'称','謂':'谓',
+  '變':'变','換':'换','總':'总','計':'计','務':'务','韻':'韵','調':'调','節':'节','環':'环',
+  '資':'资','訊':'讯','網':'网','頁':'页','檔':'档','權':'权','責':'责','任':'任','義':'义','壇':'坛','區':'区',
 };
 function toSimplified(s) {
   return String(s || '').replace(/[\u4e00-\u9fff]/g, (c) => TC_MAP[c] || c);
@@ -111,21 +118,28 @@ function similarity(a, b) {
   if (!m || !n) return 0;
   return 1 - levenshtein(a, b) / Math.max(m, n);
 }
-// 随机码匹配：容忍轻微识别误差（ASR 偶发漏/错 1 位数字或插入语气词）
-function codeMatches(asrNorm, code) {
-  if (!code) return false;
-  if (asrNorm.includes(code)) return true;
-  // 取最后一个“码”字之后的数字串（ASR 可能把“验证码”识别成“按证码/办证码”等，但仍含“码”）
+// 提取识别文本中「码」之后的纯数字串（无「码」标记时取全文数字串）
+function extractCodeDigits(asrNorm) {
   let seg = asrNorm;
   const idx = Math.max(seg.lastIndexOf('验证码'), seg.lastIndexOf('证码'), seg.lastIndexOf('码'));
   if (idx >= 0) seg = seg.slice(idx + 1);
   let d = seg.replace(/[^0-9]/g, '');
   if (!d) d = asrNorm.replace(/[^0-9]/g, '');
+  return d;
+}
+// 随机码严格匹配：码后纯数字串必须与验证码完全一致，不多不少，避免同音字/错 1 位歧义（第二轮使用）
+function codeMatches(asrNorm, code) {
+  if (!code || !/^\d+$/.test(code)) return false;
+  const d = extractCodeDigits(asrNorm);
+  return d === code;
+}
+// 宽松匹配（仅兼容旧联调，不用于正式判定）
+function codeMatchesLoose(asrNorm, code) {
+  if (!code) return false;
+  if (asrNorm.includes(code)) return true;
+  const d = extractCodeDigits(asrNorm);
   if (!d) return false;
-  if (d.includes(code)) return true;
-  // 轻微误差：长度差 <=1 且编辑距离 <=1
-  if (Math.abs(d.length - code.length) <= 1 && levenshtein(d, code) <= 1) return true;
-  return false;
+  return d.includes(code) || (Math.abs(d.length - code.length) <= 1 && levenshtein(d, code) <= 1);
 }
 
 // ---------- 服务端 F0（简化 YIN） ----------
@@ -649,14 +663,23 @@ module.exports = function createVoiceVerify(opts) {
     }
   }
 
-  function makeRound(type, sentence, code) {
+  function makeRound(type, sentence, code, ttlMs) {
     // 第一轮只读承诺句（不含随机码）；第二轮只读随机码
     const challenge_text = type === 'sentence' ? sentence : ('验证码 ' + code + '。');
     return {
       type, sentence: sentence || '', code: code || '', challenge_text,
-      expiresAt: Date.now() + SESSION_TTL_MS, chunkMap: new Map(), chunkTimes: [], nextSeq: 0, bytes: 0,
+      ttlMs: ttlMs || ROUND1_TTL_MS,
+      expiresAt: Date.now() + (ttlMs || ROUND1_TTL_MS), chunkMap: new Map(), chunkTimes: [], nextSeq: 0, bytes: 0,
       mode: null, modeExplicit: false, submitted: false, status: 'pending', reason: null, result: null, asr: null,
     };
+  }
+  // 仅重置当前轮的分片/判定状态，保留验证码与 sessionId（供第二轮原地重录）
+  function resetRound(r, ttlMs) {
+    r.chunkMap = new Map(); r.chunkTimes = []; r.nextSeq = 0; r.bytes = 0;
+    r.mode = null; r.modeExplicit = false; r.submitted = false;
+    r.status = 'pending'; r.reason = null; r.result = null; r.asr = null;
+    r.ttlMs = ttlMs || r.ttlMs || ROUND2_TTL_MS;
+    r.expiresAt = Date.now() + r.ttlMs;
   }
 
   function sessionSummary(s) {
@@ -775,10 +798,12 @@ module.exports = function createVoiceVerify(opts) {
     const sentence = pickSentence();
     const id = 'vs_' + crypto.randomBytes(8).toString('hex');
     const fp = body && typeof body.deviceFp === 'string' ? body.deviceFp.slice(0, 64) : '';
-    const r1 = makeRound('sentence', sentence, ''); // 第一轮只读承诺句，不含随机码
+    const r1 = makeRound('sentence', sentence, '', ROUND1_TTL_MS); // 第一轮只读承诺句，不含随机码
     const session = {
       id, user_id: userId, status: 'pending', round: 1, mode,
       rounds: { 1: r1, 2: null },
+      // 幂等表：key = `${round}:${attemptId}` -> { status, body }；晚到/重复提交直接返回缓存，避免状态回退
+      idempotency: new Map(),
       device: {
         fp, virtualMic: !!(body && body.virtualMic),
         micLabel: body && typeof body.micLabel === 'string' ? body.micLabel.slice(0, 120) : '',
@@ -802,7 +827,7 @@ module.exports = function createVoiceVerify(opts) {
       body: {
         ok: true, sessionId: id, mode, round: 1, roundType: 'sentence',
         sentence, challengeText: r1.challenge_text,
-        expiresAt: r1.expiresAt, ttlMs: SESSION_TTL_MS,
+        expiresAt: r1.expiresAt, ttlMs: ROUND1_TTL_MS,
         retriesLeft: Math.max(0, MAX_ATTEMPTS - attempts),
       },
     };
@@ -819,9 +844,9 @@ module.exports = function createVoiceVerify(opts) {
     if (!r) return { status: 409, body: { ok: false, error: 'no_round', expected: s.round } };
     if (r.submitted || r.status !== 'pending') return { status: 409, body: { ok: false, error: 'round_closed', reason: r.status } };
     if (Date.now() > r.expiresAt) {
+      // 只标记本轮过期，不销毁 session：前端可刷新 TTL 并原地重录当前轮（尤其第二轮不跳回承诺句）
       r.status = 'expired';
-      s.status = 'failed'; s.fail_reason = 'expired';
-      return { status: 410, body: { ok: false, reason: 'expired' } };
+      return { status: 410, body: { ok: false, reason: 'expired', round: rn } };
     }
     // 有限并发上传：允许乱序到达，按 seq 缓冲重组；拒绝越界/重复(seq 幂等忽略)
     if (!Number.isInteger(seq) || seq < 0 || seq >= 512) {
@@ -862,20 +887,65 @@ module.exports = function createVoiceVerify(opts) {
     };
   }
 
+  // 第二轮失败但保留验证码、原地重录（不跳回承诺句，不销毁 session）
+  function retryRound2(s, r, reason, counted, extra) {
+    const v = getOrCreate(s.user_id);
+    if (counted) v.voiceAttempts = Number(v.voiceAttempts || 0) + 1;
+    const retriesLeft = Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0));
+    const out = { status: 200, body: {
+      ok: false, status: retriesLeft <= 0 && counted ? 'retry_exhausted' : 'retry_code',
+      reason, counted: !!counted, retriesLeft,
+      round: 2, roundType: 'repeat_code',
+      challengeCode: r.code, codeDigits: r.code.length,
+      expiresAt: r.expiresAt, ttlMs: r.ttlMs,
+      ...(extra || {}),
+    } };
+    if (retriesLeft <= 0 && counted) {
+      r.status = 'failed'; r.reason = reason;
+      s.status = 'failed'; s.fail_reason = 'retry_exhausted';
+      logSession(s); saveState();
+    }
+    return out;
+  }
+
   async function submit(userId, sid, meta) {
     const s = sessions.get(sid);
     if (!s) return { status: 404, body: { ok: false, reason: 'no_session' } };
     if (s.user_id !== userId) return { status: 403, body: { ok: false, reason: 'forbidden' } };
+    const roundNo = Number(meta && meta.round) === 2 ? 2 : 1;
+    const attemptId = (meta && typeof meta.attemptId === 'string') ? meta.attemptId.slice(0, 64) : '';
+    // 幂等：同一 session + round + attemptId 的重复/晚到请求一律返回首次结果，杜绝状态回退
+    if (attemptId) {
+      const key = roundNo + ':' + attemptId;
+      if (s.idempotency.has(key)) return await s.idempotency.get(key);
+      const p = doSubmit(userId, sid, meta, s, roundNo);
+      s.idempotency.set(key, p);
+      // 幂等表限量，防无限增长
+      if (s.idempotency.size > 40) {
+        const first = s.idempotency.keys().next().value;
+        s.idempotency.delete(first);
+      }
+      return await p;
+    }
+    return await doSubmit(userId, sid, meta, s, roundNo);
+  }
+
+  async function doSubmit(userId, sid, meta, s, roundNo) {
     if (s.status === 'pending_review' || s.status === 'passed' || s.status === 'failed') {
       return { status: 409, body: { ok: false, reason: 'consumed', status: s.status } };
     }
-    const roundNo = Number(meta && meta.round) === 2 ? 2 : 1;
     if (roundNo !== s.round) return { status: 409, body: { ok: false, reason: 'round_mismatch', expected: s.round } };
     const r = s.rounds[roundNo];
     if (!r) return { status: 409, body: { ok: false, reason: 'no_round', expected: s.round } };
     if (r.submitted) return { status: 409, body: { ok: false, reason: 'consumed', status: r.status } };
+    // 过期：第二轮只原地重录验证码（刷新有效期、保留码），第一轮才回承诺句重头
     if (Date.now() > r.expiresAt) {
       r.status = 'expired';
+      if (roundNo === 2) {
+        resetRound(r, ROUND2_TTL_MS);
+        s.expires_at = r.expiresAt;
+        return retryRound2(s, r, 'expired', false);
+      }
       s.status = 'failed'; s.fail_reason = 'expired';
       logSession(s);
       return { status: 410, body: { ok: false, reason: 'expired' } };
@@ -911,6 +981,10 @@ module.exports = function createVoiceVerify(opts) {
     const tooShort = analysis.durationSec < 1.5;
     if (noSpeech || tooShort) {
       const reason = noSpeech ? 'no_speech' : 'too_short';
+      if (roundNo === 2) {
+        resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
+        return retryRound2(s, r, reason, false);
+      }
       r.status = 'failed'; r.reason = reason;
       s.status = 'failed'; s.fail_reason = reason;
       logSession(s);
@@ -922,6 +996,11 @@ module.exports = function createVoiceVerify(opts) {
     try {
       asr = await callAsr(pcmBuf, r, analysis);
     } catch (e) {
+      // ASR 异常（429/超时/网络）一律不计次数；第二轮原地重录验证码
+      if (roundNo === 2) {
+        resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
+        return retryRound2(s, r, 'asr_timeout', false, { asrError: String((e && e.message) || e).slice(0, 200) });
+      }
       r.status = 'failed'; r.reason = 'asr_timeout';
       s.status = 'failed'; s.fail_reason = 'asr_timeout';
       logSession(s);
@@ -932,20 +1011,29 @@ module.exports = function createVoiceVerify(opts) {
     const result = buildResult(r, asr, analysis, stream, content);
     r.result = result;
 
-    // 内容未通过：计次失败
+    // 内容未通过：仅明确内容不匹配才计次；第二轮原地重录验证码（不回承诺句）
     if (content.reason) {
+      if (roundNo === 2) {
+        const counted = content.reason === 'code_mismatch'; // 明确读错验证码才计次；其余不计
+        resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
+        return retryRound2(s, r, content.reason, counted, publicDetail(result));
+      }
       return failAttempt(s, r, content.reason, publicDetail(result));
     }
     // 基频硬失败（明显男声/异常）
     if (analysis.f0Median > 0 && analysis.f0Median < F0_FAIL) {
+      if (roundNo === 2) {
+        resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
+        return retryRound2(s, r, 'pitch_low', false, publicDetail(result));
+      }
       return failAttempt(s, r, 'pitch_low', publicDetail(result));
     }
 
     if (roundNo === 1 && s.mode === 'strict') {
-      // 进入第二轮：慢速逐位复读新的随机码（一次性、30s 过期）
+      // 进入第二轮：快速读出新随机码（120s 有效期，开始/重试时可刷新）
       r.status = 'round1_passed'; r.reason = null;
       const code2 = randomCode();
-      const r2 = makeRound('repeat_code', '', code2);
+      const r2 = makeRound('repeat_code', '', code2, ROUND2_TTL_MS);
       s.rounds[2] = r2;
       s.round = 2;
       s.expires_at = r2.expiresAt;
@@ -955,7 +1043,7 @@ module.exports = function createVoiceVerify(opts) {
         body: {
           ok: true, status: 'round1_passed', round: 2, roundType: 'repeat_code',
           challengeCode: code2, codeDigits: code2.length, challengeText: r2.challenge_text,
-          expiresAt: r2.expiresAt, ttlMs: SESSION_TTL_MS,
+          expiresAt: r2.expiresAt, ttlMs: ROUND2_TTL_MS,
           pitchMedian: result.pitchMedian, similarity: result.similarity,
         },
       };
@@ -1088,6 +1176,38 @@ module.exports = function createVoiceVerify(opts) {
     };
   }
 
+  // 刷新当前轮有效期（第二轮开始/重试时调用）；reset=true 时清空本轮已上传分片以便原地重录
+  function refresh(userId, sid, meta) {
+    const s = sessions.get(sid);
+    if (!s) return { status: 404, body: { ok: false, reason: 'no_session' } };
+    if (s.user_id !== userId) return { status: 403, body: { ok: false, reason: 'forbidden' } };
+    if (s.status === 'passed' || s.status === 'pending_review' || s.status === 'failed') {
+      return { status: 409, body: { ok: false, reason: 'consumed', status: s.status } };
+    }
+    const roundNo = Number(meta && meta.round) === 2 ? 2 : 1;
+    if (roundNo !== s.round) return { status: 409, body: { ok: false, reason: 'round_mismatch', expected: s.round } };
+    const r = s.rounds[roundNo];
+    if (!r) return { status: 409, body: { ok: false, reason: 'no_round' } };
+    const ttlMs = roundNo === 2 ? ROUND2_TTL_MS : ROUND1_TTL_MS;
+    // 本轮已过期或被上一轮重试置为非 pending 时，允许恢复本轮（保持验证码不变）
+    if (meta && meta.reset) {
+      resetRound(r, ttlMs);
+      s.status = 'pending'; s.fail_reason = null;
+    } else {
+      r.expiresAt = Date.now() + ttlMs;
+      r.ttlMs = ttlMs;
+      if (r.status === 'expired') r.status = 'pending';
+      s.status = 'pending';
+    }
+    s.expires_at = r.expiresAt;
+    return { status: 200, body: {
+      ok: true, round: roundNo, roundType: r.type,
+      challengeCode: r.code, codeDigits: r.code.length,
+      expiresAt: r.expiresAt, ttlMs,
+      retriesLeft: Math.max(0, MAX_ATTEMPTS - Number(getOrCreate(userId).voiceAttempts || 0)),
+    } };
+  }
+
   function status(userId) {
     const v = verifications[userId] || {};
     const verified = !!(v.voice && (v.voice_verified_at || v.voiceAt));
@@ -1109,7 +1229,7 @@ module.exports = function createVoiceVerify(opts) {
   }
 
   return {
-    init, addChunk, submit, status, sessions,
-    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, formantFrame, yinF0Frame, SENTENCES },
+    init, addChunk, submit, refresh, status, sessions,
+    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, codeMatchesLoose, extractCodeDigits, formantFrame, yinF0Frame, SENTENCES, ROUND1_TTL_MS, ROUND2_TTL_MS },
   };
 };

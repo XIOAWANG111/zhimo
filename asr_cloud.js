@@ -95,17 +95,20 @@ async function openaiWhisper(wav) {
   const model = process.env.OPENAI_ASR_MODEL || 'whisper-1';
   return postWhisper('https://api.openai.com/v1/audio/transcriptions', process.env.OPENAI_API_KEY, wav, model);
 }
-// Cloudflare Workers AI（@cf/openai/whisper）：先上传二进制再跑推理
+// Cloudflare Workers AI（@cf/openai/whisper）：multipart 上传并指定中文，减少语种误判
 async function cfWhisper(wav) {
   const accountId = process.env.CF_ACCOUNT_ID;
   const token = process.env.CF_API_TOKEN;
   const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/openai/whisper`;
+  const fd = new FormData();
+  fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
+  fd.append('language', 'zh');
   let resp;
   try {
     resp = await fetch(base, {
       method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'audio/wav' },
-      body: wav,
+      headers: { 'Authorization': 'Bearer ' + token },
+      body: fd,
       signal: AbortSignal.timeout(20000),
     });
   } catch (e) {

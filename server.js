@@ -258,8 +258,17 @@ app.post('/api/verification/voice/submit', anonMiddleware, async (req, res) => {
   const body = req.body || {};
   const out = await voiceVerify.submit(req.anonId, String(body.sessionId || ''), {
     round: Number(body.round) || 1,
+    attemptId: body.attemptId,
     fp: body.deviceFp, ua: req.headers['user-agent'] || '',
     virtualMic: body.virtualMic, micLabel: body.micLabel,
+  });
+  res.status(out.status).json(out.body);
+});
+app.post('/api/verification/voice/refresh', anonMiddleware, (req, res) => {
+  const body = req.body || {};
+  const out = voiceVerify.refresh(req.anonId, String(body.sessionId || ''), {
+    round: Number(body.round) || 1,
+    reset: Boolean(body.reset),
   });
   res.status(out.status).json(out.body);
 });

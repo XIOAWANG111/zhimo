@@ -4,7 +4,13 @@ const $ = (id) => document.getElementById(id);
 let voicePassed = false;
 let voiceSession = null; // { sessionId, mode:'strict'|'fallback', round, roundType, expiresAt, sentence, challengeCode }
 let voiceV2Busy = false;
+let voiceVerifyStarting = false; // 防重复点击：refresh/init 异步期间锁定开始按钮
 let voiceMicLabel = '';
+let voiceAttemptId = ''; // 每次录音尝试唯一 ID：配合 sessionId+round 做幂等，忽略晚到/重复响应
+function newVoiceAttemptId() {
+  try { return (crypto.randomUUID ? crypto.randomUUID() : '') || ('a' + Date.now() + '-' + Math.random().toString(36).slice(2)); }
+  catch { return 'a' + Date.now() + '-' + Math.random().toString(36).slice(2); }
+}
 
 const VOICE_V2_MAX_MS = 15000;
 const VOICE_V2_TARGET_RATE = 16000;
@@ -14,7 +20,7 @@ const VOICE_REASON_TEXT = {
   no_speech: '没有检测到有效声音，请检查麦克风后重试（本次不计次数）。',
   too_short: '说话时间太短，请完整读出整句（本次不计次数）。',
   text_mismatch: '识别内容与验证句不一致，请完整读出上方句子（按提示朗读）。',
-  code_mismatch: '随机验证码未读对，将重头开始验证（重新读承诺句）。',
+  code_mismatch: '随机验证码未读对，请再读一次下方验证码（不需要重读承诺句）。',
   low_confidence: '识别置信度较低，请在安静环境下重录。',
   pitch_low: '音高未通过（疑似男声或发声异常），未通过。',
   pitch_borderline: '音高处于边界（可能为低音女声），已转人工复核。',
@@ -45,8 +51,8 @@ const VOICE_REASON_TEXT = {
   fallback_review: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
   fallback_mode: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
   risk_signal: '检测到风险信号，已转人工复核。',
-  asr_timeout: '语音识别服务暂时不可用，请重试（本次不计次数）。',
-  expired: '验证已超时，已刷新验证内容，请重新开始。',
+  asr_timeout: '语音识别服务暂时不可用，请再读一次下方验证码（本次不计次数）。',
+  expired: '验证已超时，已刷新有效期，请重新朗读当前内容（本次不计次数）。',
   retry_exhausted: '验证次数已用完，请使用邀请码 / 好友担保，或联系人工审核。',
 };
 
@@ -232,15 +238,39 @@ function resetVoiceStartBtn() {
   $('voiceStart').textContent = (s && s.roundType === 'repeat_code') ? '开始读验证码' : '开始朗读';
 }
 
+// 刷新当前轮有效期（第二轮开始/重试时），返回是否成功；成功后不改动验证码
+async function refreshVoiceRound(reset) {
+  if (!voiceSession) return false;
+  try {
+    const r = await fetch('/api/verification/voice/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: voiceSession.sessionId, round: voiceSession.round, reset: !!reset }),
+    });
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) return false;
+    voiceSession.expiresAt = d.expiresAt || voiceSession.expiresAt;
+    if (d.challengeCode) voiceSession.challengeCode = d.challengeCode;
+    return true;
+  } catch { return false; }
+}
+
 function voiceFinishError(msg) {
   voiceV2Busy = false;
-  voiceSession = null;
+  // 第二轮出错不清空会话、不隐藏验证码：保留验证码原地重录
+  if (!(voiceSession && voiceSession.round === 2)) voiceSession = null;
   $('voiceStatus').textContent = msg;
   resetVoiceStartBtn();
 }
 
 async function startVoiceV2() {
-  if (voiceV2Busy) return;
+  if (voiceV2Busy || voiceVerifyStarting) return;
+  voiceVerifyStarting = true;
+  try { await startVoiceV2Inner(); }
+  finally { voiceVerifyStarting = false; }
+}
+
+async function startVoiceV2Inner() {
   const cap = voiceCapabilities();
   if (!cap.hasGum) {
     $('voiceStatus').textContent = (window.isSecureContext === false)
@@ -249,8 +279,15 @@ async function startVoiceV2() {
     $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
     return;
   }
-  // 当前轮 30s 过期：快过期或没有会话时重新获取
-  if (!voiceSession || Date.now() > (voiceSession.expiresAt || 0) - 2500) {
+  // 第二轮：保留验证码，只刷新有效期（并重置本轮分片）；第一轮：无会话或快过期才重新获取
+  if (voiceSession && voiceSession.round === 2) {
+    const refreshed = await refreshVoiceRound(true);
+    if (!refreshed) {
+      // 会话已彻底失效（如服务器重启）才回第一轮
+      const ok = await initVoiceSessionV2();
+      if (!ok) return;
+    }
+  } else if (!voiceSession || Date.now() > (voiceSession.expiresAt || 0) - 2500) {
     const ok = await initVoiceSessionV2();
     if (!ok) return;
   }
@@ -264,6 +301,7 @@ async function startVoiceV2() {
     return;
   }
   voiceV2Busy = true;
+  voiceAttemptId = newVoiceAttemptId(); // 本轮录音的唯一幂等 ID
   $('voiceStart').disabled = true;
   $('voiceResult').innerHTML = '';
   let stream = null;
@@ -282,7 +320,7 @@ async function startVoiceV2() {
     else await recordRecorderV2(stream, s.round);
   } catch (e) {
     voiceV2Busy = false;
-    voiceSession = null;
+    if (!(voiceSession && voiceSession.round === 2)) voiceSession = null;
     stopTracks(stream);
     $('voiceStatus').textContent = '录音过程出错，请重试或换系统浏览器。';
     resetVoiceStartBtn();
@@ -291,29 +329,40 @@ async function startVoiceV2() {
 
 async function finalizeVoiceV2(round) {
   $('voiceStatus').textContent = '正在识别与判定…';
+  const myAttempt = voiceAttemptId;
+  const mySid = voiceSession && voiceSession.sessionId;
   try {
     const r = await fetch('/api/verification/voice/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        sessionId: voiceSession && voiceSession.sessionId,
+        sessionId: mySid,
         round: round || 1,
+        attemptId: myAttempt,
         deviceFp: deviceFingerprint(),
         virtualMic: (await detectVirtualMic()) || isVirtualMicLabel(voiceMicLabel),
         micLabel: voiceMicLabel,
       }),
     });
     const d = await r.json().catch(() => null);
+    // 忽略晚到/过期响应：attemptId 或 sessionId 与当前不符则丢弃，杜绝状态回退
+    if (myAttempt !== voiceAttemptId || (mySid && voiceSession && mySid !== voiceSession.sessionId)) return;
     handleVoiceV2Result(d, round || 1);
   } catch {
+    if (myAttempt !== voiceAttemptId) return;
     voiceFinishError('网络异常，请稍后重试。');
   }
 }
 
 function handleVoiceV2Result(d, round) {
   voiceV2Busy = false;
-  if (!d) { $('voiceStatus').textContent = '判定服务异常，请重试。'; voiceSession = null; resetVoiceStartBtn(); return; }
-  // 第一轮通过 -> 进入第二轮（慢速逐位读新随机码），不是最终通过
+  if (!d) {
+    $('voiceStatus').textContent = '判定服务异常，请重试。';
+    if (!(voiceSession && voiceSession.round === 2)) voiceSession = null;
+    resetVoiceStartBtn();
+    return;
+  }
+  // 第一轮通过 -> 进入第二轮（快速读新随机码），不是最终通过
   if (d.status === 'round1_passed' && d.round === 2) {
     if (voiceSession) {
       voiceSession.round = 2;
@@ -337,11 +386,36 @@ function handleVoiceV2Result(d, round) {
     return;
   }
   const reason = d.reason || d.error || 'failed';
-  if (reason === 'expired') {
-    $('voiceResult').innerHTML = '<div class="bad">' + VOICE_REASON_TEXT.expired + '</div>';
-    initVoiceSessionV2();
+  const left = typeof d.retriesLeft === 'number' ? d.retriesLeft : null;
+  const counted = d.counted !== false;
+
+  // 第二轮重试（过期/超时/429/网络/内容不匹配）：一律保留验证码显示，只重录验证码，绝不跳回承诺句
+  if (d.status === 'retry_code' || (round === 2 && voiceSession && voiceSession.round === 2)) {
+    if (d.status === 'retry_exhausted' || left === 0) {
+      voiceSession = null;
+      $('challengeHint').classList.add('hidden');
+      $('voiceResult').innerHTML = '<div class="bad">' + VOICE_REASON_TEXT.retry_exhausted + '</div>';
+      $('voiceStatus').textContent = '验证次数已用完，请使用邀请码 / 好友担保或人工审核。';
+      $('voiceStart').hidden = true;
+      $('voiceRetry').hidden = true;
+      $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
+      return;
+    }
+    // 刷新验证码有效期与内容（服务端已刷新，同步到前端）
+    if (voiceSession) {
+      voiceSession.expiresAt = d.expiresAt || voiceSession.expiresAt;
+      if (d.challengeCode) voiceSession.challengeCode = d.challengeCode;
+    }
+    $('challengeHint').classList.remove('hidden'); // 明确保留验证码显示
+    $('voiceResult').innerHTML = '<div class="' + (counted ? 'bad' : 'warn') + '">' + (VOICE_REASON_TEXT[reason] || '请重新读取验证码。') + '</div>'
+      + (d.asrText ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
+      + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
+    $('voiceStatus').textContent = '请再读一次下方验证码（无需重读承诺句），读完停顿一下自动判定。';
+    $('voiceRetry').hidden = false;
+    resetVoiceStartBtn();
     return;
   }
+
   if (d.status === 'pending_review') {
     voiceSession = null;
     $('voiceResult').innerHTML = '<div class="warn">已转人工复核</div>'
@@ -351,15 +425,13 @@ function handleVoiceV2Result(d, round) {
     resetVoiceStartBtn();
     return;
   }
+  // 仅第一轮明确失败才清空会话、回到承诺句
   voiceSession = null;
-  $('challengeHint').classList.add('hidden'); // 未通过：隐藏当前码，重头开始（重新读承诺句）
-  const left = typeof d.retriesLeft === 'number' ? d.retriesLeft : null;
-  const counted = d.counted !== false;
+  $('challengeHint').classList.add('hidden');
   $('voiceResult').innerHTML = '<div class="bad">' + (VOICE_REASON_TEXT[reason] || '未通过，请重试。') + '</div>'
     + (d.asrText ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
     + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
-  $('voiceStatus').textContent = left === 0 ? '验证次数已用完，请使用邀请码 / 好友担保或人工审核。'
-    : (reason === 'code_mismatch' ? '验证码未读对，将从第一步（读承诺句）重头开始，请点击「开始朗读」。' : '未通过，可重新录制。');
+  $('voiceStatus').textContent = left === 0 ? '验证次数已用完，请使用邀请码 / 好友担保或人工审核。' : '未通过，可重新录制。';
   $('voiceRetry').hidden = false;
   resetVoiceStartBtn();
   if (left === 0) {
@@ -635,7 +707,15 @@ async function recordRecorderV2(stream, round) {
 }
 
 $('voiceStart').onclick = startVoiceV2;
-$('voiceRetry').onclick = () => { if (!voiceV2Busy) initVoiceSessionV2(true); };
+$('voiceRetry').onclick = () => {
+  if (voiceV2Busy || voiceVerifyStarting) return;
+  // 第二轮重试：只重录验证码、刷新有效期，不回承诺句；第一轮才从头重新获取
+  if (voiceSession && voiceSession.round === 2) {
+    startVoiceV2();
+  } else {
+    initVoiceSessionV2(true);
+  }
+};
 
 // ==================== 流程编排 ====================
 function showStep(id) {
@@ -1551,6 +1631,12 @@ window.addEventListener('beforeunload', () => { if (socket) socket.disconnect();
 // 手机切后台会冻结定时器导致连接假死；切回前台时主动唤醒重连并刷新聊天视口状态。
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
+  // 验证门：切后台回来时若处于第二轮，刷新有效期并保留验证码（不因后台冻结导致过期跳回承诺句）
+  if (voiceSession && voiceSession.round === 2 && !voiceV2Busy && !voicePassed) {
+    refreshVoiceRound(false).then((ok) => {
+      if (ok && $('challengeHint')) $('challengeHint').classList.remove('hidden');
+    });
+  }
   if (socket && !socket.connected && (queued || matched || groupMode)) socket.connect();
   else if (socket && socket.connected && matched && session) {
     // 连接看似还在但后台可能已僵死，主动确认一次房间是否仍有效
