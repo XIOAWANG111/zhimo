@@ -637,6 +637,8 @@ async function callAsr(pcmBuf, round, analysis) {
       return { text: txt, confidence: 0.92 };
     }
     if (mode === 'wrong_text') return { text: '今天天气真不错我们出去玩吧', confidence: 0.92 };
+    // 模拟 Whisper 对静音/噪声的英文幻觉输出（联调幻觉守卫用）
+    if (mode === 'halluc') return { text: 'Femba, orison.', confidence: 0.92 };
     return { text: round.challenge_text, confidence: 0.92 };
   }
   // 云端 provider 尚未配置（阿里/OpenAI 等上线前接入）
@@ -1033,6 +1035,25 @@ module.exports = function createVoiceVerify(opts) {
       return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft, asrError: String((e && e.message) || e).slice(0, 200) } };
     }
     r.asr = asr;
+    // ASR 幻觉守卫：静音/噪声录音会被 Whisper 转成英文乱码（如 "Femba, orison."）或「谢谢观看」类
+    // 模板废话——不能当成读错码/读错句计次。无有效语音特征 -> no_speech，不计次、不回显乱码。
+    {
+      const rawText = String((asr && asr.text) || '').trim();
+      const normAll = normText(rawText);
+      const speechLike = (r.type === 'repeat_code')
+        ? /\d/.test(normAll)                       // 第二轮：归一化后必须出现数字（三八二三→3823 也算）
+        : (rawText.length >= 4 && /[\u4e00-\u9fff]/.test(rawText) && normAll.length >= 6);
+      if (!speechLike) {
+        if (roundNo === 2) {
+          resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
+          return retryRound2(s, r, 'no_speech', false);
+        }
+        r.status = 'failed'; r.reason = 'no_speech';
+        s.status = 'failed'; s.fail_reason = 'no_speech';
+        logSession(s);
+        return { status: 200, body: { ok: false, status: 'failed', reason: 'no_speech', counted: false, retryable: true, retriesLeft } };
+      }
+    }
     const content = contentCheck(r, asr, analysis);
     const result = buildResult(r, asr, analysis, stream, content);
     r.result = result;

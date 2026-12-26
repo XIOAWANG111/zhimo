@@ -17,7 +17,7 @@ const VOICE_V2_TARGET_RATE = 16000;
 const VOICE_V2_CHUNK_SAMPLES = 4000; // 250ms @16k
 
 const VOICE_REASON_TEXT = {
-  no_speech: '没有检测到有效声音，请检查麦克风后重试（本次不计次数）。',
+  no_speech: '没有检测到有效语音（本次不计次数）。请靠近麦克风、取下蓝牙耳机、关闭占用麦克风的 App 后重试；iPhone 请在弹窗中允许麦克风。',
   too_short: '说话时间太短，请完整读出整句（本次不计次数）。',
   text_mismatch: '识别内容与验证句不一致，请完整读出上方句子（按提示朗读）。',
   code_mismatch: '随机验证码未读对，请再读一次下方验证码（不需要重读承诺句）。',
@@ -93,6 +93,13 @@ function micErrorText(e) {
   return '无法访问麦克风，请检查权限或换系统浏览器。';
 }
 
+// ASR 对静音/噪声会幻觉出英文乱码（如 "Femba, orison."）：不含中文也不含数字的识别结果不当作「识别到」展示
+function voiceTextLooksLikeSpeech(t) {
+  t = String(t || '').trim();
+  if (!t) return false;
+  return /[一-鿿]/.test(t) || /\d/.test(t);
+}
+
 function voiceCapabilities() {
   const hasGum = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -126,8 +133,9 @@ function stopTracks(stream) {
 }
 
 async function getUserMediaCompat() {
+  // 不约束 sampleRate：iOS Safari 对 sampleRate 约束有静音轨 bug；采集后反正统一重采样到 16k
   const tries = [
-    { audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 16000 } },
+    { audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
     { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
     { audio: true },
   ];
@@ -281,6 +289,16 @@ async function startVoiceV2Inner() {
     $('voiceFallbackHint').textContent = '其他入口：邀请码 / 好友担保 / 人工审核。';
     return;
   }
+  // iOS Safari 坑：AudioContext 必须在点击手势内同步创建/resume；等 getUserMedia 异步回来再建
+  // 会一直 suspended，worklet 一帧数据都收不到（表现为永远「没检测到声音」，Chrome iOS 同样中招）。
+  let acCtx = null;
+  try {
+    const ACearly = window.AudioContext || window.webkitAudioContext;
+    if (ACearly) {
+      acCtx = new ACearly();
+      if (acCtx.state === 'suspended') { try { acCtx.resume(); } catch {} } // 不 await，保持在手势内触发
+    }
+  } catch { acCtx = null; }
   // 第二轮：保留验证码，只刷新有效期（并重置本轮分片）；第一轮：无会话或快过期才重新获取
   if (voiceSession && voiceSession.round === 2) {
     const refreshed = await refreshVoiceRound(true);
@@ -318,8 +336,8 @@ async function startVoiceV2Inner() {
     if (label) voiceMicLabel = label;
   } catch {}
   try {
-    if (mode === 'stream') await recordStreamV2(stream, s.round);
-    else await recordRecorderV2(stream, s.round);
+    if (mode === 'stream') await recordStreamV2(stream, s.round, acCtx);
+    else await recordRecorderV2(stream, s.round, acCtx);
   } catch (e) {
     voiceV2Busy = false;
     if (!(voiceSession && voiceSession.round === 2)) voiceSession = null;
@@ -410,7 +428,7 @@ function handleVoiceV2Result(d, round) {
     }
     $('challengeHint').classList.remove('hidden'); // 明确保留验证码显示
     $('voiceResult').innerHTML = '<div class="' + (counted ? 'bad' : 'warn') + '">' + (VOICE_REASON_TEXT[reason] || '请重新读取验证码。') + '</div>'
-      + (d.asrText ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
+      + (d.asrText && voiceTextLooksLikeSpeech(d.asrText) ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
       + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
     $('voiceStatus').textContent = '请再读一次下方验证码（无需重读承诺句），读完停顿一下自动判定。';
     $('voiceRetry').hidden = false;
@@ -444,11 +462,11 @@ function handleVoiceV2Result(d, round) {
 }
 
 // 流式路径：AudioWorklet 采集，每 250ms 一片 16k PCM16 实时上传（严格模式；按 round 区分两轮）
-async function recordStreamV2(stream, round) {
+async function recordStreamV2(stream, round, acCtx) {
   const roundNo = round === 2 ? 2 : 1;
   const silenceMs = roundNo === 2 ? 1500 : 1800;
   const AC = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AC();
+  const ctx = acCtx || new AC();
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
   const workletSrc = "class ZhimoPcm extends AudioWorkletProcessor{process(inputs){const ch=inputs[0]&&inputs[0][0];if(ch)this.port.postMessage(ch.slice(0));return true}}registerProcessor('zhimo-pcm',ZhimoPcm);";
   const blobUrl = URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }));
@@ -488,6 +506,7 @@ async function recordStreamV2(stream, round) {
   };
   let hasVoice = false, lastVoiceAt = Date.now(), startedAt = Date.now();
   let finished = false, silentWarned = false, shortWarned = false;
+  let msgCount = 0, maxAbs = 0, deadReason = '';
   // 自适应静音判定：跟踪底噪 + 滞回（说过话后阈值降低），防手机/低增益麦克风把句中音量低的音节误判为静音导致截断
   let noiseEst = 0.006, spoke = false;
   const minRecMs = roundNo === 2 ? 1800 : 4000; // 最短录音时长保障：不到一句话长度不允许因静音停止
@@ -518,12 +537,19 @@ async function recordStreamV2(stream, round) {
   node.port.onmessage = (e) => {
     if (finished) return;
     const arr = e.data;
-    let sum = 0;
-    for (let i = 0; i < arr.length; i++) sum += arr[i] * arr[i];
+    msgCount++;
+    let sum = 0, aMax = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i] < 0 ? -arr[i] : arr[i];
+      if (a > aMax) aMax = a;
+      sum += arr[i] * arr[i];
+    }
+    if (aMax > maxAbs) maxAbs = aMax;
     const rms = Math.sqrt(sum / arr.length);
     if (rms < noiseEst) noiseEst = noiseEst * 0.7 + rms * 0.3;
     else noiseEst = Math.min(noiseEst * 0.995 + rms * 0.005, 0.02);
-    const thresh = spoke ? Math.max(0.010, noiseEst * 2) : Math.max(0.02, noiseEst * 3);
+    // 阈值放宽（0.02→0.012）：iPhone 等低增益麦克风正常朗读 RMS 常在 0.01~0.02，原阈值会误判「没声」
+    const thresh = spoke ? Math.max(0.008, noiseEst * 2) : Math.max(0.012, noiseEst * 2.5);
     if (rms > thresh) { hasVoice = true; spoke = true; lastVoiceAt = Date.now(); }
     for (let i = 0; i < arr.length; i++) rsPush(arr[i]);
   };
@@ -536,6 +562,16 @@ async function recordStreamV2(stream, round) {
     const timer = setInterval(() => {
       if (finished) return;
       const now = Date.now();
+      // 死麦检测：worklet 一帧没收到（ctx suspended）或整条轨全零（iOS 静音轨 bug），早停给明确提示
+      if (now - startedAt > 3000 && msgCount === 0 && ctx.state === 'suspended') {
+        try { ctx.resume(); } catch {}
+      }
+      if (now - startedAt > 6000 && msgCount === 0) {
+        finished = true; deadReason = 'no_data'; clearInterval(timer); resolve(); return;
+      }
+      if (now - startedAt > 4500 && msgCount > 0 && maxAbs < 0.0005) {
+        finished = true; deadReason = 'silent_track'; clearInterval(timer); resolve(); return;
+      }
       if (!hasVoice && now - startedAt > 2500 && !silentWarned) {
         silentWarned = true;
         $('voiceStatus').textContent = '没检测到声音：请靠近麦克风、确认未静音后再读（最长 15 秒）。';
@@ -558,6 +594,17 @@ async function recordStreamV2(stream, round) {
   try { src.disconnect(); node.disconnect(); } catch {}
   stopTracks(stream);
   try { await ctx.close(); } catch {}
+  // 死麦/没读出声：不送 ASR（静音送去会被 Whisper 幻觉成英文乱码），本次不计次
+  if (deadReason) {
+    voiceFinishError(deadReason === 'no_data'
+      ? '浏览器没有采集到任何麦克风信号（本次不计次数）：iPhone 请在弹窗允许麦克风后重试，或改用桌面 Chrome/Edge 打开。'
+      : '麦克风只收到静音信号（本次不计次数）：请取下蓝牙耳机、关闭占用麦克风的 App，对着手机底部麦克风大声朗读。');
+    return;
+  }
+  if (!hasVoice) {
+    voiceFinishError('没检测到朗读声（本次不计次数）：请靠近麦克风、取下蓝牙耳机、大声一点再读。');
+    return;
+  }
   // 等待并发窗口全部分片上传完成（含失败重试窗口）再提交判定
   await new Promise((resolve) => {
     const t = setInterval(() => {
@@ -568,10 +615,10 @@ async function recordStreamV2(stream, round) {
 }
 
 // 兼容回退路径：MediaRecorder 录一段 -> 解码为 PCM -> 降采样 16k -> 分块上传（降级模式，仅人工复核）
-async function recordRecorderV2(stream, round) {
+async function recordRecorderV2(stream, round, acCtx) {
   const roundNo = round === 2 ? 2 : 1;
   const AC = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AC();
+  const ctx = acCtx || new AC();
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
   const src = ctx.createMediaStreamSource(stream);
   const analyser = ctx.createAnalyser();
@@ -613,7 +660,7 @@ async function recordRecorderV2(stream, round) {
       const rms = Math.sqrt(sum / buf.length);
       if (rms < noiseEst) noiseEst = noiseEst * 0.7 + rms * 0.3;
       else noiseEst = Math.min(noiseEst * 0.995 + rms * 0.005, 0.02);
-      const thresh = spoke ? Math.max(0.010, noiseEst * 2) : Math.max(0.02, noiseEst * 3);
+      const thresh = spoke ? Math.max(0.008, noiseEst * 2) : Math.max(0.012, noiseEst * 2.5);
       if (rms > thresh) { hasVoice = true; spoke = true; lastVoiceAt = Date.now(); }
       const now = Date.now();
       if (!hasVoice && now - startedAt > 2500 && !silentWarned) {
@@ -637,6 +684,11 @@ async function recordRecorderV2(stream, round) {
     try { rec.stop(); } catch { resolve(); }
   });
   stopTracks(stream);
+  if (!hasVoice) {
+    try { await ctx.close(); } catch {}
+    voiceFinishError('没检测到朗读声（本次不计次数）：请靠近麦克风、取下蓝牙耳机、大声一点再读。');
+    return;
+  }
   const blob = new Blob(chunks, { type: mime || (chunks[0] && chunks[0].type) || 'audio/webm' });
   let audioBuf = null;
   try {
