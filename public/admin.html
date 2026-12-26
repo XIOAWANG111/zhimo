@@ -72,18 +72,34 @@ a{color:var(--accent)}
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem('zhimo_admin_token') || '';
 
+function showLogin(msg) {
+  localStorage.removeItem('zhimo_admin_token'); token = '';
+  $('panel').hidden = true; $('loginBox').hidden = false;
+  if (msg) $('loginErr').textContent = msg;
+}
 async function api(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
-  return res.json();
+  let res;
+  try {
+    res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+  } catch { return { ok: false, error: '网络连接失败，请检查网络后重试' }; }
+  if (res.status === 401) { showLogin('登录已过期（服务重启），请重新输入密码登录'); return { ok: false, error: '未授权' }; }
+  if (res.status === 451) { return { ok: false, error: '当前网络被拦截，请通过国际网络访问' }; }
+  try { return await res.json(); }
+  catch { return { ok: false, error: '服务返回异常（HTTP ' + res.status + '），请稍后重试' }; }
 }
 
 $('loginBtn').onclick = async () => {
-  const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pwd').value }) });
-  const d = await r.json();
+  $('loginErr').textContent = '';
+  let r, d;
+  try {
+    r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('pwd').value }) });
+    d = await r.json();
+  } catch { $('loginErr').textContent = '无法连接服务，请检查网络或国际网络接入'; return; }
+  if (r.status === 451) { $('loginErr').textContent = '当前网络被拦截，请通过国际网络访问'; return; }
   if (d.ok) { token = d.token; localStorage.setItem('zhimo_admin_token', token); showPanel(); }
-  else $('loginErr').textContent = '密码错误';
+  else $('loginErr').textContent = (d && d.error) || '密码错误';
 };
-$('logout').onclick = () => { localStorage.removeItem('zhimo_admin_token'); token = ''; location.reload(); };
+$('logout').onclick = () => showLogin('');
 
 function showPanel() { $('loginBox').hidden = true; $('panel').hidden = false; load(); loadInvites(); }
 $('refresh').onclick = () => { load(); loadInvites(); };
