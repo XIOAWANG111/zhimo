@@ -18,8 +18,10 @@ async function cmd(...args) {
   });
   if (!r.ok) throw new Error('upstash http ' + r.status);
   const j = await r.json();
-  if (j && j.error) throw new Error('upstash error: ' + j.error);
-  return (j && Array.isArray(j.result) && j.result[0]) ? j.result[0].result : null;
+  // /pipeline 返回数组：[{result:...} 或 {error:...}]
+  const first = (Array.isArray(j) ? j[0] : j);
+  if (first && first.error) throw new Error('upstash error: ' + first.error);
+  return (first && 'result' in first) ? first.result : null;
 }
 
 async function load(key) {
