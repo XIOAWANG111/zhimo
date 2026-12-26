@@ -603,7 +603,7 @@ function transcribeCloudQueued(pcmBuf, round) {
   // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码
   const prompt = (round && round.type === 'repeat_code')
     ? '这是一段清晰逐位读出的中文数字验证码，请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。'
-    : '以下是一段简体中文普通话朗读，内容为身份承诺句子与数字，请用简体中文转写，数字用阿拉伯数字表示。';
+    : '简体中文普通话朗读，身份承诺句。词表：我已年满十八周岁、本人已满、我声明、我确认、同意遵守平台规则、现在开始验证、谢谢。请用简体中文转写，数字用阿拉伯数字表示。';
   const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt }));
   asrCloudChain = p.catch(() => {});
   return p;
