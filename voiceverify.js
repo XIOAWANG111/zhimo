@@ -548,16 +548,16 @@ function analyzePcm(buf) {
   const flags = [];
   let signalRisk = 0;
   if (used > 0) {
-    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.05; }
-    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.03; }
-    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.05; }
+    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.12; }
+    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.10; }
+    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.15; }
   }
   if (clipRatio > 0.02) { flags.push('clipping'); signalRisk += 0.1; }
-  if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.1; }
-  if (f0s.length >= 8 && f0CV > 0 && f0CV < 0.025) { flags.push('monotone_pitch'); signalRisk += 0.1; }
+  if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.15; }
+  if (f0s.length >= 8 && f0CV > 0 && f0CV < 0.025) { flags.push('monotone_pitch'); signalRisk += 0.15; }
   if (f0s.length >= 8 && f0CV > 0.55) { flags.push('pitch_unstable'); signalRisk += 0.1; }
   if (vtlCm > 0 && (vtlCm > 19.5 || vtlCm < 10.5)) { flags.push('formant_outlier'); signalRisk += 0.08; }
-  if (durationSec > 4 && innerPauses === 0) { flags.push('no_natural_pause'); signalRisk += 0.08; }
+  if (durationSec > 4 && innerPauses === 0) { flags.push('no_natural_pause'); signalRisk += 0.12; }
   signalRisk = Math.min(1, +signalRisk.toFixed(2));
 
   return {
