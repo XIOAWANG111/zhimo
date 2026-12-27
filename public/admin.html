@@ -212,7 +212,9 @@ async function load() {
       ${r.challengeCode ? `<div class="meta">随机数字应读：<b style="font-size:16px;letter-spacing:4px;color:#b3564a">${r.challengeCode}</b></div>` : ''}
       ${r.challengeAudio ? '<audio controls preload="none" data-audio="' + r.challengeAudio + '" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
+      ${r.video ? '<video controls preload="none" playsinline></video>' : ''}
       <div class="actions">
+        ${r.video ? '<button class="secondary" data-act="loadvideo" data-file="' + r.video + '">播放手部视频</button>' : ''}
         ${r.voiceAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放语音</button>' : ''}
         ${r.challengeAudio ? '<button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放数字录音</button>' : ''}
         ${r.hand && r.decision === 'pending' ? `<button class="primary" data-act="approve" data-id="${r.anonId}">复核通过</button><button class="danger" data-act="reject" data-id="${r.anonId}">复核拒绝</button>` : ''}
