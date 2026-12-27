@@ -502,6 +502,7 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     bannedReason: v.bannedReason || null,
     reports: v.reports || 0,
     reportsFrom: v.reportsFrom || [],
+    photos: (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
     lastFailReason: v.lastFailReason || null,
     lastFailMessage: v.lastFailMessage || null,
     lastVoiceAt: v.lastVoiceAt || null,
@@ -517,6 +518,11 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
 });
 
 app.get('/api/admin/video/:file', adminAuth, (req, res) => {
+  const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.sendFile(file);
+});
+app.get('/api/admin/photo/:file', adminAuth, (req, res) => {
   const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
   if (!fs.existsSync(file)) return res.status(404).end();
   res.sendFile(file);
@@ -742,6 +748,20 @@ function leaveRoom(socketId, notify = true) {
   }
 }
 
+// 聊天照片保存7天供举报复核（页面已明示），到期自动清理
+function saveChatPhoto(anonId, dataUrl) {
+  try {
+    const m = /^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/.exec(dataUrl || '');
+    if (!m || !anonId) return;
+    const file = 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.' + m[1].replace('jpeg', 'jpg');
+    fs.writeFileSync(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
+    const v = getOrCreate(anonId);
+    v.photos = (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
+    v.photos.push({ file, at: Date.now() });
+    if (v.photos.length > 30) v.photos = v.photos.slice(-30);
+    saveState();
+  } catch (_) {}
+}
 io.on('connection', (socket) => {
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const anonId = cookies['zhimo_anon'] || null;
@@ -814,6 +834,7 @@ io.on('connection', (socket) => {
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    saveChatPhoto(anonId, img);
     if (peer) peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img, ttl: 10 });
     ack && ack({ ok: true, ttl: 10 });
   });
