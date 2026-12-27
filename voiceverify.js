@@ -166,14 +166,17 @@ const CODE_HOMOPHONES = {
   '十': '4', '时': '4', '实': '4', '拾': '4',
   '无': '5', '武': '5', '舞': '5', '吾': '5', '伍': '5',
   '柳': '6', '留': '6', '溜': '6', '陆': '6',
-  '气': '7', '妻': '7', '期': '7', '漆': '7', '柒': '7',
+  '气': '7', '妻': '7', '期': '7', '漆': '7', '柒': '7', '拐': '7',
   '吧': '8', '把': '8', '爸': '8', '巴': '8', '捌': '8',
   '酒': '9', '久': '9', '就': '9', '救': '9', '玖': '9',
 };
 // 英文数字词/同音词 + 拼音，长词优先，支持连写无空格（threeeight…/sanba…）
 const CODE_WORDS = [
+  // 英文两位数读法 thirty eight = 38：十位词只取首位数字，须排在 eight 等之前防 eighty 被拆
+  ['twenty', '2'], ['thirty', '3'], ['forty', '4'], ['fifty', '5'], ['sixty', '6'],
+  ['seventy', '7'], ['eighty', '8'], ['ninety', '9'],
   ['three', '3'], ['eight', '8'], ['seven', '7'], ['niner', '9'], ['liang', '2'],
-  ['ling', '0'], ['zero', '0'], ['four', '4'], ['fore', '4'], ['five', '5'],
+  ['ling', '0'], ['zero', '0'], ['dong', '0'], ['guai', '7'], ['four', '4'], ['fore', '4'], ['five', '5'],
   ['nine', '9'], ['tree', '3'], ['won', '1'], ['two', '2'], ['too', '2'],
   ['six', '6'], ['sex', '6'], ['ate', '8'], ['for', '4'], ['one', '1'],
   ['san', '3'], ['liu', '6'], ['jiu', '9'], ['yao', '1'],
@@ -1188,7 +1191,10 @@ module.exports = function createVoiceVerify(opts) {
         return 1 + (c.similarity || 0) * 0.5;
       };
       const retryParams = [{ slowdown: 0.68, alt: true, language: '' }];
-      if (r.type === 'repeat_code') retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
+      if (r.type === 'repeat_code') {
+        retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
+        retryParams.push({ slowdown: 0.5, alt: true, forceLang: true }); // 快读连读兜底：拉长一倍再识别
+      }
       else retryParams.push({ slowdown: 0.5, alt: true, language: '' });
       for (const params of retryParams) {
         if (scoreOf(asr) >= 2) break;
