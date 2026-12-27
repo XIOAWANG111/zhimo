@@ -907,7 +907,7 @@ module.exports = function createVoiceVerify(opts) {
       // 关键词 + 相似度双通道（不要求逐字一致，兼容 Cloudflare 兜底的同音错字）：
       // 命中≥2 个关键词时 sim≥0.60 即可；命中≥1 时 sim≥0.68。快读/口音实测 sim≈0.65，乱读 sim≈0，仍被拦。
       // 以女性声音判定为主，文本只需大部分相近：快读识别不准不误伤；完全乱读 sim≈0 仍拦
-      const textOk = (hits >= 2 && sim >= 0.40) || (hits >= 1 && sim >= 0.50) || sim >= 0.60;
+      const textOk = (hits >= 2 && sim >= 0.40) || (hits >= 1 && sim >= 0.40) || sim >= 0.60;
       // 否定语义防护：逐字相似度无法识别「不同意/未满」这类反义承诺，必须显式拒绝
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
