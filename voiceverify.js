@@ -24,7 +24,7 @@ const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
 // <150 判男声（计次），150~190 重叠区转人工复核（不计次、不耗尽次数），≥190 自动放行。
 // 重叠区上限保持 190 是守住高音男声防线：实测降到 175 会让 185Hz 男声直接过第一轮。
 const F0_FAIL = 150;        // <150Hz 判男声/异常 -> 未通过（计次）
-const F0_SUSPECT_MAX = 190; // 150~190Hz：高音男声与低音女声重叠区，转人工复核
+const F0_SUSPECT_MAX = 170; // 2026-12-27 放宽：后台数据56%转人工为音高误伤，170Hz以上不再一律人工 // 150~190Hz：高音男声与低音女声重叠区，转人工复核
 const VTL_MALE = 17.5;      // 声道明显偏长（>17.5cm）作为加强信号；VTL 估计波动大，不单独做硬门槛
 // 中性关键词：保留 18+ 承诺原意，去掉「社区规则/隐私说明」等指向特定社区的词，避免公开录音泄露性取向
 const REQUIRED_WORDS = ['18周岁', '同意', '平台规则'];
@@ -548,9 +548,9 @@ function analyzePcm(buf) {
   const flags = [];
   let signalRisk = 0;
   if (used > 0) {
-    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.12; }
-    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.10; }
-    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.15; }
+    if (veryHighRatio < 0.002 && highFreqRatio < 0.02) { flags.push('high_freq_cut'); signalRisk += 0.05; }
+    if (rolloff95 > 0 && rolloff95 < 3000 && veryHighRatio < 0.003) { flags.push('spectrum_too_clean'); signalRisk += 0.04; }
+    if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.05; }
   }
   if (clipRatio > 0.02) { flags.push('clipping'); signalRisk += 0.1; }
   if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.15; }
