@@ -123,7 +123,10 @@ function voiceBrowserKind() {
   return 'other';
 }
 // 严格模式：只要支持 AudioWorklet 实时流式 + 安全上下文即可（含 iPhone Safari / 安卓 Chrome——手机是主力设备）
+// 推特等内置浏览器：AudioWorklet 流式采集经常失败，但普通录音（MediaRecorder）能用，
+// 改走降级录音模式提交人工复核（不自动放行），至少麦克风能用、能完成验证流程。
 function detectClientMode() {
+  if (typeof detectInApp === 'function' && detectInApp()) return 'fallback';
   const cap = voiceCapabilities();
   const strict = window.isSecureContext === true && cap.hasWorklet;
   return strict ? 'strict' : 'fallback';
@@ -1840,7 +1843,7 @@ function detectInApp() {
 }
 const inAppName = detectInApp();
 if (inAppName) {
-  $('inappText').textContent = `你在「${inAppName}」内打开，内置浏览器通常不给麦克风权限，语音验证会失败。请点右上角「···」→「在浏览器打开」，或复制链接到 Safari / Chrome 打开再验证。`;
+  $('inappText').textContent = `你在「${inAppName}」内打开：可直接录音验证（提交人工复核）；想自动通过，请点右上角「···」→「在浏览器打开」，或复制链接到 Safari / Chrome 打开。`;
   $('inappBanner').classList.remove('hidden');
 }
 $('inappClose').onclick = () => $('inappBanner').classList.add('hidden');
