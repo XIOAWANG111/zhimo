@@ -42,11 +42,13 @@ function configured() {
   return false;
 }
 
-async function postWhisper(url, apiKey, wav, model, extraFields) {
+async function postWhisper(url, apiKey, wav, model, extraFields, language) {
   const fd = new FormData();
   fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
   fd.append('model', model);
-  fd.append('language', 'zh');
+  // language 为空 = 不指定、由 Whisper 自动判语种。验证码关中英文读法都合法，
+  // 强制 zh 会把英文读数转写得更不稳定（省略号/空转写）；承诺句则固定 zh。
+  if (language) fd.append('language', language);
   fd.append('response_format', 'json');
   // temperature=0 取确定解码，显著减少数字串漏位/并位与同音错字
   fd.append('temperature', '0');
@@ -76,36 +78,116 @@ async function postWhisper(url, apiKey, wav, model, extraFields) {
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 读快缓解：把送 ASR 的音频副本线性降速拉长（factor<1 表示拉长），让快读回到接近正常语速，
-// 显著提升 Whisper 对连读/同音粘连的识别率。仅作用于 ASR 副本，F0 性别校验用原始 PCM 不受影响。
-function slowdownPcm(pcm16, factor) {
+// ---------- ASR 前预处理（仅作用于送 ASR 的副本，F0 校验用原始 PCM 不受影响）----------
+// 录音里有点击开始到开口的首静音 + 读完等判定的尾静音（各 1 秒以上），且前端关了
+// autoGainControl，手机麦录音常偏小声。短数字串夹在长静音里、音量又低，是 Whisper
+// 输出省略号/空转写的主要诱因。这里做：去直流 -> 裁首尾静音（留 250ms 填充）-> 响度归一。
+function preparePcmForAsr(pcm16, sampleRate) {
+  const sr = sampleRate || 16000;
   const n = Math.floor(pcm16.length / 2);
-  if (!factor || factor >= 0.999 || n < 400) return pcm16;
-  const outN = Math.floor(n / factor);
-  const out = Buffer.alloc(outN * 2);
-  for (let i = 0; i < outN; i++) {
-    const p = i * factor;
-    const i0 = Math.floor(p);
-    const f = p - i0;
-    const a = pcm16.readInt16LE(i0 * 2);
-    const b = pcm16.readInt16LE(Math.min(i0 + 1, n - 1) * 2);
-    let v = Math.round(a + (b - a) * f);
+  if (n < 400) return pcm16;
+  const x = new Float32Array(n);
+  let mean = 0;
+  for (let i = 0; i < n; i++) { x[i] = pcm16.readInt16LE(i * 2) / 32768; mean += x[i]; }
+  mean /= n;
+  for (let i = 0; i < n; i++) x[i] -= mean;
+
+  const frameLen = Math.max(160, Math.floor(sr * 0.02)); // 20ms
+  const frames = [];
+  for (let off = 0; off + frameLen <= n; off += frameLen) {
+    let s = 0;
+    for (let i = 0; i < frameLen; i++) s += x[off + i] * x[off + i];
+    frames.push(Math.sqrt(s / frameLen));
+  }
+  if (!frames.length) return pcm16;
+  const sorted = [...frames].sort((a, b) => a - b);
+  const noiseFloor = sorted[Math.floor(sorted.length * 0.15)] || 0;
+  const peakFrame = sorted[sorted.length - 1] || 0;
+  if (peakFrame <= 0) return pcm16;
+  // 阈值既要高于底噪，也不能高到把低增益录音的正常音节全裁掉
+  const thresh = Math.min(Math.max(0.008, noiseFloor * 3, peakFrame * 0.08), peakFrame * 0.35);
+  let first = frames.findIndex((r) => r > thresh);
+  let last = frames.length - 1;
+  while (last > 0 && frames[last] <= thresh) last--;
+  if (first < 0) first = 0;
+  const pad = Math.floor(sr * 0.25);
+  const start = Math.max(0, first * frameLen - pad);
+  const end = Math.min(n, (last + 1) * frameLen + pad);
+
+  // 响度归一：只放大偏小声的录音（目标活动段 RMS≈0.10，上限 10 倍且不削波），不压正常音量
+  let s = 0, peak = 0, cnt = 0;
+  for (let i = first * frameLen; i < Math.min(n, (last + 1) * frameLen); i++) {
+    s += x[i] * x[i]; cnt++;
+    const a = Math.abs(x[i]); if (a > peak) peak = a;
+  }
+  const activeRms = cnt ? Math.sqrt(s / cnt) : 0;
+  let gain = 1;
+  if (activeRms > 0 && activeRms < 0.10) gain = Math.min(0.10 / activeRms, 10);
+  if (peak > 0 && peak * gain > 0.95) gain = 0.95 / peak;
+
+  const out = Buffer.alloc((end - start) * 2);
+  for (let i = start; i < end; i++) {
+    let v = Math.round(x[i] * gain * 32767);
     if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-    out.writeInt16LE(v, i * 2);
+    out.writeInt16LE(v, (i - start) * 2);
   }
   return out;
 }
 
+// 读快缓解：WSOLA 变速不变调（factor<1 表示拉长）。旧实现是线性重采样，降速的同时
+// 把音高/共振峰一起压低（0.68 倍速≈音高降到 68%），中文声调变形反而更难识别。
+function timeStretchPcm(pcm16, factor) {
+  const n = Math.floor(pcm16.length / 2);
+  if (!factor || factor >= 0.999 || n < 2048) return pcm16;
+  const f = Math.max(0.5, factor);
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = pcm16.readInt16LE(i * 2) / 32768;
+  const win = 1024, synHop = 256, overlap = win - synHop;
+  const hann = new Float32Array(win);
+  for (let i = 0; i < win; i++) hann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / (win - 1)));
+  const outLen = Math.floor(n / f);
+  const out = new Float32Array(outLen + win);
+  const norm = new Float32Array(outLen + win);
+  for (let synPos = 0; synPos + win <= out.length; synPos += synHop) {
+    const expected = Math.round(synPos * f);
+    let anaPos = Math.min(expected, Math.max(0, n - win));
+    if (synPos > 0) {
+      // 在期望位置附近找与已合成重叠段波形最相似的起点，避免拼接处相位抵消
+      const cmpLen = Math.min(512, overlap);
+      let best = -Infinity;
+      const lo = Math.max(0, expected - synHop), hi = Math.min(n - win, expected + synHop);
+      for (let cand = lo; cand <= hi; cand += 4) {
+        let s = 0;
+        for (let i = 0; i < cmpLen; i++) s += x[cand + i] * out[synPos + i];
+        if (s > best) { best = s; anaPos = cand; }
+      }
+    }
+    for (let i = 0; i < win; i++) {
+      out[synPos + i] += x[anaPos + i] * hann[i];
+      norm[synPos + i] += hann[i];
+    }
+    if (anaPos + win >= n) break;
+  }
+  const buf = Buffer.alloc(outLen * 2);
+  for (let i = 0; i < outLen; i++) {
+    const v = norm[i] > 0.2 ? out[i] / norm[i] : out[i];
+    let s16 = Math.round(v * 32767);
+    if (s16 > 32767) s16 = 32767; else if (s16 < -32768) s16 = -32768;
+    buf.writeInt16LE(s16, i * 2);
+  }
+  return buf;
+}
+
 // 主模型默认用完整版 large-v3（中文/数字串识别明显优于蒸馏 turbo）；429 时切备用模型桶重试
 // 仅当显式设置 GROQ_ASR_MODEL 才覆盖默认
-async function groqWhisper(wav, extraFields) {
+async function groqWhisper(wav, extraFields, language) {
   const primary = process.env.GROQ_ASR_MODEL || 'whisper-large-v3';
   const backup = primary === 'whisper-large-v3' ? 'whisper-large-v3-turbo' : 'whisper-large-v3';
   const candidates = [primary, backup];
   let lastErr = null;
   for (let i = 0; i < candidates.length; i++) {
     try {
-      return await postWhisper(GROQ_URL, process.env.GROQ_API_KEY, wav, candidates[i], extraFields);
+      return await postWhisper(GROQ_URL, process.env.GROQ_API_KEY, wav, candidates[i], extraFields, language);
     } catch (e) {
       lastErr = e;
       const isRateLimit = /429|rate limit/i.test(e.message || '');
@@ -116,18 +198,18 @@ async function groqWhisper(wav, extraFields) {
   }
   throw lastErr;
 }
-async function openaiWhisper(wav, extraFields) {
+async function openaiWhisper(wav, extraFields, language) {
   const model = process.env.OPENAI_ASR_MODEL || 'whisper-1';
-  return postWhisper('https://api.openai.com/v1/audio/transcriptions', process.env.OPENAI_API_KEY, wav, model, extraFields);
+  return postWhisper('https://api.openai.com/v1/audio/transcriptions', process.env.OPENAI_API_KEY, wav, model, extraFields, language);
 }
-// Cloudflare Workers AI（@cf/openai/whisper）：multipart 上传并指定中文，减少语种误判
-async function cfWhisper(wav) {
+// Cloudflare Workers AI（@cf/openai/whisper）：multipart 上传；language 为空时不指定、自动判语种
+async function cfWhisper(wav, language) {
   const accountId = process.env.CF_ACCOUNT_ID;
   const token = process.env.CF_API_TOKEN;
   const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/openai/whisper`;
   const fd = new FormData();
   fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
-  fd.append('language', 'zh');
+  if (language) fd.append('language', language);
   let resp;
   try {
     resp = await fetch(base, {
@@ -151,33 +233,41 @@ async function azureStt() {
   throw Object.assign(new Error('azure provider 未实现，请用 groq/openai/cloudflare'), { code: 'asr_unavailable' });
 }
 
-// 仅作语言/数字格式偏置，绝不包含当轮验证码或承诺句答案，避免透题
-const DEFAULT_PROMPT = '以下是一段简体中文普通话朗读，内容为身份承诺与逐位读出的数字（数字可能用中文或英文读出），请用简体中文转写，数字一律用阿拉伯数字表示。';
+// 仅作语言/格式偏置，绝不包含当轮验证码、示例数字串或承诺句答案，避免透题/照抄。
+// Whisper 的 prompt 是「上文」而非指令，长指令句对短音频反而容易诱发省略号/幻觉，保持简短。
+const DEFAULT_PROMPT = '简体中文普通话朗读，数字用阿拉伯数字表示。';
 
 async function recognize(pcm16, opts = {}) {
   const p = provider();
   // 默认降速到 0.78x（拉长约 1.28 倍）缓解读快；ASR_SLOWDOWN=1 关闭
   const factor = opts.slowdown !== undefined ? opts.slowdown
     : (process.env.ASR_SLOWDOWN === '1' ? 1 : Number(process.env.ASR_SLOWDOWN || 0.78));
-  const wav = pcm16ToWav(slowdownPcm(pcm16, factor), opts.sampleRate || 16000);
+  const sampleRate = opts.sampleRate || 16000;
+  // 先裁静音+响度归一，再变速不变调；opts.language='' 表示自动判语种，未传默认 zh
+  const language = opts.language !== undefined ? opts.language : 'zh';
+  const prepared = preparePcmForAsr(pcm16, sampleRate);
+  const wav = pcm16ToWav(timeStretchPcm(prepared, factor), sampleRate);
   const cfReady = !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
   const extraFields = { prompt: opts.prompt || DEFAULT_PROMPT };
   let text = '';
   let used = p;
   if (p === 'groq') {
     try {
-      text = await groqWhisper(wav, extraFields); // 内部已含 large-v3↔turbo 的 429 互切
+      text = await groqWhisper(wav, extraFields, language); // 内部已含 large-v3↔turbo 的 429 互切
     } catch (e) {
       // Groq 全桶限流/不可用时，自动切 Cloudflare Whisper 兜底（额度更大、独立配额）
       if (!cfReady) throw e;
-      text = await cfWhisper(wav);
+      text = await cfWhisper(wav, language);
       used = 'cloudflare(fallback)';
     }
-  } else if (p === 'openai') text = await openaiWhisper(wav, extraFields);
-  else if (p === 'cloudflare') text = await cfWhisper(wav);
+  } else if (p === 'openai') text = await openaiWhisper(wav, extraFields, language);
+  else if (p === 'cloudflare') text = await cfWhisper(wav, language);
   else if (p === 'azure') text = await azureStt(wav);
   else throw Object.assign(new Error('unknown ASR cloud provider: ' + p), { code: 'asr_unavailable' });
   return { text, confidence: null, provider: used };
 }
 
-module.exports = { recognize, configured, provider, pcm16ToWav };
+module.exports = {
+  recognize, configured, provider, pcm16ToWav,
+  _internal: { preparePcmForAsr, timeStretchPcm },
+};

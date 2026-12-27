@@ -165,11 +165,11 @@ function applyVoiceRoundUI() {
   $('voiceRetry').hidden = true;
   $('voiceResult').innerHTML = '';
   if (s.roundType === 'repeat_code') {
-    $('voiceScript').textContent = '第二轮：逐位清晰读出下方随机验证码（中文或英文读法都可以，如 3 8 2 3 或 three eight two three）';
+    $('voiceScript').textContent = '第二轮：逐位清晰读出下方随机验证码（中文或英文读法都可以）';
     $('voiceCode').textContent = s.challengeCode || '----';
     $('challengeHint').classList.remove('hidden');
     $('voiceStart').textContent = '开始读验证码';
-    $('voiceStatus').textContent = '点击「开始读验证码」，逐位清晰读出每个数字（如 1、2、3、4 或 one two three four，别连读太快），读完停顿一下自动判定。';
+    $('voiceStatus').textContent = '点击「开始读验证码」，逐位清晰读出下方每个数字，每个数字之间停顿一下（别连读），读完停顿一下自动判定。';
   } else {
     $('voiceScript').textContent = s.sentence || '正在获取验证句…';
     $('challengeHint').classList.add('hidden'); // 第一轮只读句子，不显示验证码
@@ -464,7 +464,7 @@ function handleVoiceV2Result(d, round) {
 // 流式路径：AudioWorklet 采集，每 250ms 一片 16k PCM16 实时上传（严格模式；按 round 区分两轮）
 async function recordStreamV2(stream, round, acCtx) {
   const roundNo = round === 2 ? 2 : 1;
-  const silenceMs = roundNo === 2 ? 1500 : 1800;
+  const silenceMs = roundNo === 2 ? 2600 : 1800; // 验证码关慢读逐位停顿不能截断，静音判定放宽
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = acCtx || new AC();
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
@@ -629,7 +629,7 @@ async function recordRecorderV2(stream, round, acCtx) {
   // 自适应静音判定 + 最短录音时长保障：iPhone 等手机麦克风增益低、句中逗号停顿近 1 秒，
   // 固定阈值(0.02)+1 秒静音会把「我已年满18周」之后的半句截掉——改为底噪跟踪+滞回阈值，且不满一句时长不停
   let noiseEst = 0.006, spoke = false, silentWarned = false, shortWarned = false;
-  const silenceMs = roundNo === 2 ? 1500 : 1800;
+  const silenceMs = roundNo === 2 ? 2600 : 1800; // 验证码关慢读逐位停顿不能截断，静音判定放宽
   const minRecMs = roundNo === 2 ? 1800 : 4000;
 
   const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];

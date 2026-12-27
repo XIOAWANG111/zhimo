@@ -92,9 +92,10 @@ const TC_MAP = require('./tc_map');
 function toSimplified(s) {
   return String(s || '').replace(/[\u4e00-\u9fff]/g, (c) => TC_MAP[c] || c);
 }
-function normText(s) {
+function normText(s, forCode) {
   return toSimplified(String(s || '')).normalize('NFKC').toLowerCase()
-    .replace(/十八/g, '18')
+    // 承诺句里「十八」=18；验证码里「十」也可能是「四」被听错，保留「十」供同音候选映射
+    .replace(/十八/g, forCode ? '十8' : '18')
     // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
     // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
     .replace(/\b(zero|oh)\b/g, '0')
@@ -133,19 +134,92 @@ function similarity(a, b) {
   return 1 - levenshtein(a, b) / Math.max(m, n);
 }
 // 提取识别文本中「码」之后的纯数字串（无「码」标记时取全文数字串）
-function extractCodeDigits(asrNorm) {
-  let seg = asrNorm;
+function codeSegment(asrNorm) {
+  const seg = String(asrNorm || '');
   const idx = Math.max(seg.lastIndexOf('验证码'), seg.lastIndexOf('证码'), seg.lastIndexOf('码'));
-  if (idx >= 0) seg = seg.slice(idx + 1);
-  let d = seg.replace(/[^0-9]/g, '');
-  if (!d) d = asrNorm.replace(/[^0-9]/g, '');
+  return idx >= 0 ? seg.slice(idx + 1) : seg;
+}
+function extractCodeDigits(asrNorm) {
+  let d = codeSegment(asrNorm).replace(/[^0-9]/g, '');
+  if (!d) d = String(asrNorm || '').replace(/[^0-9]/g, '');
   return d;
 }
-// 随机码严格匹配：码后纯数字串必须与验证码完全一致，不多不少，避免同音字/错 1 位歧义（第二轮使用）
+// Whisper 逐位读数字时常把数字转写成同音字/同音词/拼音（散吧儿散、tree ate、san ba），
+// 旧逻辑只取阿拉伯数字，这些位会被整位丢掉 -> 漏位判错。这里仅在验证码提取时做
+// 同音候选映射（不进 normText，避免污染承诺句判定，如「是」在句中不能变成 4）。
+const CODE_HOMOPHONES = {
+  '洞': '0', '动': '0', '冻': '0', '铃': '0', '领': '0', '灵': '0', '凌': '0',
+  '衣': '1', '医': '1', '依': '1', '腰': '1', '妖': '1', '壹': '1', '亿': '1', '意': '1',
+  '耳': '2', '儿': '2', '而': '2', '贰': '2',
+  '散': '3', '伞': '3', '山': '3', '叁': '3',
+  '是': '4', '事': '4', '似': '4', '寺': '4', '死': '4', '肆': '4',
+  '十': '4', '时': '4', '实': '4', '拾': '4',
+  '无': '5', '武': '5', '舞': '5', '吾': '5', '伍': '5',
+  '柳': '6', '留': '6', '溜': '6', '陆': '6',
+  '气': '7', '妻': '7', '期': '7', '漆': '7', '柒': '7',
+  '吧': '8', '把': '8', '爸': '8', '巴': '8', '捌': '8',
+  '酒': '9', '久': '9', '就': '9', '救': '9', '玖': '9',
+};
+// 英文数字词/同音词 + 拼音，长词优先，支持连写无空格（threeeight…/sanba…）
+const CODE_WORDS = [
+  ['three', '3'], ['eight', '8'], ['seven', '7'], ['niner', '9'], ['liang', '2'],
+  ['ling', '0'], ['zero', '0'], ['four', '4'], ['fore', '4'], ['five', '5'],
+  ['nine', '9'], ['tree', '3'], ['won', '1'], ['two', '2'], ['too', '2'],
+  ['six', '6'], ['sex', '6'], ['ate', '8'], ['for', '4'], ['one', '1'],
+  ['san', '3'], ['liu', '6'], ['jiu', '9'], ['yao', '1'],
+  ['wu', '5'], ['qi', '7'], ['ba', '8'], ['yi', '1'], ['er', '2'], ['si', '4'],
+  ['oh', '0'], ['to', '2'],
+];
+function scanCodeDigits(seg) {
+  let out = '';
+  for (let i = 0; i < seg.length;) {
+    const c = seg[i];
+    if (c >= '0' && c <= '9') { out += c; i++; continue; }
+    if (CODE_HOMOPHONES[c]) { out += CODE_HOMOPHONES[c]; i++; continue; }
+    if (c >= 'a' && c <= 'z') {
+      const hit = CODE_WORDS.find(([w]) => seg.startsWith(w, i));
+      if (hit) { out += hit[1]; i += hit[0].length; continue; }
+    }
+    i++;
+  }
+  return out;
+}
+// 中文数字表达解析：逐位读「一零零零」常被 Whisper 合并写成「一千」，
+// 读「三八零零」写成「三千八百」。归一后形如 3千8百，按数值解析回数字串作候选。
+function parseChineseNumber(seg) {
+  if (!/^[0-9十百千万]+$/.test(seg) || !/[十百千万]/.test(seg)) return null;
+  const place = { '十': 10, '百': 100, '千': 1000, '万': 10000 };
+  let total = 0, section = 0, num = null;
+  for (const c of seg) {
+    if (c >= '0' && c <= '9') { num = Number(c); continue; }
+    const p = place[c];
+    if (p === 10000) { total += (section + (num || 0)) * p; section = 0; }
+    else section += (num === null ? 1 : num) * p;
+    num = null;
+  }
+  const value = total + section + (num || 0);
+  return value > 0 && value <= 99999 ? String(value) : null;
+}
+// 候选数字串集合：严格数字串 + 同音映射串（去/不去「是」等填充词各一份）+ 中文数字表达。
+// 任一候选与验证码完全一致（不多不少）才算读对，错 1 位/多 1 位仍不通过。
+function codeDigitCandidates(asrNorm) {
+  const seg = codeSegment(asrNorm);
+  const set = new Set();
+  const strict = extractCodeDigits(asrNorm);
+  if (strict) set.add(strict);
+  const stripped = seg.replace(/^(是|为|读作|念作|读|念)+/, '');
+  for (const s of [seg, stripped]) {
+    const d = scanCodeDigits(s);
+    if (d) set.add(d);
+    const parsed = parseChineseNumber(s);
+    if (parsed) set.add(parsed);
+  }
+  return [...set];
+}
+// 随机码严格匹配：候选数字串必须与验证码完全一致（第二轮使用）
 function codeMatches(asrNorm, code) {
   if (!code || !/^\d+$/.test(code)) return false;
-  const d = extractCodeDigits(asrNorm);
-  return d === code;
+  return codeDigitCandidates(asrNorm).includes(code);
 }
 // 宽松匹配（仅兼容旧联调，不用于正式判定）
 function codeMatchesLoose(asrNorm, code) {
@@ -339,7 +413,13 @@ function analyzePcm(buf) {
 
   const rmsSorted = frames.map((f) => f.rms).sort((a, b) => a - b);
   const noiseFloor = rmsSorted[Math.floor(rmsSorted.length * 0.15)] || 0;
-  const actThresh = Math.max(0.012, noiseFloor * 3);
+  // 活动阈值封顶在语音电平的 30%：录音首尾静音占比 <15% 时，15 分位本身就是语音，
+  // noiseFloor*3 会高过全部语音帧，把整段响亮录音误判成没声音（activeRatio=0）
+  const speechLevel = rmsSorted[Math.floor(rmsSorted.length * 0.9)] || 0;
+  const baseThresh = Math.max(0.012, noiseFloor * 3);
+  const actThresh = (speechLevel > 0 && baseThresh >= speechLevel)
+    ? speechLevel * 0.3
+    : baseThresh;
   const active = frames.filter((f) => f.rms > actThresh);
   const activeRatio = active.length / frames.length;
 
@@ -623,14 +703,20 @@ function transcribeCloudQueued(pcmBuf, round, opts) {
   // 按轮次给格式偏置：第二轮只读数字串，提示逐位转写；绝不含具体验证码。
   // 数字明确告知中/英文读法均可（Whisper 对英文数字词归一最稳，用户实测「读英文才过」，正式双语支持）
   const isCode = round && round.type === 'repeat_code';
+  // prompt 只给格式偏置：不放示例数字串（Whisper 会照抄示例，导致与当轮码不符或误过），
+  // 也不放承诺句词表（等于把答案喂给 ASR，含糊朗读也可能被补全）。保持简短，
+  // 长指令句对 2 秒左右的短数字音频反而容易诱发省略号/空转写。
+  // 验证码关以中文读法为主：第一遍强制 zh + 中文提示（短音频自动判语种容易误判），
+  // 换参重试再自动判语种兜底英文读法，最后一遍按已识别文本语种强制。承诺句固定 zh。
+  const language = isCode ? ((opts && opts.language) || '') : 'zh';
   const prompt = isCode
-    ? (opts && opts.alt
-      ? '逐位读出的数字验证码，读数可能是中文或英文（如 三八二三 或 three eight two three），请把每个数字依次转写成阿拉伯数字，只输出数字。'
-      : '这是一段清晰逐位读出的数字验证码（中文或英文读法均可），请把听到的每个数字依次转写成阿拉伯数字，不要加标点、单位或任何文字。')
+    ? (language === 'en'
+      ? 'A numeric verification code read digit by digit.'
+      : (language === 'zh' ? '逐位朗读的中文数字验证码。' : '数字验证码，中英文读法均可。'))
     : (opts && opts.alt
-      ? '请逐字仔细听这段简体中文普通话朗读并转写为简体中文，数字用阿拉伯数字表示。'
-      : '简体中文普通话朗读，身份承诺句。词表：我已年满十八周岁、本人已满、我声明、我确认、同意遵守平台规则、现在开始验证、谢谢。请用简体中文转写，数字用阿拉伯数字表示。');
-  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown }));
+      ? '简体中文普通话朗读。'
+      : '简体中文普通话朗读，数字用阿拉伯数字表示。');
+  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown, language }));
   asrCloudChain = p.catch(() => {});
   return p;
 }
@@ -790,7 +876,8 @@ module.exports = function createVoiceVerify(opts) {
   function contentCheck(r, asr, analysis) {
     const asrNorm = normText(asr.text);
     const targetNorm = normText(r.challenge_text);
-    const codeOk = codeMatches(asrNorm, r.code);
+    // 两种归一都查：「十八」按 18 读（1823）与「十」是「四」听错（4823）都可能是原意
+    const codeOk = codeMatches(asrNorm, r.code) || codeMatches(normText(asr.text, true), r.code);
     if (r.type === 'sentence') {
       // 第一轮：只校验承诺句内容（不含随机码）
       const sim = similarity(asrNorm, targetNorm);
@@ -1049,7 +1136,7 @@ module.exports = function createVoiceVerify(opts) {
     // 本地/云端 ASR：第一遍按自然语速（不降速、保声调与音高）
     let asr;
     try {
-      asr = await callAsr(pcmBuf, r, analysis, { slowdown: 1 });
+      asr = await callAsr(pcmBuf, r, analysis, { slowdown: 1, language: 'zh' });
     } catch (e) {
       // ASR 异常（429/超时/网络）一律不计次数；第二轮原地重录验证码
       if (roundNo === 2) {
@@ -1061,26 +1148,48 @@ module.exports = function createVoiceVerify(opts) {
       logSession(s);
       return { status: 200, body: { ok: false, status: 'failed', reason: 'asr_timeout', retryable: true, counted: false, retriesLeft, asrError: String((e && e.message) || e).slice(0, 200) } };
     }
-    // 换参重试（best-of-two）：第一遍不匹配/乱码时，换降速 0.68 + 备用提示词再试一遍取更优。
-    // 快读/连读用户由重试兜底；正常语速不再被固定降速（音高被压、声调变形）拖累识别。
+    // 换参重试（best-of）：第一遍不匹配/乱码时换参数再试，取更优一遍。
+    // 验证码关最多三遍：自然语速强制中文 -> 0.68 变速不变调自动判语种 -> 0.85 + 按已识别
+    // 文本语种强制语言。快读/连读/语种误判分别由后两遍兜底；任一遍读对即通过，
+    // 全部失败才让用户重录。承诺句保持两遍，避免无谓增加 ASR 调用与延迟。
     {
       const speechLikeOf = (t) => {
         const raw = String((t && t.text) || '').trim();
         const n = normText(raw);
         return (r.type === 'repeat_code')
-          ? /\d/.test(n)
+          // 同音字/拼音转写（散吧儿散、san ba）归一后没有阿拉伯数字，也算有效语音
+          ? codeDigitCandidates(n).some((d) => d.length >= 3)
           : (raw.length >= 4 && /[\u4e00-\u9fff]/.test(raw) && n.length >= 6);
       };
       const scoreOf = (t) => {
         if (!speechLikeOf(t)) return 0;
         const c = contentCheck(r, t, analysis);
-        return c.reason ? 1 + (c.similarity || 0) * 0.5 : 2;
+        if (!c.reason) return 2;
+        if (r.type === 'repeat_code') {
+          // 按候选数字串与验证码的接近程度排序：位数对齐且同位相同越多越优，
+          // 避免省略号/漏位转写靠文本相似度压过位数完整的转写
+          const best = Math.max(0, ...codeDigitCandidates(normText(t.text)).map((d) => {
+            let same = 0;
+            for (let i = 0; i < Math.min(d.length, r.code.length); i++) if (d[i] === r.code[i]) same++;
+            return same / r.code.length - Math.abs(d.length - r.code.length) * 0.1;
+          }));
+          return 1 + Math.max(0, best) * 0.5;
+        }
+        return 1 + (c.similarity || 0) * 0.5;
       };
-      if (scoreOf(asr) < 2) {
+      const retryParams = [{ slowdown: 0.68, alt: true, language: '' }];
+      if (r.type === 'repeat_code') retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
+      for (const params of retryParams) {
+        if (scoreOf(asr) >= 2) break;
         try {
-          const asr2 = await callAsr(pcmBuf, r, analysis, { slowdown: 0.68, alt: true });
-          if (scoreOf(asr2) > scoreOf(asr)) asr = asr2;
-        } catch { /* 换参重试异常就按第一遍结果走 */ }
+          const { forceLang, ...rest } = params;
+          if (forceLang) {
+            const seen = String((asr && asr.text) || '');
+            rest.language = /[\u4e00-\u9fff]/.test(seen) ? 'zh' : (/[a-zA-Z]/.test(seen) ? 'en' : 'zh');
+          }
+          const next = await callAsr(pcmBuf, r, analysis, rest);
+          if (scoreOf(next) > scoreOf(asr)) asr = next;
+        } catch { /* 换参重试异常就按已有结果走 */ }
       }
     }
     r.asr = asr;
@@ -1090,7 +1199,9 @@ module.exports = function createVoiceVerify(opts) {
       const rawText = String((asr && asr.text) || '').trim();
       const normAll = normText(rawText);
       const speechLike = (r.type === 'repeat_code')
-        ? /\d/.test(normAll)                       // 第二轮：归一化后必须出现数字（三八二三→3823 也算）
+        // 第二轮：必须能提取出至少 3 位候选数字（中文/英文/同音字/拼音读法都算）；
+        // 英文幻觉乱码至多凑出 1 位，不会被当成读错码计次
+        ? codeDigitCandidates(normAll).some((d) => d.length >= 3)
         : (rawText.length >= 4 && /[\u4e00-\u9fff]/.test(rawText) && normAll.length >= 6);
       if (!speechLike) {
         if (roundNo === 2) {
@@ -1336,6 +1447,6 @@ module.exports = function createVoiceVerify(opts) {
 
   return {
     init, addChunk, submit, refresh, status, sessions,
-    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, codeMatchesLoose, extractCodeDigits, formantFrame, yinF0Frame, maleSuspect, SENTENCES, ROUND1_TTL_MS, ROUND2_TTL_MS },
+    _internal: { analyzePcm, streamAnalysis, crossAnalysis, normText, similarity, codeMatches, codeMatchesLoose, extractCodeDigits, codeDigitCandidates, formantFrame, yinF0Frame, maleSuspect, SENTENCES, ROUND1_TTL_MS, ROUND2_TTL_MS },
   };
 };
