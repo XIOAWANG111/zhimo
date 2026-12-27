@@ -1802,11 +1802,12 @@ $('message').addEventListener('blur', () => {
 
 $('end').onclick = () => {
   if (!window.confirm('确定结束这次聊天吗？结束后将无法找回对方。')) return;
-  if (socket.connected && !reconnecting) socket.emit('end_chat', { roomId: session.roomId });
+  if (aiMode) { finish('你已结束聊天。'); return; }
+  if (socket && socket.connected && !reconnecting && session) socket.emit('end_chat', { roomId: session.roomId });
   else socket.disconnect();
   finish('你已结束聊天。');
 };
-$('next').onclick = () => { if (matched && socket.connected && !reconnecting) begin(true); };
+$('next').onclick = () => { if (aiMode) { finish(); begin(true); return; } if (matched && socket.connected && !reconnecting) begin(true); };
 $('report').onclick = () => {
   if (!matched || $('report').disabled) return;
   if (!socket.connected || reconnecting) return modal('连接中断', '请在连接恢复后重试。');
