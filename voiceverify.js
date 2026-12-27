@@ -96,6 +96,11 @@ function normText(s, forCode) {
   return toSimplified(String(s || '')).normalize('NFKC').toLowerCase()
     // 承诺句里「十八」=18；验证码里「十」也可能是「四」被听错，保留「十」供同音候选映射
     .replace(/十八/g, forCode ? '十8' : '18')
+    // 承诺句常见 ASR 同音误听（实测：「已满」->「一马/一年满」、「周岁」->「周所以」），仅承诺句归一
+    .replace(/一年满/g, forCode ? '一年满' : '已满')
+    .replace(/一马/g, forCode ? '一马' : '已满')
+    .replace(/周所以/g, forCode ? '周所以' : '周岁')
+    .replace(/周所/g, forCode ? '周所' : '周岁')
     // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
     // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
     .replace(/\b(zero|oh)\b/g, '0')

@@ -785,7 +785,7 @@ function offerCaptureFallback(round) {
     btn = document.createElement('button');
     btn.id = 'voiceCaptureBtn';
     btn.className = 'primary';
-    btn.style.width = '100%';
+    btn.style.flex = '1 1 100%';
     btn.style.marginTop = '10px';
     const input = document.createElement('input');
     input.type = 'file';
