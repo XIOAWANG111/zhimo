@@ -106,6 +106,13 @@ function normText(s, forCode) {
     .replace(/周最/g, forCode ? '周最' : '周岁')
     .replace(/平坦规则/g, forCode ? '平坦规则' : '平台规则')
     .replace(/追走平台/g, forCode ? '追走平台' : '遵守平台')
+    // 承诺句相近字归一：快读/口音下声调与声母模糊，相近字按同一字算（仅承诺句）
+    .replace(/[曼慢]/g, forCode ? '曼' : '满')
+    .replace(/[州舟]/g, forCode ? '州' : '周')
+    .replace(/[最碎]/g, forCode ? '最' : '岁')
+    .replace(/追/g, forCode ? '追' : '遵')
+    .replace(/走/g, forCode ? '走' : '守')
+    .replace(/[些]/g, forCode ? '些' : '谢')
     // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
     // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
     .replace(/\b(zero|oh)\b/g, '0')
@@ -897,7 +904,8 @@ module.exports = function createVoiceVerify(opts) {
       const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
       // 关键词 + 相似度双通道（不要求逐字一致，兼容 Cloudflare 兜底的同音错字）：
       // 命中≥2 个关键词时 sim≥0.60 即可；命中≥1 时 sim≥0.68。快读/口音实测 sim≈0.65，乱读 sim≈0，仍被拦。
-      const textOk = (hits >= 3 && sim >= 0.45) || (hits >= 2 && sim >= 0.55) || (hits >= 1 && sim >= 0.65);
+      // 以女性声音判定为主，文本只需大部分相近：快读识别不准不误伤；完全乱读 sim≈0 仍拦
+      const textOk = (hits >= 2 && sim >= 0.40) || (hits >= 1 && sim >= 0.50) || sim >= 0.60;
       // 否定语义防护：逐字相似度无法识别「不同意/未满」这类反义承诺，必须显式拒绝
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
