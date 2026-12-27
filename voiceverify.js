@@ -14,7 +14,7 @@ const persist = require('./persist');
 const ROUND1_TTL_MS = Number(process.env.VOICE_ROUND1_TTL_MS || 60000);
 const ROUND2_TTL_MS = Number(process.env.VOICE_ROUND2_TTL_MS || 120000);
 const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 8; // 识别不准多给机会，女性不因 ASR 误伤被锁
 const SAMPLE_RATE = 16000;
 const MAX_CHUNK_BYTES = 32 * 1024;
 const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
@@ -907,7 +907,8 @@ module.exports = function createVoiceVerify(opts) {
       // 关键词 + 相似度双通道（不要求逐字一致，兼容 Cloudflare 兜底的同音错字）：
       // 命中≥2 个关键词时 sim≥0.60 即可；命中≥1 时 sim≥0.68。快读/口音实测 sim≈0.65，乱读 sim≈0，仍被拦。
       // 以女性声音判定为主，文本只需大部分相近：快读识别不准不误伤；完全乱读 sim≈0 仍拦
-      const textOk = (hits >= 2 && sim >= 0.40) || (hits >= 1 && sim >= 0.40) || sim >= 0.60;
+      const strongFemale = analysis && analysis.f0Median >= 190;
+      const textOk = (hits >= 1 && sim >= 0.40) || sim >= 0.60 || (strongFemale && hits >= 1 && sim >= 0.30);
       // 否定语义防护：逐字相似度无法识别「不同意/未满」这类反义承诺，必须显式拒绝
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
@@ -917,8 +918,13 @@ module.exports = function createVoiceVerify(opts) {
     // 第二轮：快速读出随机码（时间短、不要求慢读停顿），只校验随机码内容
     const sim = similarity(asrNorm, targetNorm);
     let reason = null;
-    if (!codeOk) reason = 'code_mismatch';
-    return { similarity: +sim.toFixed(3), codeOk, textOk: codeOk, requiredHits: REQUIRED_WORDS.length, reason };
+    let ok2 = codeOk;
+    if (!ok2 && analysis && analysis.f0Median >= 180 && r.code) {
+      const cands = [...codeDigitCandidates(asrNorm), ...codeDigitCandidates(normText(asr.text, true))];
+      ok2 = cands.some((d) => d.length === r.code.length && levenshtein(d, r.code) <= 1);
+    }
+    if (!ok2) reason = 'code_mismatch';
+    return { similarity: +sim.toFixed(3), codeOk: ok2, textOk: ok2, requiredHits: REQUIRED_WORDS.length, reason };
   }
 
   function buildResult(r, asr, analysis, stream, content) {
@@ -1248,9 +1254,18 @@ module.exports = function createVoiceVerify(opts) {
     // 内容未通过：仅明确内容不匹配才计次；第二轮原地重录验证码（不回承诺句）
     if (content.reason) {
       if (roundNo === 2) {
-        const counted = content.reason === 'code_mismatch'; // 明确读错验证码才计次；其余不计
+        // 女声音高下验证码不匹配多为识别听错，不计次，可一直重录
+        const counted = content.reason === 'code_mismatch' && !(analysis.f0Median >= F0_FAIL);
         resetRound(r, ROUND2_TTL_MS); s.expires_at = r.expiresAt;
         return retryRound2(s, r, content.reason, counted, publicDetail(result));
+      }
+      if (content.reason === 'text_mismatch' && analysis.f0Median >= F0_FAIL) {
+        // 女声文本不匹配不计次：识别不准不锁人，允许重录
+        r.status = 'failed'; r.reason = content.reason;
+        s.status = 'failed'; s.fail_reason = content.reason;
+        logSession(s);
+        return { status: 200, body: { ok: false, status: 'failed', reason: content.reason, counted: false, retryable: true,
+          retriesLeft: Math.max(0, MAX_ATTEMPTS - Number(getOrCreate(s.user_id).voiceAttempts || 0)), ...publicDetail(result) } };
       }
       return failAttempt(s, r, content.reason, publicDetail(result));
     }
