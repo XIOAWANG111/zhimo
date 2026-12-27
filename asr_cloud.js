@@ -39,6 +39,7 @@ function configured() {
   if (p === 'openai') return !!process.env.OPENAI_API_KEY;
   if (p === 'cloudflare') return !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
   if (p === 'azure') return !!(process.env.AZURE_ENDPOINT && process.env.AZURE_API_KEY && process.env.AZURE_DEPLOYMENT);
+  if (p === 'qwen') return !!process.env.DASHSCOPE_API_KEY;
   return false;
 }
 
@@ -228,6 +229,38 @@ async function cfWhisper(wav, language) {
   const text = json && json.result ? String(json.result.text || '') : '';
   return text.trim();
 }
+// Qwen3-ASR-Flash（阿里通义，中文 CER 约为 Whisper 的 1/3）：DashScope OpenAI 兼容接口
+// 环境变量：DASHSCOPE_API_KEY；DASHSCOPE_BASE_URL 默认新加坡国际站（境外处理，与隐私说明一致）
+async function qwenAsr(wav, language) {
+  const base = (process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1').replace(/\/$/, '');
+  const body = {
+    model: process.env.QWEN_ASR_MODEL || 'qwen3-asr-flash',
+    messages: [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: 'data:audio/wav;base64,' + wav.toString('base64') } }] }],
+    stream: false,
+    asr_options: { enable_itn: true, ...(language ? { language } : {}) },
+  };
+  let resp;
+  try {
+    resp = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + process.env.DASHSCOPE_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (e) {
+    throw Object.assign(new Error('qwen ASR network error'), { code: 'asr_timeout' });
+  }
+  if (!resp.ok) {
+    const t = await resp.text().catch(() => '');
+    throw Object.assign(new Error('qwen ASR http ' + resp.status + ' ' + t.slice(0, 120)), { code: 'asr_unavailable' });
+  }
+  const json = await resp.json().catch(() => null);
+  const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) return content.map((c) => (c && c.text) || '').join('').trim();
+  return '';
+}
+
 // Azure Speech：需 endpoint + key + deployment，未完整联调（占位，抛不可用）
 async function azureStt() {
   throw Object.assign(new Error('azure provider 未实现，请用 groq/openai/cloudflare'), { code: 'asr_unavailable' });
@@ -255,13 +288,14 @@ async function recognize(pcm16, opts = {}) {
     try {
       text = await groqWhisper(wav, extraFields, language); // 内部已含 large-v3↔turbo 的 429 互切
     } catch (e) {
-      // Groq 全桶限流/不可用时，自动切 Cloudflare Whisper 兜底（额度更大、独立配额）
-      if (!cfReady) throw e;
-      text = await cfWhisper(wav, language);
-      used = 'cloudflare(fallback)';
+      // Groq 全桶限流/不可用时，依次切 Qwen3-ASR / Cloudflare Whisper 兜底（独立配额）
+      if (process.env.DASHSCOPE_API_KEY) { text = await qwenAsr(wav, language); used = 'qwen(fallback)'; }
+      else if (cfReady) { text = await cfWhisper(wav, language); used = 'cloudflare(fallback)'; }
+      else throw e;
     }
   } else if (p === 'openai') text = await openaiWhisper(wav, extraFields, language);
   else if (p === 'cloudflare') text = await cfWhisper(wav, language);
+  else if (p === 'qwen') text = await qwenAsr(wav, language);
   else if (p === 'azure') text = await azureStt(wav);
   else throw Object.assign(new Error('unknown ASR cloud provider: ' + p), { code: 'asr_unavailable' });
   return { text, confidence: null, provider: used };
