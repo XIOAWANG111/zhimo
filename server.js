@@ -250,17 +250,22 @@ app.post('/api/ai-chat', async (req, res) => {
     const msgs = history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
       .map(m => ({ role: m.role, content: String(m.content).slice(0, 500) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.json({ ok: false, message: '消息为空' });
+    const models = [process.env.AI_CHAT_MODEL, 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'].filter(Boolean);
+    let text = null;
+    for (const model of models) {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.GROQ_API_KEY },
       body: JSON.stringify({
-        model: process.env.AI_CHAT_MODEL || 'llama-3.3-70b-versatile',
+        model,
         temperature: 0.9, max_tokens: 120,
         messages: [{ role: 'system', content: '你是小茉，指茉的AI陪聊，明确是AI不是真人。像朋友微信聊天：回复短，一两句，口语化，带语气词，偶尔用表情符号。认真接对方的话，记住上下文，不要书面腔，不要说"作为AI"，不要长篇大论。对方聊什么就顺着聊，适当反问。' }, ...msgs],
       }),
     });
-    const j = await r.json();
-    const text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    const j = await r.json().catch(() => null);
+    text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    if (text) break;
+    }
     if (!text) return res.json({ ok: false, message: 'AI暂时没回应' });
     res.json({ ok: true, text: text.trim() });
   } catch (e) { res.json({ ok: false, message: 'AI暂时没回应' }); }
