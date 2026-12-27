@@ -47,6 +47,7 @@ a{color:var(--accent)}
 
   <div id="panel" hidden>
     <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
+    <div id="reports"></div>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
 
     <div class="card" id="inviteCard">
@@ -187,7 +188,7 @@ async function load() {
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
     (reported.length ? reported.map((r) => `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}</div>`).join('') : '<div class="meta">暂无举报</div>');
-  $('list').appendChild(repEl);
+  $('reports').innerHTML=''; $('reports').appendChild(repEl);
   for (const r of d.list) {
     const el = document.createElement('div');
     el.className = 'rec' + (r.decision === 'pending' ? ' pending' : '');
