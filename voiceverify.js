@@ -738,7 +738,7 @@ function transcribeCloudQueued(pcmBuf, round, opts) {
     : (opts && opts.alt
       ? '简体中文普通话快速朗读成年承诺，含年满、周岁、同意、遵守、平台规则等词，数字用阿拉伯数字表示。'
       : '简体中文普通话朗读成年承诺，含年满、周岁、同意、遵守、平台规则等词，数字用阿拉伯数字表示。');
-  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown, language }));
+  const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown, language, temperature: opts && opts.temperature }));
   asrCloudChain = p.catch(() => {});
   return p;
 }
@@ -1203,9 +1203,9 @@ module.exports = function createVoiceVerify(opts) {
       const retryParams = [{ slowdown: 0.68, alt: true, language: '' }];
       if (r.type === 'repeat_code') {
         retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
-        retryParams.push({ slowdown: 0.5, alt: true, forceLang: true }); // 快读连读兜底：拉长一倍再识别
+        retryParams.push({ slowdown: 0.5, alt: true, forceLang: true, temperature: 0.2 }); // 快读连读兜底：拉长一倍+换解码再识别
       }
-      else retryParams.push({ slowdown: 0.5, alt: true, language: '' });
+      else retryParams.push({ slowdown: 0.5, alt: true, language: '', temperature: 0.2 });
       for (const params of retryParams) {
         if (scoreOf(asr) >= 2) break;
         try {

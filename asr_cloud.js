@@ -52,7 +52,7 @@ async function postWhisper(url, apiKey, wav, model, extraFields, language) {
   if (language) fd.append('language', language);
   fd.append('response_format', 'json');
   // temperature=0 取确定解码，显著减少数字串漏位/并位与同音错字
-  fd.append('temperature', '0');
+  if (!extraFields || extraFields.temperature === undefined) fd.append('temperature', '0');
   for (const [k, v] of Object.entries(extraFields || {})) {
     if (v !== undefined && v !== null && v !== '') fd.append(k, v);
   }
@@ -127,8 +127,14 @@ function preparePcmForAsr(pcm16, sampleRate) {
   if (peak > 0 && peak * gain > 0.95) gain = 0.95 / peak;
 
   const out = Buffer.alloc((end - start) * 2);
+  let hpPrevIn = 0, hpPrevOut = 0;
+  const hpAlpha = 0.97; // 约 80Hz 高通，去手机握持/风噪低频隆隆声
   for (let i = start; i < end; i++) {
-    let v = Math.round(x[i] * gain * 32767);
+    const hp = hpAlpha * (hpPrevOut + x[i] - hpPrevIn);
+    hpPrevIn = x[i]; hpPrevOut = hp;
+    let y = hp * gain;
+    y = Math.tanh(y * 1.6) / Math.tanh(1.6); // 软压缩：强音节压一点、弱音节相对抬升
+    let v = Math.round(y * 32767);
     if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
     out.writeInt16LE(v, (i - start) * 2);
   }
@@ -281,7 +287,7 @@ async function recognize(pcm16, opts = {}) {
   const prepared = preparePcmForAsr(pcm16, sampleRate);
   const wav = pcm16ToWav(timeStretchPcm(prepared, factor), sampleRate);
   const cfReady = !!(process.env.CF_ACCOUNT_ID && process.env.CF_API_TOKEN);
-  const extraFields = { prompt: opts.prompt || DEFAULT_PROMPT };
+  const extraFields = { prompt: opts.prompt || DEFAULT_PROMPT, ...(opts.temperature !== undefined ? { temperature: String(opts.temperature) } : {}) };
   let text = '';
   let used = p;
   if (p === 'groq') {
