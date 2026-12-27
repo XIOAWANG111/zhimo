@@ -212,6 +212,7 @@ async function load() {
       ${r.challengeCode ? `<div class="meta">随机数字应读：<b style="font-size:16px;letter-spacing:4px;color:#b3564a">${r.challengeCode}</b></div>` : ''}
       ${r.challengeAudio ? '<audio controls preload="none" data-audio="' + r.challengeAudio + '" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
+      ${(r.photos && r.photos.length) ? '<div class="meta">聊天照片（保存7天）：' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '</div><img style="max-width:100%;border-radius:10px;display:none;margin:8px 0">' : ''}
       ${r.video ? '<video controls preload="none" playsinline></video>' : ''}
       <div class="actions">
         ${r.video ? '<button class="secondary" data-act="loadvideo" data-file="' + r.video + '">播放手部视频</button>' : ''}
@@ -237,6 +238,12 @@ $('list').addEventListener('click', async (e) => {
     audio.src = URL.createObjectURL(await res.blob());
     audio.play();
     return;
+  }
+  if (act === 'loadphoto') {
+    const img = btn.closest('.rec').querySelector('img');
+    const res = await fetch('/api/admin/photo/' + btn.dataset.file, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) return alert('照片加载失败');
+    img.src = URL.createObjectURL(await res.blob()); img.style.display = 'block'; return;
   }
   if (act === 'loadvideo') {
     const file = btn.dataset.file;
