@@ -250,7 +250,7 @@ app.post('/api/ai-chat', async (req, res) => {
     const msgs = history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
       .map(m => ({ role: m.role, content: String(m.content).slice(0, 500) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.json({ ok: false, message: '消息为空' });
-    const models = [process.env.AI_CHAT_MODEL, 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'].filter(Boolean);
+    const models = [process.env.AI_CHAT_MODEL, 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'].filter(Boolean);
     let text = null;
     for (const model of models) {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
