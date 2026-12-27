@@ -914,7 +914,9 @@ module.exports = function createVoiceVerify(opts) {
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
       if (!textOk || negated) reason = 'text_mismatch';
-      return { similarity: +sim.toFixed(3), codeOk: true, textOk, requiredHits: hits, reason };
+      // 读承诺句前还说了别的话（AI 助手播报典型特征）：文本明显长于目标句 -> 强信号转人工
+      const extraSpeech = asrNorm.length > targetNorm.length * 1.6 + 6;
+      return { similarity: +sim.toFixed(3), codeOk: true, textOk, requiredHits: hits, reason, extraSpeech };
     }
     // 第二轮：快速读出随机码（时间短、不要求慢读停顿），只校验随机码内容
     const sim = similarity(asrNorm, targetNorm);
@@ -932,7 +934,7 @@ module.exports = function createVoiceVerify(opts) {
         });
     }
     if (!ok2) reason = 'code_mismatch';
-    return { similarity: +sim.toFixed(3), codeOk: ok2, textOk: ok2, requiredHits: REQUIRED_WORDS.length, reason };
+    return { similarity: +sim.toFixed(3), codeOk: ok2, textOk: ok2, requiredHits: REQUIRED_WORDS.length, reason, extraSpeech: asrNorm.length > 14 };
   }
 
   function buildResult(r, asr, analysis, stream, content) {
@@ -1257,6 +1259,7 @@ module.exports = function createVoiceVerify(opts) {
     }
     const content = contentCheck(r, asr, analysis);
     const result = buildResult(r, asr, analysis, stream, content);
+    if (content.extraSpeech && !result.flags.includes('extra_speech')) result.flags.push('extra_speech');
     r.result = result;
 
     // 内容未通过：仅明确内容不匹配才计次；第二轮原地重录验证码（不回承诺句）

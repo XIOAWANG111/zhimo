@@ -50,6 +50,8 @@ const VOICE_REASON_TEXT = {
   multi_account_same_device: '检测到同设备多账号，已转人工复核。',
   shared_device: '检测到同设备多账号风险，已转人工复核。',
   device_risk: '设备环境异常，已转人工复核。',
+  extra_speech: '检测到朗读内容之外还有其他语音（疑似 AI 助手播报），已转人工复核。',
+
   fallback_review: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
   fallback_mode: '当前设备/浏览器降级为录音复核模式（不给高可信）：已提交人工复核。建议改用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。',
   risk_signal: '检测到风险信号，已转人工复核。',
