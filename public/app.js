@@ -941,7 +941,7 @@ loadFriends();
 initVoiceSessionV2();
 
 // ==================== 聊天 ====================
-let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0;
+let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0, aiMode = false, aiHistory = [];
 let session = null, reconnecting = false, watchdog, retryLimit;
 let groupMode = false, groupTopic = 'random', groupCount = 1, groupNick = '';
 let voiceOnly = false, picOnly = false;
@@ -955,7 +955,17 @@ function modal(t, m) {
 $('modalClose').onclick = () => $('modal').classList.add('hidden');
 
 function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const tick = () => { const sec = Math.floor((Date.now() - waitStartedAt) / 1000); $('waitTime').textContent = `已等待 ${sec} 秒`;
-  if (sec >= 15 && !$('aiCompanionBtn')) { const b = document.createElement('button'); b.id = 'aiCompanionBtn'; b.className = 'secondary'; b.textContent = '真人还没上线？先和小茉 AI 陪聊'; b.onclick = () => window.open('/ai-test.html', '_blank'); const a = document.querySelector('#matching .actions'); if (a) a.appendChild(b); } }; tick(); waitTimer = setInterval(tick, 1000); }
+  if (sec >= 15 && queued && !matched && !aiMode) enterAiChat(); }; tick(); waitTimer = setInterval(tick, 1000); }
+function enterAiChat() {
+  aiMode = true; aiHistory = [];
+  $('nickname').textContent = '小茉（AI陪聊）';
+  $('chatScope').textContent = 'AI陪聊 · 真人上线自动切换';
+  $('messages').replaceChildren(); $('message').value = '';
+  $('icebreaker').classList.add('hidden');
+  addMessage('系统', '暂时没有真人在线，先由小茉（AI）陪你聊，真人上线会自动为你切换。', false, true);
+  addMessage('小茉', 'hi呀，我是小茉，AI陪聊。这么晚还没睡，在想什么呢？', false);
+  show('chat');
+}
 function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
 
 function show(id) {
@@ -1041,7 +1051,7 @@ function finish(reason) {
   clearTimeout(watchdog); clearTimeout(retryLimit);
   stopVoiceRecord(); closePhotoViewer();
   if (groupMode && socket && socket.connected) socket.emit('leave_group');
-  session = null; matched = queued = reconnecting = false; groupMode = false; voiceOnly = false; picOnly = false; friendUnlocked = false;
+  session = null; matched = queued = reconnecting = false; aiMode = false; aiHistory = []; groupMode = false; voiceOnly = false; picOnly = false; friendUnlocked = false;
   document.body.classList.remove('voice-only');
   document.body.classList.remove('pic-only');
   $('voiceBtn').classList.add('hidden');
@@ -1125,7 +1135,7 @@ function getSocket() {
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued && !data.friendRoom) { socket.emit('end_chat', { roomId: data.roomId }); return; }
-    session = data; session.online = true; queued = false; matched = true; reconnecting = false; stopWaitTimer();
+    session = data; session.online = true; queued = false; matched = true; aiMode = false; aiHistory = []; reconnecting = false; stopWaitTimer();
     friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
@@ -1724,6 +1734,7 @@ photoInput.onchange = async () => {
 $('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('提示', '对方暂时离线，请稍后再试。'); };
 
 function canSend() {
+  if (aiMode) return true;
   if (groupMode) return socket && socket.connected;
   return matched && socket && socket.connected && !reconnecting && session && session.online;
 }
@@ -1735,6 +1746,18 @@ function send() {
   status.className = 'delivery'; status.textContent = '发送中…'; bubble.append(status);
   $('message').value = '';
   $('icebreaker').classList.add('hidden'); // 发出第一句话后隐藏开场白
+  if (aiMode) {
+    status.remove(); aiHistory.push({ role: 'user', content: text });
+    const typing = addMessage('小茉', '对方正在输入…', false);
+    setTimeout(async () => {
+      try { const r = await fetch('/api/ai-chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ history: aiHistory }) });
+        const j = await r.json(); typing.remove();
+        if (j.ok) { aiHistory.push({ role: 'assistant', content: j.text }); addMessage('小茉', j.text, false); }
+        else addMessage('小茉', '我刚刚走神了，再说一次？', false);
+      } catch (_) { typing.remove(); addMessage('小茉', '网络不太好，再发一次？', false); }
+    }, 800 + Math.random() * 1500);
+    return;
+  }
   if (groupMode) {
     if (!socket.connected) { status.textContent = '未送达，请检查连接。'; return; }
     socket.timeout(9000).emit('group_message', { text }, (err, result) => {
