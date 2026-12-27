@@ -86,6 +86,10 @@ async function detectVirtualMic() {
 }
 
 function micErrorText(e) {
+  // 推特/微信等内置浏览器通常不给网页麦克风权限，报错时直接引导跳系统浏览器，别让用户反复试
+  if (typeof inAppName !== 'undefined' && inAppName) {
+    return `「${inAppName}」内置浏览器不给网页麦克风权限，录音用不了。请点右上角「···」→「在浏览器打开」，或点上方「复制链接」粘贴到 Safari / Chrome 打开。`;
+  }
   if (!e) return '无法访问麦克风';
   if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return '麦克风权限被拒绝，请在浏览器设置里允许麦克风后重试。';
   if (e.name === 'NotFoundError') return '未检测到麦克风设备。';
@@ -1836,7 +1840,7 @@ function detectInApp() {
 }
 const inAppName = detectInApp();
 if (inAppName) {
-  $('inappText').textContent = `你在「${inAppName}」内打开，可点 🎙 试录音；若系统不给麦克风权限，点右上角「···」→「在浏览器打开」即可。`;
+  $('inappText').textContent = `你在「${inAppName}」内打开，内置浏览器通常不给麦克风权限，语音验证会失败。请点右上角「···」→「在浏览器打开」，或复制链接到 Safari / Chrome 打开再验证。`;
   $('inappBanner').classList.remove('hidden');
 }
 $('inappClose').onclick = () => $('inappBanner').classList.add('hidden');
