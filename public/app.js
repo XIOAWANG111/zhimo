@@ -955,7 +955,7 @@ function modal(t, m) {
 $('modalClose').onclick = () => $('modal').classList.add('hidden');
 
 function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const tick = () => { const sec = Math.floor((Date.now() - waitStartedAt) / 1000); $('waitTime').textContent = `已等待 ${sec} 秒`;
-  if (sec >= 15 && queued && !matched && !aiMode) enterAiChat(); }; tick(); waitTimer = setInterval(tick, 1000); }
+  /* AI陪聊先下线（2026-12-27）：匹配不到真人只等待，不自动进AI */ }; tick(); waitTimer = setInterval(tick, 1000); }
 function enterAiChat() {
   aiMode = true; aiHistory = [];
   $('nickname').textContent = '小茉（AI陪聊）';
