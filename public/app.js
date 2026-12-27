@@ -182,8 +182,8 @@ function applyVoiceRoundUI() {
     $('challengeHint').classList.add('hidden'); // 第一轮只读句子，不显示验证码
     $('voiceStart').textContent = '开始朗读';
     $('voiceStatus').textContent = s.mode === 'strict'
-      ? '第一轮：点击「开始朗读」，用自然语速读出上方句子；通过后立即进入验证码关。'
-      : '点击「开始朗读」，用自然语速读出上方句子；降级模式结果仅转人工复核。';
+      ? '第一轮：点击「开始朗读」，放慢语速、逐字清晰读出上方句子（别快读）；通过后立即进入验证码关。'
+      : '点击「开始朗读」，放慢语速、逐字清晰读出上方句子（别快读）；降级模式结果仅转人工复核。';
   }
 }
 function voiceModeTipEl() {
@@ -810,6 +810,7 @@ function offerCaptureFallback(round) {
         $('voiceStatus').textContent = '录音文件无法解析，请换系统浏览器打开再验证。';
       }
     };
+    $('voiceStart').parentNode.style.flexWrap = 'wrap';
     $('voiceStart').parentNode.appendChild(btn);
     $('voiceStart').parentNode.appendChild(input);
   }

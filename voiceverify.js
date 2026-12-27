@@ -101,6 +101,11 @@ function normText(s, forCode) {
     .replace(/一马/g, forCode ? '一马' : '已满')
     .replace(/周所以/g, forCode ? '周所以' : '周岁')
     .replace(/周所/g, forCode ? '周所' : '周岁')
+    // 快读/口音下承诺句关键词同音误听（实测：「同意」->「同一」、「周岁」->「周最」、「平台」->「平坦」）
+    .replace(/同一/g, forCode ? '同一' : '同意')
+    .replace(/周最/g, forCode ? '周最' : '周岁')
+    .replace(/平坦规则/g, forCode ? '平坦规则' : '平台规则')
+    .replace(/追走平台/g, forCode ? '追走平台' : '遵守平台')
     // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
     // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
     .replace(/\b(zero|oh)\b/g, '0')
@@ -888,8 +893,8 @@ module.exports = function createVoiceVerify(opts) {
       const sim = similarity(asrNorm, targetNorm);
       const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
       // 关键词 + 相似度双通道（不要求逐字一致，兼容 Cloudflare 兜底的同音错字）：
-      // 命中≥2 个关键词时 sim≥0.70 即可；命中≥1 时 sim≥0.75。乱读实测 sim≈0，仍被拦。
-      const textOk = (hits >= 2 && sim >= 0.70) || (hits >= 1 && sim >= 0.75);
+      // 命中≥2 个关键词时 sim≥0.60 即可；命中≥1 时 sim≥0.68。快读/口音实测 sim≈0.65，乱读 sim≈0，仍被拦。
+      const textOk = (hits >= 3 && sim >= 0.50) || (hits >= 2 && sim >= 0.60) || (hits >= 1 && sim >= 0.68);
       // 否定语义防护：逐字相似度无法识别「不同意/未满」这类反义承诺，必须显式拒绝
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
