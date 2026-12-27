@@ -435,13 +435,13 @@ function handleVoiceV2Result(d, round) {
     // 刷新验证码有效期与内容（服务端已刷新，同步到前端）
     if (voiceSession) {
       voiceSession.expiresAt = d.expiresAt || voiceSession.expiresAt;
-      if (d.challengeCode) voiceSession.challengeCode = d.challengeCode;
+      if (d.challengeCode) { voiceSession.challengeCode = d.challengeCode; $('voiceCode').textContent = d.challengeCode; }
     }
     $('challengeHint').classList.remove('hidden'); // 明确保留验证码显示
     $('voiceResult').innerHTML = '<div class="' + (counted ? 'bad' : 'warn') + '">' + (VOICE_REASON_TEXT[reason] || '请重新读取验证码。') + '</div>'
       + (d.asrText && voiceTextLooksLikeSpeech(d.asrText) ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
       + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
-    $('voiceStatus').textContent = '请再读一次下方验证码（无需重读承诺句），读完停顿一下自动判定。';
+    $('voiceStatus').textContent = '已刷新新验证码，请读下方新验证码（无需重读承诺句），读完停顿一下自动判定。';
     $('voiceRetry').hidden = false;
     resetVoiceStartBtn();
     return;

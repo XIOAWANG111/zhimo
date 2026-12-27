@@ -1070,6 +1070,11 @@ module.exports = function createVoiceVerify(opts) {
 
   // 第二轮失败但保留验证码、原地重录（不跳回承诺句，不销毁 session）
   function retryRound2(s, r, reason, counted, extra) {
+    // 没识别到/识别错：刷新一个新验证码再读，不让用户对着旧码反复试
+    if (reason !== 'expired') {
+      r.code = randomCode();
+      r.challenge_text = '验证码 ' + r.code + '。';
+    }
     const v = getOrCreate(s.user_id);
     if (counted) v.voiceAttempts = Number(v.voiceAttempts || 0) + 1;
     const retriesLeft = Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0));
