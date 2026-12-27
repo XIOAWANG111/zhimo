@@ -1070,11 +1070,6 @@ module.exports = function createVoiceVerify(opts) {
 
   // 第二轮失败但保留验证码、原地重录（不跳回承诺句，不销毁 session）
   function retryRound2(s, r, reason, counted, extra) {
-    // 没识别到/识别错：刷新一个新验证码再读，不让用户对着旧码反复试
-    if (reason !== 'expired') {
-      r.code = randomCode();
-      r.challenge_text = '验证码 ' + r.code + '。';
-    }
     const v = getOrCreate(s.user_id);
     if (counted) v.voiceAttempts = Number(v.voiceAttempts || 0) + 1;
     const retriesLeft = Math.max(0, MAX_ATTEMPTS - Number(v.voiceAttempts || 0));
@@ -1466,6 +1461,8 @@ module.exports = function createVoiceVerify(opts) {
     const ttlMs = roundNo === 2 ? ROUND2_TTL_MS : ROUND1_TTL_MS;
     // 本轮已过期或被上一轮重试置为非 pending 时，允许恢复本轮（保持验证码不变）
     if (meta && meta.reset) {
+      // 点击「开始读验证码」时才刷新新验证码（失败后不立即换码）
+      if (roundNo === 2) { r.code = randomCode(); r.challenge_text = '验证码 ' + r.code + '。'; }
       resetRound(r, ttlMs);
       s.status = 'pending'; s.fail_reason = null;
     } else {

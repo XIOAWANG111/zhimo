@@ -269,7 +269,7 @@ async function refreshVoiceRound(reset) {
     const d = await r.json().catch(() => null);
     if (!d || !d.ok) return false;
     voiceSession.expiresAt = d.expiresAt || voiceSession.expiresAt;
-    if (d.challengeCode) voiceSession.challengeCode = d.challengeCode;
+    if (d.challengeCode) { voiceSession.challengeCode = d.challengeCode; $('voiceCode').textContent = d.challengeCode; }
     return true;
   } catch { return false; }
 }
@@ -441,7 +441,7 @@ function handleVoiceV2Result(d, round) {
     $('voiceResult').innerHTML = '<div class="' + (counted ? 'bad' : 'warn') + '">' + (VOICE_REASON_TEXT[reason] || '请重新读取验证码。') + '</div>'
       + (d.asrText && voiceTextLooksLikeSpeech(d.asrText) ? '<div class="heard">识别到：' + escapeVoiceHtml(String(d.asrText).slice(0, 80)) + '</div>' : '')
       + (left !== null ? '<div class="heard">' + (counted ? '剩余次数：' + left + ' 次' : '本次不计次数') + '</div>' : '');
-    $('voiceStatus').textContent = '已刷新新验证码，请读下方新验证码（无需重读承诺句），读完停顿一下自动判定。';
+    $('voiceStatus').textContent = '点击「开始读验证码」时会刷新新验证码，请读新验证码（无需重读承诺句）。';
     $('voiceRetry').hidden = false;
     resetVoiceStartBtn();
     return;
