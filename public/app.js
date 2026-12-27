@@ -954,7 +954,8 @@ function modal(t, m) {
 }
 $('modalClose').onclick = () => $('modal').classList.add('hidden');
 
-function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const tick = () => { $('waitTime').textContent = `已等待 ${Math.floor((Date.now() - waitStartedAt) / 1000)} 秒`; }; tick(); waitTimer = setInterval(tick, 1000); }
+function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const tick = () => { const sec = Math.floor((Date.now() - waitStartedAt) / 1000); $('waitTime').textContent = `已等待 ${sec} 秒`;
+  if (sec >= 15 && !$('aiCompanionBtn')) { const b = document.createElement('button'); b.id = 'aiCompanionBtn'; b.className = 'secondary'; b.textContent = '真人还没上线？先和小茉 AI 陪聊'; b.onclick = () => window.open('/ai-test.html', '_blank'); const a = document.querySelector('#matching .actions'); if (a) a.appendChild(b); } }; tick(); waitTimer = setInterval(tick, 1000); }
 function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
 
 function show(id) {
