@@ -182,6 +182,12 @@ async function load() {
   const pending = d.list.filter((r) => r.decision === 'pending').length;
   $('pendingCount').textContent = pending;
   $('list').innerHTML = '';
+  // 举报单独列表：被举报用户排最前，方便处理
+  const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => b.reports - a.reports);
+  const repEl = document.createElement('div'); repEl.className = 'rec';
+  repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
+    (reported.length ? reported.map((r) => `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}</div>`).join('') : '<div class="meta">暂无举报</div>');
+  $('list').appendChild(repEl);
   for (const r of d.list) {
     const el = document.createElement('div');
     el.className = 'rec' + (r.decision === 'pending' ? ' pending' : '');
