@@ -175,7 +175,7 @@ const CODE_HOMOPHONES = {
   '十': '4', '时': '4', '实': '4', '拾': '4',
   '无': '5', '武': '5', '舞': '5', '吾': '5', '伍': '5',
   '柳': '6', '留': '6', '溜': '6', '陆': '6', '牛': '6',
-  '气': '7', '妻': '7', '期': '7', '漆': '7', '柒': '7', '拐': '7',
+  '气': '7', '妻': '7', '期': '7', '漆': '7', '柒': '7', '拐': '7', '起': '7',
   '吧': '8', '把': '8', '爸': '8', '巴': '8', '捌': '8',
   '酒': '9', '久': '9', '就': '9', '救': '9', '玖': '9',
 };
@@ -922,7 +922,14 @@ module.exports = function createVoiceVerify(opts) {
     let ok2 = codeOk;
     if (!ok2 && analysis && analysis.f0Median >= 180 && r.code) {
       const cands = [...codeDigitCandidates(asrNorm), ...codeDigitCandidates(normText(asr.text, true))];
-      ok2 = cands.some((d) => d.length === r.code.length && levenshtein(d, r.code) <= 1);
+      ok2 = cands.some((d) => d.length === r.code.length && levenshtein(d, r.code) <= 1)
+        // 识别漏一位：候选三位是验证码的子序列也算读对（女声实时读，防重放靠随机码本身）
+        || cands.some((d) => {
+          if (d.length < 3 || d.length >= r.code.length) return false;
+          let i = 0;
+          for (const c of r.code) if (c === d[i]) i++;
+          return i === d.length;
+        });
     }
     if (!ok2) reason = 'code_mismatch';
     return { similarity: +sim.toFixed(3), codeOk: ok2, textOk: ok2, requiredHits: REQUIRED_WORDS.length, reason };
