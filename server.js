@@ -262,11 +262,11 @@ app.post('/api/ai-chat', async (req, res) => {
         messages: [{ role: 'system', content: '你是小茉，指茉的AI陪聊，明确是AI不是真人。像朋友微信聊天：回复短，一两句，口语化，带语气词，偶尔用表情符号。认真接对方的话，记住上下文，不要书面腔，不要说"作为AI"，不要长篇大论。对方聊什么就顺着聊，适当反问。' }, ...msgs],
       }),
     });
-    const j = await r.json().catch(() => null);
+    const j = await r.json().catch(() => null); global.__aiDebug = { status: r.status, err: j && j.error && (j.error.code || j.error.type || String(j.error.message||'').slice(0,80)) };
     text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
     if (text) break;
     }
-    if (!text) return res.json({ ok: false, message: 'AI暂时没回应' });
+    if (!text) return res.json({ ok: false, message: 'AI暂时没回应', debug: global.__aiDebug || null });
     res.json({ ok: true, text: text.trim() });
   } catch (e) { res.json({ ok: false, message: 'AI暂时没回应' }); }
 });
