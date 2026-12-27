@@ -124,7 +124,9 @@ async function loadInvites() {
   if (!d || !d.ok) { $('ivList').innerHTML = ''; return; }
   const rows = d.invites || [];
   if (!rows.length) { $('ivList').innerHTML = '<p class="meta">还没有邀请码，点上方「生成邀请码」创建。</p>'; return; }
-  $('ivList').innerHTML = rows.map((it) => {
+  const activeRows = rows.filter((it) => it.state === 'active');
+  const deadN = rows.length - activeRows.length;
+  $('ivList').innerHTML = (deadN ? '<p class="meta">已用完/过期/吊销的邀请码 ' + deadN + ' 个，已隐藏不占位置。</p>' : '') + activeRows.map((it) => {
     const badge = it.state === 'active' ? '<span class="badge ok">可用</span>'
       : it.state === 'revoked' ? '<span class="badge no">已吊销</span>'
       : it.state === 'expired' ? '<span class="badge warn">已过期</span>'
