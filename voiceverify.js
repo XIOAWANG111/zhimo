@@ -113,6 +113,8 @@ function normText(s, forCode) {
     .replace(/追/g, forCode ? '追' : '遵')
     .replace(/走/g, forCode ? '走' : '守')
     .replace(/[些]/g, forCode ? '些' : '谢')
+    .replace(/尊重/g, forCode ? '尊重' : '遵守')
+    .replace(/一年马/g, forCode ? '一年马' : '已年满')
     // 英文数字词 -> 阿拉伯数字（Whisper 对英文数字词归一最稳，用户实测「读英文才过」；
     // 正式支持中英文读码，识别文本为英文数字词时同样能命中验证码）
     .replace(/\b(zero|oh)\b/g, '0')
@@ -735,7 +737,7 @@ function transcribeCloudQueued(pcmBuf, round, opts) {
       : (language === 'zh' ? '逐位朗读的中文数字验证码。' : '数字验证码，中英文读法均可。'))
     : (opts && opts.alt
       ? '简体中文普通话快速朗读成年承诺，含年满、周岁、同意、遵守、平台规则等词，数字用阿拉伯数字表示。'
-      : '简体中文普通话朗读，数字用阿拉伯数字表示。');
+      : '简体中文普通话朗读成年承诺，含年满、周岁、同意、遵守、平台规则等词，数字用阿拉伯数字表示。');
   const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown, language }));
   asrCloudChain = p.catch(() => {});
   return p;
@@ -1157,7 +1159,7 @@ module.exports = function createVoiceVerify(opts) {
     // 本地/云端 ASR：第一遍按自然语速（不降速、保声调与音高）
     let asr;
     try {
-      asr = await callAsr(pcmBuf, r, analysis, { slowdown: r.type === 'sentence' ? 0.9 : 1, language: 'zh' }); // 普通话为主：承诺句第一遍微降速，快读也稳
+      asr = await callAsr(pcmBuf, r, analysis, { slowdown: r.type === 'sentence' ? 0.85 : 1, language: 'zh' }); // 普通话为主：承诺句第一遍微降速，快读也稳
     } catch (e) {
       // ASR 异常（429/超时/网络）一律不计次数；第二轮原地重录验证码
       if (roundNo === 2) {
