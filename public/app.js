@@ -334,6 +334,8 @@ async function startVoiceV2Inner() {
   let stream = null;
   try { stream = await getUserMediaCompat(); }
   catch (e) {
+    // 安卓推特等内置浏览器直接拒绝网页麦克风：改用系统录音（文件选择）完成本轮，提交人工复核
+    if (typeof detectInApp === 'function' && detectInApp()) { offerCaptureFallback(s.round); return; }
     voiceFinishError(micErrorText(e));
     return;
   }
@@ -697,12 +699,17 @@ async function recordRecorderV2(stream, round, acCtx) {
     return;
   }
   const blob = new Blob(chunks, { type: mime || (chunks[0] && chunks[0].type) || 'audio/webm' });
+  await uploadAudioBlob(blob, roundNo, ctx, chunks);
+}
+
+// 解码录音 blob -> 16k PCM 分块上传 -> finalize（MediaRecorder 与系统录音文件共用）
+async function uploadAudioBlob(blob, roundNo, ctx, chunks) {
   let audioBuf = null;
   try {
     const ab = await blob.arrayBuffer();
     audioBuf = await ctx.decodeAudioData(ab);
   } catch { audioBuf = null; }
-  if (!audioBuf) {
+  if (!audioBuf && chunks) {
     // 部分安卓浏览器/WebView 的 blob MIME 标注不准导致解码失败：按常见容器格式重建 blob 逐个重试
     for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
       try {
@@ -765,6 +772,49 @@ async function recordRecorderV2(stream, round, acCtx) {
     }).catch(() => {});
   }
   await finalizeVoiceV2(roundNo);
+}
+
+// 内置浏览器麦克风被拒时的兜底：调用系统录音机录文件，再解码上传（降级模式，人工复核）
+function offerCaptureFallback(round) {
+  voiceV2Busy = false;
+  resetVoiceStartBtn();
+  const roundNo = round === 2 ? 2 : 1;
+  $('voiceStatus').textContent = '内置浏览器不给网页麦克风权限。点下方按钮用系统录音机录' + (roundNo === 2 ? '验证码' : '上方句子') + '，录完选择该录音文件即可提交复核；或点右上角「···」在浏览器打开自动验证。';
+  let btn = $('voiceCaptureBtn');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.id = 'voiceCaptureBtn';
+    btn.className = 'primary';
+    btn.style.width = '100%';
+    btn.style.marginTop = '10px';
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*';
+    input.setAttribute('capture', '');
+    input.style.display = 'none';
+    input.id = 'voiceCaptureInput';
+    btn.onclick = () => input.click();
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file || !voiceSession) return;
+      voiceV2Busy = true;
+      $('voiceStatus').textContent = '正在上传录音并判定…';
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        if (ctx.state === 'suspended') { try { await ctx.resume(); } catch {} }
+        await uploadAudioBlob(file, roundNo, ctx, null);
+      } catch {
+        voiceV2Busy = false;
+        $('voiceStatus').textContent = '录音文件无法解析，请换系统浏览器打开再验证。';
+      }
+    };
+    $('voiceStart').parentNode.appendChild(btn);
+    $('voiceStart').parentNode.appendChild(input);
+  }
+  btn.textContent = roundNo === 2 ? '用系统录音机录验证码' : '用系统录音机录这句话';
+  btn.hidden = false;
 }
 
 $('voiceStart').onclick = startVoiceV2;
