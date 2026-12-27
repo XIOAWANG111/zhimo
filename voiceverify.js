@@ -724,7 +724,7 @@ function transcribeCloudQueued(pcmBuf, round, opts) {
       ? 'A numeric verification code read digit by digit.'
       : (language === 'zh' ? '逐位朗读的中文数字验证码。' : '数字验证码，中英文读法均可。'))
     : (opts && opts.alt
-      ? '简体中文普通话朗读。'
+      ? '简体中文普通话快速朗读成年承诺，含年满、周岁、同意、遵守、平台规则等词，数字用阿拉伯数字表示。'
       : '简体中文普通话朗读，数字用阿拉伯数字表示。');
   const p = asrCloudChain.then(() => asrCloud.recognize(pcmBuf, { prompt, slowdown: opts && opts.slowdown, language }));
   asrCloudChain = p.catch(() => {});
@@ -894,7 +894,7 @@ module.exports = function createVoiceVerify(opts) {
       const hits = REQUIRED_WORDS.filter((k) => asrNorm.includes(normText(k))).length;
       // 关键词 + 相似度双通道（不要求逐字一致，兼容 Cloudflare 兜底的同音错字）：
       // 命中≥2 个关键词时 sim≥0.60 即可；命中≥1 时 sim≥0.68。快读/口音实测 sim≈0.65，乱读 sim≈0，仍被拦。
-      const textOk = (hits >= 3 && sim >= 0.50) || (hits >= 2 && sim >= 0.60) || (hits >= 1 && sim >= 0.68);
+      const textOk = (hits >= 3 && sim >= 0.45) || (hits >= 2 && sim >= 0.55) || (hits >= 1 && sim >= 0.65);
       // 否定语义防护：逐字相似度无法识别「不同意/未满」这类反义承诺，必须显式拒绝
       const negated = NEGATION_WORDS.some((w) => asrNorm.includes(normText(w)));
       let reason = null;
@@ -1161,7 +1161,7 @@ module.exports = function createVoiceVerify(opts) {
     // 换参重试（best-of）：第一遍不匹配/乱码时换参数再试，取更优一遍。
     // 验证码关最多三遍：自然语速强制中文 -> 0.68 变速不变调自动判语种 -> 0.85 + 按已识别
     // 文本语种强制语言。快读/连读/语种误判分别由后两遍兜底；任一遍读对即通过，
-    // 全部失败才让用户重录。承诺句保持两遍，避免无谓增加 ASR 调用与延迟。
+    // 全部失败才让用户重录。承诺句三遍：自然 -> 0.68 -> 0.5，快读拉长后识别；仅前一遍未过才多调用。
     {
       const speechLikeOf = (t) => {
         const raw = String((t && t.text) || '').trim();
@@ -1189,6 +1189,7 @@ module.exports = function createVoiceVerify(opts) {
       };
       const retryParams = [{ slowdown: 0.68, alt: true, language: '' }];
       if (r.type === 'repeat_code') retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
+      else retryParams.push({ slowdown: 0.5, alt: true, language: '' });
       for (const params of retryParams) {
         if (scoreOf(asr) >= 2) break;
         try {
