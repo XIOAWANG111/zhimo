@@ -581,6 +581,7 @@ const waiting = new Map(); // socketId -> { anonId, topic, ts }
 const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, createdAt }
 const socketToRoom = new Map(); // socketId -> roomId
 const socketToAnon = new Map(); // socketId -> anonId
+const lastPeerByAnon = new Map(); // anonId -> {peerAnon, at} 聊天结束后也能举报
 
 // 在线人数：真实在线 socket
 function broadcastOnline() {
@@ -724,6 +725,11 @@ function leaveGroup(socketId) {
 function leaveRoom(socketId, notify = true) {
   const room = roomOf(socketId);
   if (!room) return;
+  // 记录双方为最近聊天对象，结束后30分钟内可举报
+  if (room.aAnon && room.bAnon) {
+    lastPeerByAnon.set(room.aAnon, { peerAnon: room.bAnon, at: Date.now() });
+    lastPeerByAnon.set(room.bAnon, { peerAnon: room.aAnon, at: Date.now() });
+  }
   clearTimeout(room.graceTimer);
   const peerId = room.a === socketId ? room.b : room.a;
   const roomId = socketToRoom.get(socketId);
@@ -991,11 +997,14 @@ io.on('connection', (socket) => {
   socket.on('report_user', (data, ack) => {
     const room = roomOf(socket.id);
     const targetId = room ? (room.a === socket.id ? room.b : room.a) : null;
-    const targetAnon = targetId ? socketToAnon.get(targetId) : null;
+    let targetAnon = targetId ? socketToAnon.get(targetId) : null;
+    if (!targetAnon && anonId) { const lp = lastPeerByAnon.get(anonId);
+      if (lp && Date.now() - lp.at < 30 * 60 * 1000) targetAnon = lp.peerAnon; }
     if (targetAnon) {
       const v = getOrCreate(targetAnon);
       v.reports = (v.reports || 0) + 1;
       if (!v.reportsFrom) v.reportsFrom = [];
+      if ((v.reportsFrom || []).some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000)) { ack && ack({ ok: true, duplicate: true }); return; }
       v.reportsFrom.push({ by: anonId, at: Date.now(), reason: data && data.reasonCode });
       if (v.reports >= REPORT_AUTOBAN && !v.banned) {
         v.banned = true;
