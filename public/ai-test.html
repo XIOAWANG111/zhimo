@@ -1,0 +1,23 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小茉 AI陪聊测试</title><style>
+body{margin:0;background:#14101c;color:#eee;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+header{padding:14px;text-align:center;border-bottom:1px solid #333}
+#log{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.b{max-width:75%;padding:9px 12px;border-radius:14px;line-height:1.5}
+.me{align-self:flex-end;background:#7c5cff}.ai{align-self:flex-start;background:#2a2438}
+form{display:flex;gap:8px;padding:12px}input{flex:1;padding:11px;border-radius:10px;border:1px solid #444;background:#1e192b;color:#eee}
+button{padding:11px 18px;border:0;border-radius:10px;background:#7c5cff;color:#fff}
+</style></head><body>
+<header>小茉 · AI陪聊（测试）</header><div id="log"></div>
+<form id="f"><input id="t" placeholder="说点什么…" autocomplete="off"><button>发送</button></form>
+<script>
+const log=document.getElementById('log'),history=[];
+function add(cls,txt){const d=document.createElement('div');d.className='b '+cls;d.textContent=txt;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}
+add('ai','hi呀，我是小茉，AI陪聊。真人还没上线，先跟我聊聊呗，这么晚还没睡？');
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const t=document.getElementById('t');const v=t.value.trim();if(!v)return;t.value='';
+add('me',v);history.push({role:'user',content:v});const wait=add('ai','对方正在输入…');
+await new Promise(r=>setTimeout(r,800+Math.random()*1500));
+try{const r=await fetch('/api/ai-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({history})});
+const j=await r.json();wait.textContent=j.ok?j.text:(j.message||'没回应');if(j.ok)history.push({role:'assistant',content:j.text});}
+catch(_){wait.textContent='网络不太好，再发一次？'}};
+</script></body></html>

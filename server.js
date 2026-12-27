@@ -243,6 +243,29 @@ app.get('/api/config', (req, res) => {
 });
 
 // 测试账号：输入测试口令后跳过语音/手部验证（仅用于测试聊天）
+// AI 陪聊（明确标注 AI，匹配不到真人时陪聊，测试中）
+app.post('/api/ai-chat', async (req, res) => {
+  try {
+    const history = Array.isArray(req.body && req.body.history) ? req.body.history.slice(-20) : [];
+    const msgs = history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+      .map(m => ({ role: m.role, content: String(m.content).slice(0, 500) }));
+    if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.json({ ok: false, message: '消息为空' });
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.GROQ_API_KEY },
+      body: JSON.stringify({
+        model: process.env.AI_CHAT_MODEL || 'llama-3.3-70b-versatile',
+        temperature: 0.9, max_tokens: 120,
+        messages: [{ role: 'system', content: '你是小茉，指茉的AI陪聊，明确是AI不是真人。像朋友微信聊天：回复短，一两句，口语化，带语气词，偶尔用表情符号。认真接对方的话，记住上下文，不要书面腔，不要说"作为AI"，不要长篇大论。对方聊什么就顺着聊，适当反问。' }, ...msgs],
+      }),
+    });
+    const j = await r.json();
+    const text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    if (!text) return res.json({ ok: false, message: 'AI暂时没回应' });
+    res.json({ ok: true, text: text.trim() });
+  } catch (e) { res.json({ ok: false, message: 'AI暂时没回应' }); }
+});
+
 app.post('/api/test/activate', anonMiddleware, (req, res) => {
   if (!TEST_CODE || String(req.body.code || '') !== TEST_CODE) {
     return res.status(403).json({ ok: false, error: '测试口令错误' });
