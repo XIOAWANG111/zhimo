@@ -563,8 +563,17 @@ function roomOf(socketId) {
 function canMatch(a, b) {
   if (a.topic === b.topic) return true;
   const r = ['random'];
-  return r.includes(a.topic) || r.includes(b.topic);
+  if (r.includes(a.topic) || r.includes(b.topic)) return true;
+  // 人少时话题分池会互相等不到：等超过 20 秒自动放宽到任意话题
+  return Date.now() - Math.min(a.ts, b.ts) > 20000;
 }
+// 定期重试匹配：等待放宽后能自动配上，不用用户重新点
+setInterval(() => {
+  for (const sid of [...waiting.keys()]) {
+    const sock = io.sockets.sockets.get(sid);
+    if (sock) tryMatch(sock);
+  }
+}, 5000);
 
 function tryMatch(socket) {
   if (!socketToAnon.has(socket.id)) return;
@@ -721,7 +730,7 @@ io.on('connection', (socket) => {
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
-    socket.emit('queued');
+    socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);
   });
 
@@ -731,7 +740,7 @@ io.on('connection', (socket) => {
     leaveGroup(socket.id);
     const topic = payload && payload.topic ? payload.topic : 'random';
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
-    socket.emit('queued');
+    socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);
   });
 
