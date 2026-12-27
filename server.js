@@ -341,6 +341,13 @@ app.post('/api/verification/voice/submit', anonMiddleware, async (req, res) => {
     fp: body.deviceFp, ua: req.headers['user-agent'] || '',
     virtualMic: body.virtualMic, micLabel: body.micLabel,
   });
+  // 记录最近一次验证结果，后台能看到没过的原因
+  try { const v = getOrCreate(req.anonId); const b = out.body || {};
+    v.lastVoiceAt = Date.now();
+    if (b.ok || b.status === 'passed') { v.lastFailReason = null; }
+    else if (b.reason || b.status) { v.lastFailReason = b.reason || b.status; v.lastFailMessage = b.message || null; }
+    saveState();
+  } catch (_) {}
   res.status(out.status).json(out.body);
 });
 app.post('/api/verification/voice/refresh', anonMiddleware, (req, res) => {
@@ -495,6 +502,9 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     bannedReason: v.bannedReason || null,
     reports: v.reports || 0,
     reportsFrom: v.reportsFrom || [],
+    lastFailReason: v.lastFailReason || null,
+    lastFailMessage: v.lastFailMessage || null,
+    lastVoiceAt: v.lastVoiceAt || null,
     isTest: !!v.isTest,
   }));
   // 待复核的手部视频排最前
