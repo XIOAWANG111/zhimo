@@ -20,10 +20,14 @@ const SAMPLE_RATE = 16000;
 const VOICE_BLACKLIST = [{ name: 'doubao', f0: 246, f1: 1031, f2: 1781, vtl: 12.6 }];
 function matchBlacklist(a) {
   if (!a || !a.f0Median) return false;
-  return VOICE_BLACKLIST.some((b) => Math.abs(a.f0Median - b.f0) <= 20
-    && Math.abs((a.f1 || 0) - b.f1) <= 220
-    && Math.abs((a.f2 || 0) - b.f2) <= 420
-    && Math.abs((a.vtlCm || 0) - b.vtl) <= 2.0);
+  return VOICE_BLACKLIST.some((b) => {
+    let hits = 0;
+    if (Math.abs(a.f0Median - b.f0) <= 25) hits += 2;
+    if (a.f1 && Math.abs(a.f1 - b.f1) <= 300) hits += 1;
+    if (a.f2 && Math.abs(a.f2 - b.f2) <= 550) hits += 1;
+    if (a.vtlCm && Math.abs(a.vtlCm - b.vtl) <= 2.5) hits += 1;
+    return hits >= 4;
+  });
 }
 // 验证录音保存7天供人工复核（页面已明示），wav格式后台可播放
 function saveVoiceWav(userId, roundNo, pcmBuf) {
