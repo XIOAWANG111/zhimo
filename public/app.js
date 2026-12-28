@@ -161,7 +161,7 @@ async function getUserMediaCompat() {
 
 function voiceModeTipText(mode) {
   return mode === 'strict'
-    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 快速读随机码）。'
+    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 慢一点读随机码）。'
     : '降级模式：当前设备/浏览器仅支持录音+人工复核（不给高可信）。建议用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。';
 }
 
@@ -393,7 +393,7 @@ function handleVoiceV2Result(d, round) {
     resetVoiceStartBtn();
     return;
   }
-  // 第一轮通过 -> 进入第二轮（快速读新随机码），不是最终通过
+  // 第一轮通过 -> 进入第二轮（慢一点读新随机码），不是最终通过
   if (d.status === 'round1_passed' && d.round === 2) {
     if (voiceSession) {
       voiceSession.round = 2;

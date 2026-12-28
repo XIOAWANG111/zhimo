@@ -37,9 +37,9 @@
   <!-- 第 1 步：语音验证严格模式（两轮动态挑战 + 流式上传 + 本地 ASR + 声学/反合成/设备融合判定） -->
   <section class="card step-card" id="stepVoice">
     <div class="step"><div class="num">01</div><h2>语音验证 · 严格模式</h2></div>
-    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮挑战：先读随机承诺句，通过后<b>立即弹出一个随机验证码</b>快速读出。<b>请读慢一点、逐字清晰，别快读</b>，识别更准。录音用于实时转写验证（境外第三方），并保存7天供人工复核、到期自动删除，不公开。</p>
+    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮挑战：先读随机承诺句，通过后<b>立即弹出一个随机验证码</b>慢一点读出。<b>请读慢一点、逐字清晰，别快读</b>，识别更准。录音用于实时转写验证（境外第三方），并保存3天供人工复核、到期自动删除，不公开。</p>
     <div class="voice-script" id="voiceScript">正在获取验证内容…</div>
-    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请快速读出）</div>
+    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请慢一点读出）</div>
     <div class="voice-actions">
       <button class="primary" id="voiceStart">开始朗读</button>
       <button class="secondary" id="voiceRetry" hidden>重新录制</button>
@@ -126,7 +126,7 @@
           <li>谨慎分享联系方式和真实身份；聊天正文不会写入磁盘。</li>
         </ul>
       </div>
-      <div class="privacy">本网站不收集真实地址信息；聊天文字平时不保存；被举报时最近聊天记录保存7天供管理员复核；聊天照片保存3天供举报复核、到期自动删除，仅管理员可查看；验证语音发送至境外第三方实时转写，录音保存3天供人工复核、到期自动删除。请勿轻信陌生人。</div>
+      <div class="privacy">本网站不收集真实地址信息；聊天文字平时不保存；被举报时最近聊天记录保存3天供管理员复核；聊天照片保存3天供举报复核、到期自动删除，仅管理员可查看；验证语音发送至境外第三方实时转写，录音保存3天供人工复核、到期自动删除。请勿轻信陌生人。</div>
       <div class="actions">
         <button class="primary" id="start">开始一对一匹配</button>
         <button class="secondary group-entry" id="groupBtn">👥 进入群聊大厅 <small>多人实时 · 按话题分群</small></button>
