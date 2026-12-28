@@ -947,7 +947,7 @@ module.exports = function createVoiceVerify(opts) {
       let reason = null;
       if (!textOk || negated) reason = 'text_mismatch';
       // 读承诺句前还说了别的话（AI 助手播报典型特征）：文本明显长于目标句 -> 强信号转人工
-      const extraSpeech = asrNorm.length > targetNorm.length * 1.6 + 6;
+      const extraSpeech = asrNorm.length > targetNorm.length * 1.25 + 4;
       return { similarity: +sim.toFixed(3), codeOk: true, textOk, requiredHits: hits, reason, extraSpeech };
     }
     // 第二轮：快速读出随机码（时间短、不要求慢读停顿），只校验随机码内容
