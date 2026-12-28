@@ -16,6 +16,22 @@ const ROUND2_TTL_MS = Number(process.env.VOICE_ROUND2_TTL_MS || 120000);
 const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
 const MAX_ATTEMPTS = 8; // 识别不准多给机会，女性不因 ASR 误伤被锁
 const SAMPLE_RATE = 16000;
+// 验证录音保存7天供人工复核（页面已明示），wav格式后台可播放
+function saveVoiceWav(userId, roundNo, pcmBuf) {
+  try {
+    if (!pcmBuf || !pcmBuf.length) return null;
+    const dir = path.join(__dirname, 'data', 'uploads');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = 'voice_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.wav';
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + pcmBuf.length, 4); h.write('WAVEfmt ', 8);
+    h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(SAMPLE_RATE, 24); h.writeUInt32LE(SAMPLE_RATE * 2, 28);
+    h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcmBuf.length, 40);
+    fs.writeFileSync(path.join(dir, file), Buffer.concat([h, pcmBuf]));
+    return file;
+  } catch (_) { return null; }
+}
 const MAX_CHUNK_BYTES = 32 * 1024;
 const MAX_ROUND_BYTES = 640 * 1024; // ~20s @16k mono pcm16
 // 性别门槛：男说话基频普遍 85~155Hz，年轻/音调偏高者可达 180Hz；
@@ -1145,6 +1161,8 @@ module.exports = function createVoiceVerify(opts) {
     const seqs = Array.from(r.chunkMap.keys()).sort((a, b) => a - b);
     const missingChunks = seqs.length ? (seqs[seqs.length - 1] + 1 - seqs.length) : 0;
     const pcmBuf = Buffer.concat(seqs.map((k) => r.chunkMap.get(k)));
+    const savedWav = saveVoiceWav(userId, roundNo, pcmBuf);
+    if (savedWav) { if (roundNo === 2) v.challengeAudio = savedWav; else v.voiceAudio = savedWav; v.voiceAudioAt = Date.now(); }
     const analysis = pcmBuf.length ? analyzePcm(pcmBuf) : emptyAnalysis(0);
     const stream = streamAnalysis(r, s.mode === 'strict' ? 'stream' : r.mode);
     if (missingChunks > 0) { stream.flags.push('chunk_gap'); stream.risk = Math.min(1, stream.risk + 0.3); }
