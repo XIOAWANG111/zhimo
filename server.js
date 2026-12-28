@@ -502,6 +502,7 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     bannedReason: v.bannedReason || null,
     reports: v.reports || 0,
     reportsFrom: v.reportsFrom || [],
+    reportTranscripts: (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
     photos: (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
     lastFailReason: v.lastFailReason || null,
     lastFailMessage: v.lastFailMessage || null,
@@ -587,7 +588,8 @@ const waiting = new Map(); // socketId -> { anonId, topic, ts }
 const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, createdAt }
 const socketToRoom = new Map(); // socketId -> roomId
 const socketToAnon = new Map(); // socketId -> anonId
-const lastPeerByAnon = new Map(); // anonId -> {peerAnon, at} 聊天结束后也能举报
+const lastPeerByAnon = new Map();
+const lastTranscriptByAnon = new Map(); // anonId -> {lines, at} 被举报时供复核 // anonId -> {peerAnon, at} 聊天结束后也能举报
 
 // 在线人数：真实在线 socket
 function broadcastOnline() {
@@ -735,6 +737,10 @@ function leaveRoom(socketId, notify = true) {
   if (room.aAnon && room.bAnon) {
     lastPeerByAnon.set(room.aAnon, { peerAnon: room.bAnon, at: Date.now() });
     lastPeerByAnon.set(room.bAnon, { peerAnon: room.aAnon, at: Date.now() });
+    if (room.transcript && room.transcript.length) {
+      lastTranscriptByAnon.set(room.aAnon, { lines: room.transcript, at: Date.now() });
+      lastTranscriptByAnon.set(room.bAnon, { lines: room.transcript, at: Date.now() });
+    }
   }
   clearTimeout(room.graceTimer);
   const peerId = room.a === socketId ? room.b : room.a;
@@ -816,6 +822,9 @@ io.on('connection', (socket) => {
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    room.transcript = room.transcript || [];
+    room.transcript.push({ who: anonId, nick: nickname, text, at: Date.now() });
+    if (room.transcript.length > 100) room.transcript = room.transcript.slice(-100);
     if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' });
     room.msgCount = (room.msgCount || 0) + 1;
     if (!room.friendRoom && room.msgCount >= 10 && !room.friendUnlocked) {
@@ -1027,6 +1036,10 @@ io.on('connection', (socket) => {
       if (!v.reportsFrom) v.reportsFrom = [];
       if ((v.reportsFrom || []).some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000)) { ack && ack({ ok: true, duplicate: true }); return; }
       v.reportsFrom.push({ by: anonId, at: Date.now(), reason: data && data.reasonCode });
+      const tr = (room && room.transcript && room.transcript.length) ? room.transcript
+        : ((lastTranscriptByAnon.get(anonId) || {}).lines || null);
+      if (tr) { v.reportTranscripts = (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
+        v.reportTranscripts.push({ at: Date.now(), by: anonId, lines: tr.slice(-100) }); }
       if (v.reports >= REPORT_AUTOBAN && !v.banned) {
         v.banned = true;
         v.bannedReason = `被举报 ${v.reports} 次，系统暂停匹配`;
