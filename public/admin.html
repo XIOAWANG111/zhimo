@@ -49,6 +49,7 @@ a{color:var(--accent)}
     <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
     <div id="reports"></div>
     <div id="voiceList"></div>
+    <div id="photoList"></div>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
 
     <div class="card" id="inviteCard">
@@ -199,6 +200,11 @@ async function load() {
   vEl.innerHTML = '<div class="rec-head"><div class="id">语音验证录音（' + withVoice.length + ' 人）</div></div>' +
     (withVoice.length ? withVoice.map((r) => `<div class="meta">用户 ${r.anonId} · ${r.voice ? '已通过' : '未通过'}${r.voiceF0 ? ' · ' + r.voiceF0 + 'Hz' : ''}${r.lastFailReason ? ' · ' + r.lastFailReason : ''}${r.voiceAudio ? '<br><audio controls preload="none" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放承诺句</button>' : ''}${r.challengeAudio ? '<audio controls preload="none" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放验证码</button>' : ''}</div>`).join('') : '<div class="meta">暂无录音（新验证的会自动出现在这里）</div>');
   $('voiceList').innerHTML=''; $('voiceList').appendChild(vEl);
+  const withPhoto = d.list.filter((r) => r.photos && r.photos.length);
+  const pEl = document.createElement('div'); pEl.className = 'rec';
+  pEl.innerHTML = '<div class="rec-head"><div class="id">聊天照片（' + withPhoto.length + ' 人，保存7天）</div></div>' +
+    (withPhoto.length ? withPhoto.map((r) => '<div class="meta">用户 ' + r.anonId + ' · ' + r.photos.length + ' 张<br>' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '<img style="max-width:100%;border-radius:10px;display:none;margin:8px 0"></div>').join('') : '<div class="meta">暂无照片</div>');
+  $('photoList').innerHTML=''; $('photoList').appendChild(pEl);
   for (const r of d.list) {
     const el = document.createElement('div');
     el.className = 'rec' + (r.decision === 'pending' ? ' pending' : '');
@@ -234,6 +240,11 @@ async function load() {
 }
 
 document.addEventListener('click', async (e) => {
+  const pb = e.target.closest('#photoList button[data-act="loadphoto"]');
+  if (pb) { const img = pb.parentElement.querySelector('img');
+    const res = await fetch('/api/admin/photo/' + pb.dataset.file, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) return alert('照片加载失败');
+    img.src = URL.createObjectURL(await res.blob()); img.style.display = 'block'; return; }
   const rb = e.target.closest('#reports button[data-act="loadaudio"], #voiceList button[data-act="loadaudio"]');
   if (rb) { const audio = rb.parentElement.querySelector('audio[data-file="' + rb.dataset.file + '"]');
     if (audio && audio.src) { audio.play(); return; }
