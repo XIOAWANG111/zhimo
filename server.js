@@ -920,7 +920,7 @@ io.on('connection', (socket) => {
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     const vid = data && data.data;
-    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 12 * 1024 * 1024) {
+    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 17 * 1024 * 1024) {
       return ack && ack({ ok: false, message: '视频过大或格式错误' });
     }
     const peerId = room.a === socket.id ? room.b : room.a;

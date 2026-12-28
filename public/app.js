@@ -1779,7 +1779,7 @@ photoInput.onchange = async () => {
   if (!file) return;
   const isVideo = (file.type || '').startsWith('video/');
   if (isVideo) {
-    if (file.size > 6 * 1024 * 1024) { modal('视频过大', '请选择 6MB 以内的短视频。'); return; }
+    if (file.size > 12 * 1024 * 1024) { modal('视频过大', '请选择 12MB 以内的短视频。'); return; }
   } else if (file.size > 12 * 1024 * 1024) { modal('照片过大', '请选择 12MB 以内的图片。'); return; }
   if (!canSend()) return;
   const data = isVideo ? await blobToDataURL(file) : await compressImage(file);
