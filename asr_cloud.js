@@ -295,9 +295,12 @@ async function recognize(pcm16, opts = {}) {
       text = await groqWhisper(wav, extraFields, language); // 内部已含 large-v3↔turbo 的 429 互切
     } catch (e) {
       // Groq 全桶限流/不可用时，依次切 Qwen3-ASR / Cloudflare Whisper 兜底（独立配额）
-      if (process.env.DASHSCOPE_API_KEY) { text = await qwenAsr(wav, language); used = 'qwen(fallback)'; }
-      else if (cfReady) { text = await cfWhisper(wav, language); used = 'cloudflare(fallback)'; }
-      else throw e;
+      console.error('[asr] groq failed:', e && e.message);
+      try {
+        if (process.env.DASHSCOPE_API_KEY) { text = await qwenAsr(wav, language); used = 'qwen(fallback)'; }
+        else if (cfReady) { text = await cfWhisper(wav, language); used = 'cloudflare(fallback)'; }
+        else throw e;
+      } catch (e2) { console.error('[asr] fallback failed:', e2 && e2.message); throw e2; }
     }
   } else if (p === 'openai') text = await openaiWhisper(wav, extraFields, language);
   else if (p === 'cloudflare') text = await cfWhisper(wav, language);
