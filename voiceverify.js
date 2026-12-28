@@ -28,7 +28,9 @@ function saveVoiceWav(userId, roundNo, pcmBuf) {
     h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
     h.writeUInt32LE(SAMPLE_RATE, 24); h.writeUInt32LE(SAMPLE_RATE * 2, 28);
     h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(pcmBuf.length, 40);
-    fs.writeFileSync(path.join(dir, file), Buffer.concat([h, pcmBuf]));
+    const wav = Buffer.concat([h, pcmBuf]);
+    fs.writeFileSync(path.join(dir, file), wav);
+    persist.saveEx('zhimo:audio:' + file, { b64: wav.toString('base64') }, 7 * 24 * 3600);
     return file;
   } catch (_) { return null; }
 }

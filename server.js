@@ -532,10 +532,13 @@ app.get('/api/admin/photo/:file', adminAuth, async (req, res) => {
   if (!saved || !saved.b64) return res.status(404).end();
   res.type(saved.mime || 'image/jpeg').send(Buffer.from(saved.b64, 'base64'));
 });
-app.get('/api/admin/audio/:file', adminAuth, (req, res) => {
-  const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
-  if (!fs.existsSync(file)) return res.status(404).end();
-  res.sendFile(file);
+app.get('/api/admin/audio/:file', adminAuth, async (req, res) => {
+  const name = path.basename(req.params.file);
+  const file = path.join(UPLOAD_DIR, name);
+  if (fs.existsSync(file)) return res.sendFile(file);
+  const saved = await persist.load('zhimo:audio:' + name);
+  if (!saved || !saved.b64) return res.status(404).end();
+  res.type('audio/wav').send(Buffer.from(saved.b64, 'base64'));
 });
 
 // 复核语音验证（严格模式）：通过=人工放行；驳回只取消本次准入，不自动永久封禁（封禁走 /api/admin/ban）
