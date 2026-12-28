@@ -189,7 +189,8 @@ async function load() {
   const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => b.reports - a.reports);
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
-    (reported.length ? reported.map((r) => `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}</div>`).join('') : '<div class="meta">暂无举报</div>');
+    (reported.length ? reported.map((r) => { const vs = r.voiceSession || {}; const r1 = (vs.rounds || {}).round1 || {}; const r2 = (vs.rounds || {}).round2 || {};
+      return `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>语音验证：${r.voice ? '已通过' : '未通过'}${r.voiceMethod === 'invite' ? '（邀请码免验证）' : ''}${r.voiceF0 ? ' · 基频 ' + r.voiceF0 + 'Hz' : ''}${r1.pitchMedian ? ' · 第1轮F0 ' + r1.pitchMedian + 'Hz' : ''}${r2.pitchMedian ? ' · 第2轮F0 ' + r2.pitchMedian + 'Hz' : ''}${vs.reason ? ' · 结果 ' + vs.reason : ''}${r.lastFailReason ? ' · 未过原因 ' + r.lastFailReason : ''}${r1.asrText ? '<br>第1轮识别：' + String(r1.asrText).slice(0, 40) : ''}${r2.asrText ? '<br>第2轮识别：' + String(r2.asrText).slice(0, 30) : ''}${(vs.riskFlags && vs.riskFlags.length) ? '<br>风险标志：' + vs.riskFlags.join('、') : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}</div>`; }).join('') : '<div class="meta">暂无举报</div>');
   $('reports').innerHTML=''; $('reports').appendChild(repEl);
   for (const r of d.list) {
     const el = document.createElement('div');
