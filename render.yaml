@@ -3,13 +3,13 @@ services:
     name: zhimo
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install && node scripts/download-asr-model.js
     startCommand: node server.js
     envVars:
       - key: ADMIN_PASSWORD
-        value: change-me-123456
+        sync: false
       - key: TEST_CODE
-        value: zhimo-test-2026
+        sync: false
       - key: REPORT_AUTOBAN
         value: "3"
       - key: NODE_ENV

@@ -4,7 +4,8 @@
   "description": "指茉 · 匿名遇见同频的她 - 语音验证 + 手部活体验证 + 匿名匹配聊天",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "download-asr-model": "node scripts/download-asr-model.js"
   },
   "engines": {
     "node": ">=18"
@@ -12,6 +13,7 @@
   "dependencies": {
     "express": "^4.19.2",
     "multer": "^2.0.1",
-    "socket.io": "^4.7.5"
+    "socket.io": "^4.7.5",
+    "sherpa-onnx-node": "^2.0.4"
   }
 }

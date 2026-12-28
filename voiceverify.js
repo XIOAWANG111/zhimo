@@ -91,15 +91,23 @@ const LOCAL_MODEL_DIR = process.env.LOCAL_ASR_MODEL_DIR ||
   'D:/zhimo-asr/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 const LOCAL_ASR_CLI = process.env.ASR_LOCAL_CLI || path.join(__dirname, 'asr_local.js');
 
+const LOCAL_ZIPFORMER_DIR = process.env.LOCAL_ASR_ZIPFORMER_DIR ||
+  path.join(__dirname, 'models', 'zipformer-zh-14m');
 function localAsrAvailable() {
   try {
-    return fs.existsSync(path.join(LOCAL_MODEL_DIR, 'model.int8.onnx')) ||
+    // Zipformer zh-14M int8 三件套（构建时下载到 models/zipformer-zh-14m/）
+    const files = fs.existsSync(LOCAL_ZIPFORMER_DIR) ? fs.readdirSync(LOCAL_ZIPFORMER_DIR) : [];
+    const zip = ['encoder', 'decoder', 'joiner'].every((pre) =>
+      files.some((f) => f.startsWith(pre) && f.endsWith('.onnx'))) &&
+      files.includes('tokens.txt');
+    return zip || fs.existsSync(path.join(LOCAL_MODEL_DIR, 'model.int8.onnx')) ||
       fs.existsSync(path.join(LOCAL_MODEL_DIR, 'model.onnx'));
   } catch { return false; }
 }
-// 优先级：显式 ASR_PROVIDER > 境外云(已配 key) > 本地模型(本机开发用) > mock(仅联调)
+// 优先级：显式 ASR_PROVIDER > auto(本地 Zipformer 主通道 1 遍 + 云端兜底) > cloud > mock(仅联调)
+// auto：本地模型在则本地先识别（不吃云额度），失败/空结果或换参重试时落 Groq/Cloudflare 兜底。
 const ASR_PROVIDER = (process.env.ASR_PROVIDER ||
-  (asrCloud.configured() ? 'cloud' : (localAsrAvailable() ? 'local' : 'mock'))).toLowerCase();
+  (localAsrAvailable() ? 'auto' : (asrCloud.configured() ? 'cloud' : 'mock'))).toLowerCase();
 
 function spoofLocalAvailable() {
   try {
@@ -138,6 +146,10 @@ function normText(s, forCode) {
     .replace(/周所/g, forCode ? '周所' : '周岁')
     // 快读/口音下承诺句关键词同音误听（实测：「同意」->「同一」、「周岁」->「周最」、「平台」->「平坦」）
     .replace(/同一/g, forCode ? '同一' : '同意')
+    // Zipformer 小模型固定同音误听（实测：「同意」->「统一」、「遵守」->「准手/征受」），仅承诺句归一
+    .replace(/统一/g, forCode ? '统一' : '同意')
+    .replace(/准手/g, forCode ? '准手' : '遵守')
+    .replace(/征受/g, forCode ? '征受' : '遵守')
     .replace(/周最/g, forCode ? '周最' : '周岁')
     .replace(/平坦规则/g, forCode ? '平坦规则' : '平台规则')
     .replace(/追走平台/g, forCode ? '追走平台' : '遵守平台')
@@ -781,12 +793,29 @@ function transcribeCloudQueued(pcmBuf, round, opts) {
 
 // ---------- ASR provider：local | cloud | mock(仅非生产联调) ----------
 async function callAsr(pcmBuf, round, analysis, asrOpts) {
+  if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
   if (ASR_PROVIDER === 'local') {
-    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
+    return await transcribeQueued(pcmBuf);
+  }
+  if (ASR_PROVIDER === 'auto') {
+    // 本地主通道只跑 1 遍（自然语速，不变速）；换参重试由调用方标 cloudOnly 直接走云端 best-of，
+    // 避免同一本地模型重复识别同一音频。本地失败/空结果且云端已配 key 时落云端兜底。
+    if (!(asrOpts && asrOpts.cloudOnly) && localAsrAvailable()) {
+      try {
+        const local = await transcribeQueued(pcmBuf);
+        if (local && String(local.text || '').trim()) return { ...local, provider: 'local-zipformer' };
+        console.error('[asr] local empty result, fallback to cloud');
+      } catch (e) {
+        console.error('[asr] local failed, fallback to cloud:', e && e.message);
+        if (!asrCloud.configured()) throw e;
+      }
+    }
+    if (asrCloud.configured()) return await transcribeCloudQueued(pcmBuf, round, asrOpts);
+    // 云端未配 key：换参重试无处可去，返回空让上层按已有本地结果判定
+    if (asrOpts && asrOpts.cloudOnly) return { text: '', confidence: 0 };
     return await transcribeQueued(pcmBuf);
   }
   if (ASR_PROVIDER === 'cloud') {
-    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
     return await transcribeCloudQueued(pcmBuf, round, asrOpts);
   }
   if (ASR_PROVIDER === 'mock') {
@@ -794,7 +823,6 @@ async function callAsr(pcmBuf, round, analysis, asrOpts) {
     if (process.env.NODE_ENV === 'production') {
       throw Object.assign(new Error('mock ASR disabled in production'), { code: 'asr_unavailable' });
     }
-    if (analysis.activeRatio < 0.08 || analysis.voicedCount < 3) return { text: '', confidence: 0 };
     const mode = process.env.ASR_MOCK_TEXT_MODE || 'correct';
     if (mode === 'wrong_code') {
       // 仅第二轮（有随机码）时模拟读错码：把码替换成 0000
@@ -1254,12 +1282,12 @@ module.exports = function createVoiceVerify(opts) {
         }
         return 1 + (c.similarity || 0) * 0.5;
       };
-      const retryParams = [{ slowdown: 0.68, alt: true, language: '' }];
+      const retryParams = [{ slowdown: 0.68, alt: true, language: '', cloudOnly: true }];
       if (r.type === 'repeat_code') {
-        retryParams.push({ slowdown: 0.85, alt: true, forceLang: true });
-        retryParams.push({ slowdown: 0.5, alt: true, forceLang: true, temperature: 0.2 }); // 快读连读兜底：拉长一倍+换解码再识别
+        retryParams.push({ slowdown: 0.85, alt: true, forceLang: true, cloudOnly: true });
+        retryParams.push({ slowdown: 0.5, alt: true, forceLang: true, temperature: 0.2, cloudOnly: true }); // 快读连读兜底：拉长一倍+换解码再识别
       }
-      else retryParams.push({ slowdown: 0.5, alt: true, language: '', temperature: 0.2 });
+      else retryParams.push({ slowdown: 0.5, alt: true, language: '', temperature: 0.2, cloudOnly: true });
       for (const params of retryParams) {
         if (scoreOf(asr) >= 2) break;
         try {
