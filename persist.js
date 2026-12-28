@@ -47,4 +47,14 @@ function save(key, obj) {
   return p;
 }
 
-module.exports = { enabled, load, save };
+function saveEx(key, obj, ttlSec) {
+  if (!ENABLED) return chain;
+  const payload = JSON.stringify(obj);
+  const p = chain.then(() => cmd('SET', key, payload, 'EX', String(ttlSec))).catch((e) => {
+    console.error('[persist] saveEx ' + key + ' failed:', e.message);
+  });
+  chain = p;
+  return p;
+}
+
+module.exports = { enabled, load, save, saveEx };

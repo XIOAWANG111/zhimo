@@ -523,10 +523,14 @@ app.get('/api/admin/video/:file', adminAuth, (req, res) => {
   if (!fs.existsSync(file)) return res.status(404).end();
   res.sendFile(file);
 });
-app.get('/api/admin/photo/:file', adminAuth, (req, res) => {
-  const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
-  if (!fs.existsSync(file)) return res.status(404).end();
-  res.sendFile(file);
+app.get('/api/admin/photo/:file', adminAuth, async (req, res) => {
+  const name = path.basename(req.params.file);
+  const file = path.join(UPLOAD_DIR, name);
+  if (fs.existsSync(file)) return res.sendFile(file);
+  // Render 部署会清空本地磁盘，照片本体存 Redis 兜底
+  const saved = await persist.load('zhimo:photo:' + name);
+  if (!saved || !saved.b64) return res.status(404).end();
+  res.type(saved.mime || 'image/jpeg').send(Buffer.from(saved.b64, 'base64'));
 });
 app.get('/api/admin/audio/:file', adminAuth, (req, res) => {
   const file = path.join(UPLOAD_DIR, path.basename(req.params.file));
@@ -761,6 +765,7 @@ function saveChatPhoto(anonId, dataUrl) {
     if (!m || !anonId) return;
     const file = 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.' + m[1].replace('jpeg', 'jpg');
     fs.writeFileSync(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
+    persist.saveEx('zhimo:photo:' + file, { b64: m[2], mime: 'image/' + m[1] }, 7 * 24 * 3600);
     const v = getOrCreate(anonId);
     v.photos = (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
     v.photos.push({ file, at: Date.now() });
