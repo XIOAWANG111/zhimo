@@ -800,21 +800,29 @@ function saveChatPhoto(anonId, dataUrl) {
 
 // ==================== 一对一小游戏（默契大考验 / 谁更可能 / 真心话） ====================
 const GAME_DEFS = {
-  sync: { name: '暧昧默契', items: [
-    ['心动时更想？', '被抱紧', '被牵手'], ['约会结束时？', '舍不得走', '期待下次'], ['更喜欢对方？', '主动靠近', '若即若离'],
-    ['深夜聊天更想聊？', '心里话', '暧昧话'], ['被夸时更心动的是？', '夸声音好听', '夸身材好'], ['亲密时更喜欢？', '慢慢来', '直接一点'],
-    ['更吃哪一套？', '温柔体贴', '霸道强势'], ['想念一个人时会？', '主动发消息', '等她先找'], ['约会选？', '私密小酒馆', '夜里散步'],
-    ['更喜欢哪种氛围？', '烛光晚餐', '窝在沙发'], ['对方靠近时？', '心跳加速', '想逗她'], ['睡前更想？', '听她说晚安', '聊到睡着'],
+  sync: { name: '深夜默契', items: [
+    ['被撩到湿了的时候？', '装没事', '主动贴上去'], ['更喜欢对方摸哪？', '腰', '大腿'],
+    ['亲密时更吃？', '在耳边喘', '咬耳朵'], ['更想被怎样弄？', '慢慢磨', '狠一点'],
+    ['穿给她看选？', '蕾丝内衣', '只穿她的衬衫'], ['心动时更想？', '被抱紧', '被牵手'],
+    ['更吃哪一套？', '温柔体贴', '霸道强势'], ['被夸时更心动？', '夸声音好听', '夸身材好'],
   ] },
-  likely: { name: '谁更撩', items: [
-    '谁更可能先心动？', '谁更可能主动牵手？', '谁更可能深夜发暧昧消息？', '谁更可能把对方撩到脸红？',
-    '谁更可能先说想你？', '谁更可能吃醋？', '谁更可能在约会时舍不得结束？', '谁更可能主动抱抱？',
-    '谁更可能说情话？', '谁更可能先表白？',
+  likely: { name: '谁更骚', items: [
+    '谁更可能先忍不住把手伸进去？', '谁叫得更好听？', '谁更可能先心动？', '谁更可能把对方撩到脸红腿软？',
+    '谁更可能深夜发暧昧消息？', '谁更可能先说想你？', '谁更可能主动抱抱？', '谁更可能先表白？',
   ] },
-  truth: { name: '心动真心话', items: [
-    '最近一次心跳加速是因为什么？', '你最喜欢被怎样撩？', '你觉得自己最性感的瞬间是什么时候？',
-    '有没有一句话一听就脸红？', '你理想中的亲密约会是什么样？', '你最想和喜欢的人一起做什么？',
-    '深夜最容易想起谁？', '你吃醋时是什么样子？', '你希望对方怎样表达想你？', '你最受不了哪种温柔？',
+  truth: { name: '深夜真心话', items: [
+    '你最敏感、一碰就软的地方是哪？', '你自慰时最常想谁、想什么画面？', '你做过最骚的梦，梦里谁对你做了什么？',
+    '你最想被她怎样弄到求饶？', '你身上哪里最想被亲、被咬？', '你湿得最快的一次是因为什么？',
+    '你最喜欢被怎样撩？', '你觉得自己最性感的瞬间是什么时候？',
+  ] },
+  master: { name: '谁是主人', items: [
+    '谁更可能把对方调教得听话？', '谁更可能先下命令？', '谁更可能让对方求饶？',
+    '谁更可能惩罚不听话的那个？', '谁更可能把对方按住？', '谁更可能先忍不住靠近？',
+  ] },
+  control: { name: '主导二选一', items: [
+    ['更喜欢？', '掌控她', '被她掌控'], ['被管着的时候？', '更兴奋', '想反抗'],
+    ['更喜欢？', '被她按住', '把她按住'], ['被命令“不许动”时？', '更兴奋', '偏要动'],
+    ['更喜欢？', '乖乖听话', '故意惹她'], ['求饶还是嘴硬？', '求饶', '嘴硬到底'],
   ] },
 };
 function gamePayload(room, forId) {
@@ -943,7 +951,7 @@ io.on('connection', (socket) => {
     const items = GAME_DEFS[type].items;
     const item = items[Math.floor(Math.random() * items.length)];
     const prompt = Array.isArray(item) ? item[0] : item;
-    const options = Array.isArray(item) ? [item[1], item[2]] : (type === 'likely' ? ['我', '对方'] : ['认真回答', '跳过这题']);
+    const options = Array.isArray(item) ? [item[1], item[2]] : ((type === 'likely' || type === 'master') ? ['我', '对方'] : ['认真回答', '跳过这题']);
     room.game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, prompt, options, answers: {} };
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
@@ -967,7 +975,7 @@ io.on('connection', (socket) => {
       return ack && ack({ ok: true, waiting: true });
     }
     const g = room.game;
-    const agree = g.type === 'likely' ? (mine === 0) !== (theirs === 0) : mine === theirs;
+    const agree = (g.type === 'likely' || g.type === 'master') ? (mine === 0) !== (theirs === 0) : mine === theirs;
     const verdict = g.type === 'truth' ? '聊聊这题吧，答案在聊天里说' : (agree ? '默契满分，你们选到了一起' : '想法不一样，正好聊聊为什么');
     const mk = (forId, my, th) => ({ roomId: socketToRoom.get(forId), gameId: g.id, type: g.type, name: GAME_DEFS[g.type].name,
       prompt: g.prompt, options: g.options, mine: my, peer: th, agree, verdict });
