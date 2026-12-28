@@ -1470,6 +1470,16 @@ function addVideo(data, nickname, me, ttl) {
 // 阅后即焚：点开后倒计时 10 秒，到点模糊销毁缩略图并关闭大图（重复点开不重置计时）
 function startBurn(el, badge) {
   let left = 10;
+  if (el.tagName === 'VIDEO') {
+    // 视频按实际时长焚毁：播完才焚，播不完不截断；最长给 120 秒防挂着不播
+    const burnNow = () => { if (el.dataset.burned === '1') return; el.dataset.burned = '1'; el.classList.add('burned');
+      try { el.pause(); } catch {} el.removeAttribute('src'); try { el.load(); } catch {}
+      if (badge) badge.textContent = '🕯 已焚毁'; };
+    if (badge) badge.textContent = '播放完焚毁';
+    el.addEventListener('ended', burnNow, { once: true });
+    setTimeout(burnNow, 120000);
+    return;
+  }
   if (badge) badge.textContent = left + 's';
   const timer = setInterval(() => {
     left--;
