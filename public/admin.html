@@ -202,7 +202,7 @@ async function load() {
   bEl.innerHTML = '<div class="rec-head"><div class="id">已封禁用户（' + bannedUsers.length + ' 人）</div></div>' +
     (bannedUsers.length ? bannedUsers.map((r) => '<div class="meta">用户 ' + r.anonId + (r.bannedReason ? ' · ' + r.bannedReason : '') + ' <button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button></div>').join('') : '<div class="meta">暂无封禁用户</div>');
   $('bannedList').innerHTML=''; $('bannedList').appendChild(bEl);
-  const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => b.reports - a.reports);
+  const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => Math.max(...(b.reportsFrom||[{at:0}]).map(x=>x.at||0)) - Math.max(...(a.reportsFrom||[{at:0}]).map(x=>x.at||0)));
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
     (reported.length ? reported.map((r) => { const vs = r.voiceSession || {}; const r1 = (vs.rounds || {}).round1 || {}; const r2 = (vs.rounds || {}).round2 || {};
