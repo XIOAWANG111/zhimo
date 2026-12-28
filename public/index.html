@@ -158,7 +158,7 @@
     </div>
     <div class="chatbar">
       <button class="voice-btn hidden" id="voiceBtn" title="点击开始/结束录音" aria-label="录音">🎙</button>
-      <button class="photo-btn" id="photoBtn" title="发送照片/视频（阅后即焚）" aria-label="发送照片或视频">🖼🎬</button>
+      <button class="photo-btn" id="photoBtn" title="发送照片/视频（阅后即焚）" aria-label="发送照片或视频">🖼</button>
       <input class="control" id="message" maxlength="1000" enterkeyhint="send" placeholder="输入消息…" aria-label="输入消息">
       <button class="primary" id="send" style="flex:0 0 auto">发送</button>
     </div>
@@ -202,9 +202,9 @@
   <div class="game-box">
     <h3>🎮 一起玩小游戏</h3>
     <div class="game-types" id="gameTypes">
-      <button class="secondary" data-game="dice">骰子任务<small>点数小的人做任务</small></button>
-      <button class="secondary" data-game="wheel">惩罚转盘<small>转到什么做什么</small></button>
-      <button class="secondary" data-game="rps">猜拳定主导<small>赢的人当主人</small></button>
+      <button class="secondary game-main" data-game="dice">🎲 骰子任务<small>点数小的人做任务</small></button>
+      <button class="secondary game-main" data-game="wheel">🎡 惩罚转盘<small>转到什么做什么</small></button>
+      <button class="secondary game-main" data-game="rps">✊ 猜拳定主导<small>赢的人当主人</small></button>
       <button class="secondary" data-game="sync">深夜默契<small>骚话二选一，看默契</small></button>
       <button class="secondary" data-game="likely">谁更骚<small>选我还是对方</small></button>
       <button class="secondary" data-game="master">谁是主人<small>谁调教谁</small></button>
@@ -212,6 +212,7 @@
       <button class="secondary" data-game="truth">深夜真心话<small>抽一题，聊到脸红</small></button>
     </div>
     <div id="gamePlay" class="hidden">
+      <div class="game-stage" id="gameStage">🎮</div>
       <p class="game-name" id="gameName"></p>
       <p class="game-prompt" id="gamePrompt"></p>
       <div class="game-options" id="gameOptions"></div>

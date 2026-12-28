@@ -1119,7 +1119,7 @@ io.on('connection', (socket) => {
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
     const vid = data && data.data;
-    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 12 * 1024 * 1024) {
+    if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 17 * 1024 * 1024) {
       return ack && ack({ ok: false, message: '视频过大或格式错误' });
     }
     const nickname = g.members.get(socket.id).nickname;

@@ -1305,7 +1305,7 @@ let currentGame = null;
 function openGame() { $('gameModal').classList.remove('hidden'); }
 function renderGame(data, status) {
   $('gameTypes').classList.add('hidden'); $('gamePlay').classList.remove('hidden');
-  $('gameName').textContent = data.name; $('gamePrompt').textContent = data.prompt;
+  $('gameStage').textContent = data.type==='dice'?'🎲':data.type==='wheel'?'🎡':data.type==='rps'?'✊':'🎮'; $('gameName').textContent = data.name; $('gamePrompt').textContent = data.prompt;
   $('gameStatus').textContent = status || ''; $('gameAgain').classList.add('hidden');
   const box = $('gameOptions'); box.replaceChildren();
   data.options.forEach((opt, i) => {
@@ -1809,7 +1809,31 @@ photoInput.onchange = async () => {
     });
   }
 };
-$('photoBtn').onclick = () => { if (canSend()) photoInput.click(); else modal('提示', '对方暂时离线，请稍后再试。'); };
+$('photoBtn').onclick = () => {
+  if (!canSend()) { modal('提示', '对方暂时离线，请稍后再试。'); return; }
+  let menu = document.getElementById('mediaMenu');
+  if (!menu) {
+    menu = document.createElement('div'); menu.id = 'mediaMenu';
+    menu.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;z-index:9999';
+    menu.innerHTML = '<div style="background:#fff;width:100%;max-width:480px;border-radius:16px 16px 0 0;padding:16px;display:grid;gap:10px">'
+      + '<button data-m="album" style="padding:14px;border-radius:10px;border:1px solid #ddd;background:#fff;font-size:15px">🖼 从相册选照片/视频</button>'
+      + '<button data-m="camphoto" style="padding:14px;border-radius:10px;border:1px solid #ddd;background:#fff;font-size:15px">📷 拍照</button>'
+      + '<button data-m="camvideo" style="padding:14px;border-radius:10px;border:1px solid #ddd;background:#fff;font-size:15px">🎬 拍视频</button>'
+      + '<button data-m="cancel" style="padding:14px;border-radius:10px;border:none;background:#f3f3f3;font-size:15px">取消</button></div>';
+    document.body.appendChild(menu);
+    menu.addEventListener('click', (e) => {
+      const m = e.target && e.target.dataset && e.target.dataset.m;
+      if (!m && e.target !== menu) return;
+      menu.style.display = 'none';
+      if (!m || m === 'cancel') return;
+      if (m === 'album') { photoInput.removeAttribute('capture'); photoInput.accept = 'image/*,video/*'; }
+      if (m === 'camphoto') { photoInput.accept = 'image/*'; photoInput.setAttribute('capture', 'environment'); }
+      if (m === 'camvideo') { photoInput.accept = 'video/*'; photoInput.setAttribute('capture', 'environment'); }
+      photoInput.click();
+    });
+  }
+  menu.style.display = 'flex';
+};
 
 function canSend() {
   if (aiMode) return true;
