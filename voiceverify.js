@@ -16,6 +16,15 @@ const ROUND2_TTL_MS = Number(process.env.VOICE_ROUND2_TTL_MS || 120000);
 const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
 const MAX_ATTEMPTS = 8; // 识别不准多给机会，女性不因 ASR 误伤被锁
 const SAMPLE_RATE = 16000;
+// 声音黑名单（豆包合成音样本）：特征高度相似 -> 强信号转人工，不自动过
+const VOICE_BLACKLIST = [{ name: 'doubao', f0: 246, f1: 1031, f2: 1781, vtl: 12.6 }];
+function matchBlacklist(a) {
+  if (!a || !a.f0Median) return false;
+  return VOICE_BLACKLIST.some((b) => Math.abs(a.f0Median - b.f0) <= 20
+    && Math.abs((a.f1 || 0) - b.f1) <= 220
+    && Math.abs((a.f2 || 0) - b.f2) <= 420
+    && Math.abs((a.vtlCm || 0) - b.vtl) <= 2.0);
+}
 // 验证录音保存7天供人工复核（页面已明示），wav格式后台可播放
 function saveVoiceWav(userId, roundNo, pcmBuf) {
   try {
@@ -571,6 +580,7 @@ function analyzePcm(buf) {
     if (noiseFloor < 0.0003) { flags.push('no_noise_floor'); signalRisk += 0.05; }
   }
   if (clipRatio > 0.02) { flags.push('clipping'); signalRisk += 0.1; }
+  if (matchBlacklist({ f0Median, f1, f2, vtlCm })) { flags.push('blacklist_voice'); signalRisk += 0.5; }
   if (active.length >= 6 && energyCv > 0 && energyCv < 0.12) { flags.push('energy_flat'); signalRisk += 0.15; }
   if (f0s.length >= 8 && f0CV > 0 && f0CV < 0.025) { flags.push('monotone_pitch'); signalRisk += 0.15; }
   if (f0s.length >= 8 && f0CV > 0.55) { flags.push('pitch_unstable'); signalRisk += 0.1; }
