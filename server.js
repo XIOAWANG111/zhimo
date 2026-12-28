@@ -815,6 +815,9 @@ const GAME_DEFS = {
     '你最想被她怎样弄到求饶？', '你身上哪里最想被亲、被咬？', '你湿得最快的一次是因为什么？',
     '你最喜欢被怎样撩？', '你觉得自己最性感的瞬间是什么时候？',
   ] },
+  dice: { name: '骰子任务', items: ['两人各掷一次，点数小的做任务'] },
+  wheel: { name: '惩罚转盘', items: ['两人各转一次，转到什么做什么'] },
+  rps: { name: '猜拳定主导', items: ['出拳吧，赢的人当主人'] },
   master: { name: '谁是主人', items: [
     '谁更可能把对方调教得听话？', '谁更可能先下命令？', '谁更可能让对方求饶？',
     '谁更可能惩罚不听话的那个？', '谁更可能把对方按住？', '谁更可能先忍不住靠近？',
@@ -951,7 +954,7 @@ io.on('connection', (socket) => {
     const items = GAME_DEFS[type].items;
     const item = items[Math.floor(Math.random() * items.length)];
     const prompt = Array.isArray(item) ? item[0] : item;
-    const options = Array.isArray(item) ? [item[1], item[2]] : ((type === 'likely' || type === 'master') ? ['我', '对方'] : ['认真回答', '跳过这题']);
+    const options = type === 'dice' ? ['🎲 掷骰子'] : type === 'wheel' ? ['🎡 转转盘'] : type === 'rps' ? ['✊ 石头', '✌️ 剪刀', '🖐️ 布'] : Array.isArray(item) ? [item[1], item[2]] : ((type === 'likely' || type === 'master') ? ['我', '对方'] : ['认真回答', '跳过这题']);
     room.game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, prompt, options, answers: {} };
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
@@ -964,7 +967,7 @@ io.on('connection', (socket) => {
     const room = roomOf(socket.id);
     if (!room || !room.game || room.game.id !== (data && data.gameId)) return ack && ack({ ok: false, message: '这一题已经结束了' });
     const choice = Number(data && data.choice);
-    if (choice !== 0 && choice !== 1) return ack && ack({ ok: false, message: '选项不对' });
+    if (!Number.isInteger(choice) || choice < 0 || choice >= room.game.options.length) return ack && ack({ ok: false, message: '选项不对' });
     room.game.answers[socket.id] = choice;
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
@@ -976,9 +979,26 @@ io.on('connection', (socket) => {
     }
     const g = room.game;
     const agree = (g.type === 'likely' || g.type === 'master') ? (mine === 0) !== (theirs === 0) : mine === theirs;
-    const verdict = g.type === 'truth' ? '聊聊这题吧，答案在聊天里说' : (agree ? '默契满分，你们选到了一起' : '想法不一样，正好聊聊为什么');
+    let verdict = g.type === 'truth' ? '聊聊这题吧，答案在聊天里说' : (agree ? '默契满分，你们选到了一起' : '想法不一样，正好聊聊为什么');
+    let labels = g.options;
+    if (g.type === 'dice') {
+      const tasks = {1:'发语音喘给对方听',2:'说出自己最敏感的地方',3:'叫对方主人并求饶',4:'描述自己现在穿什么内衣',5:'说出最想被对方怎样弄',6:'发一张照片或一段视频给赢家'};
+      const a = 1 + Math.floor(Math.random() * 6), b = 1 + Math.floor(Math.random() * 6);
+      g.rolls = { [socket.id]: a, [peerId]: b };
+      labels = ['🎲 ' + a + ' 点', '🎲 ' + b + ' 点'];
+      verdict = a === b ? '平局，再掷一次' : '点数小的做任务：' + tasks[Math.min(a, b)];
+      g.resultLabels = { [socket.id]: ['🎲 ' + a + ' 点', '🎲 ' + b + ' 点'], [peerId]: ['🎲 ' + b + ' 点', '🎲 ' + a + ' 点'] };
+    } else if (g.type === 'wheel') {
+      const pool = ['罚发语音喘息','罚叫主人求饶','罚说最骚的幻想','罚描述身体最敏感处','罚学高潮时的声音','罚说想被怎样调教','罚发一句露骨骚话','罚发一张照片','罚发一段视频','免罚'];
+      const a = pool[Math.floor(Math.random() * pool.length)], b = pool[Math.floor(Math.random() * pool.length)];
+      verdict = '转到什么做什么，不许赖';
+      g.resultLabels = { [socket.id]: ['🎡 ' + a, '🎡 ' + b], [peerId]: ['🎡 ' + b, '🎡 ' + a] };
+    } else if (g.type === 'rps') {
+      verdict = mine === theirs ? '平局，再来一拳' : (((mine - theirs + 3) % 3 === 2) ? '你赢了，你当主人，对方听话一轮' : '你输了，乖乖听话一轮');
+      g.rpsVerdict = { [socket.id]: verdict, [peerId]: mine === theirs ? '平局，再来一拳' : (((theirs - mine + 3) % 3 === 2) ? '你赢了，你当主人，对方听话一轮' : '你输了，乖乖听话一轮') };
+    }
     const mk = (forId, my, th) => ({ roomId: socketToRoom.get(forId), gameId: g.id, type: g.type, name: GAME_DEFS[g.type].name,
-      prompt: g.prompt, options: g.options, mine: my, peer: th, agree, verdict });
+      prompt: g.prompt, options: g.resultLabels ? g.resultLabels[forId] : g.options, mine: g.resultLabels ? 0 : my, peer: g.resultLabels ? 1 : th, agree, verdict: g.rpsVerdict ? g.rpsVerdict[forId] : verdict });
     socket.emit('game_result', mk(socket.id, mine, theirs));
     if (peer) peer.emit('game_result', mk(peerId, theirs, mine));
     room.game = null;
