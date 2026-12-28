@@ -45,8 +45,26 @@ let verifications = {}; // anonId -> { voice, hand, video, decision, banned, rep
 function loadState() {
   try { verifications = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) || {}; } catch {}
 }
-function saveState() {
+let merging=false;
+async function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
+  if (persist.enabled() && !merging) {
+    merging=true;
+    try {
+      const cv = await persist.load('zhimo:verifications');
+      if (cv && typeof cv==='object') {
+        for (const [id,rec] of Object.entries(cv)) {
+          const cur = verifications[id];
+          if (!cur) { verifications[id]=rec; continue; }
+          const seen=new Set((cur.photos||[]).map(x=>x.file));
+          cur.photos=[...(cur.photos||[]), ...((rec.photos||[]).filter(x=>!seen.has(x.file)))];
+          if (rec.banned && !cur.banned) { cur.banned=true; cur.bannedReason=rec.bannedReason||cur.bannedReason; }
+          if ((rec.reports||0)>(cur.reports||0)) cur.reports=rec.reports;
+        }
+      }
+    } catch {}
+    merging=false;
+  }
   persist.save('zhimo:verifications', verifications);
 }
 loadState();
