@@ -1455,6 +1455,7 @@ function addVideo(data, nickname, me, ttl) {
     vid.playsInline = true;
     vid.setAttribute('playsinline', '');
     vid.autoplay = true;
+    vid.onerror = () => { badge.textContent = '⚠ 格式不支持，点这里打开'; badge.style.cursor='pointer'; badge.onclick=()=>window.open(data,'_blank'); };
     vid.onclick = () => { if (vid.dataset.burned !== '1') vid.play().catch(() => {}); };
     thumb.replaceWith(vid);
     vid.play().catch(() => {});
@@ -1482,6 +1483,7 @@ function startBurn(el, badge) {
   }
   if (badge) badge.textContent = left + 's';
   const timer = setInterval(() => {
+    if (document.hidden) return; // 退后台暂停倒计时，回来还能看
     left--;
     if (left <= 0) {
       clearInterval(timer);

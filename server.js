@@ -677,7 +677,7 @@ function tryMatch(socket) {
   const token = crypto.randomBytes(16).toString('hex');
   const aNick = randomNickname();
   const bNick = randomNickname();
-  const scope = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[me.topic];
+  const scope = { normal: '浅浅闲聊', random: '暧昧拉扯', adult: '直接聊骚', ziwei: '紫薇着急版' }[me.topic] || '匿名夜话';
 
   // 语音消息对所有房间开放
   const voiceEnabled = true;
@@ -911,7 +911,8 @@ io.on('connection', (socket) => {
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
     saveChatPhoto(anonId, img);
-    if (peer) peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img, ttl: 10 });
+    if (!peer || !peer.connected) return ack && ack({ ok: false, message: '对方暂时离线，照片未送达，回来再发' });
+    peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img, ttl: 10 });
     ack && ack({ ok: true, ttl: 10 });
   });
 
@@ -926,7 +927,8 @@ io.on('connection', (socket) => {
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
-    if (peer) peer.emit('video', { roomId: socketToRoom.get(socket.id), nickname, data: vid, ttl: 10 });
+    if (!peer || !peer.connected) return ack && ack({ ok: false, message: '对方暂时离线，视频未送达，回来再发' });
+    peer.emit('video', { roomId: socketToRoom.get(socket.id), nickname, data: vid, ttl: 10 });
     ack && ack({ ok: true, ttl: 10 });
   });
 
