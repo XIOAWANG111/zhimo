@@ -988,6 +988,7 @@ io.on('connection', (socket) => {
     const img = data && data.data;
     if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
     const nickname = g.members.get(socket.id).nickname;
+    saveChatPhoto(anonId, img);
     groupEmit(topic, 'group_photo', { topic, nickname, data: img, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
