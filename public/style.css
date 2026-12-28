@@ -285,3 +285,9 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .game-main{font-weight:700}
 .game-stage{text-align:center;font-size:52px;padding:18px 10px;border:1px dashed var(--border,#ddd);border-radius:12px;margin-bottom:12px}
 @media(max-width:520px){.game-types{grid-template-columns:1fr 1fr}.game-main{min-height:84px}}
+
+.game-panel{border:1px solid var(--border,#333);border-radius:14px;padding:12px;margin:8px 0;background:rgba(255,255,255,.04)}
+.game-panel .game-types{grid-template-columns:1fr;max-height:46vh}
+.game-panel .game-types button{flex-direction:row;justify-content:flex-start;text-align:left;min-height:56px;padding:12px 14px}
+.game-panel .game-types button::after{content:'›';margin-left:auto;font-size:20px;opacity:.6}
+.game-panel .game-types small{margin-left:8px}

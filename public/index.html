@@ -149,13 +149,35 @@
   <section id="chat" class="card hidden">
     <div class="chat-head">
       <div class="peer"><span class="peer-avatar">她</span><div><strong id="nickname">一位匿名用户</strong><div id="presence" role="status">连接中…</div></div></div>
-      <span class="chat-scope" id="chatScope">匿名夜话</span>
+      <span class="chat-scope" id="chatScope">匿名夜话</span><button class="secondary" id="gameBtn" style="border-radius:999px;padding:6px 14px">🎮 小游戏</button>
     </div>
     <div class="chatbox" id="messages" aria-live="polite"></div>
     <div class="icebreaker" id="icebreaker">
       <span class="ib-label">💡 试试这样开场</span>
       <button class="ib-text" id="ibText" title="点击填入输入框">…</button>
     </div>
+<div class="game-panel hidden" id="gameModal"><div class="game-box">
+    <h3>🎮 一起玩小游戏</h3>
+    <div class="game-types" id="gameTypes">
+      <button class="secondary game-main" data-game="dice">🎲 骰子任务<small>点数小的人做任务</small></button>
+      <button class="secondary game-main" data-game="wheel">🎡 惩罚转盘<small>转到什么做什么</small></button>
+      <button class="secondary game-main" data-game="rps">✊ 猜拳定主导<small>赢的人当主人</small></button>
+      <button class="secondary" data-game="sync">深夜默契<small>骚话二选一，看默契</small></button>
+      <button class="secondary" data-game="likely">谁更骚<small>选我还是对方</small></button>
+      <button class="secondary" data-game="master">谁是主人<small>谁调教谁</small></button>
+      <button class="secondary" data-game="control">主导二选一<small>掌控还是被掌控</small></button>
+      <button class="secondary" data-game="truth">深夜真心话<small>抽一题，聊到脸红</small></button>
+    </div>
+    <div id="gamePlay" class="hidden">
+      <div class="game-stage" id="gameStage">🎮</div>
+      <p class="game-name" id="gameName"></p>
+      <p class="game-prompt" id="gamePrompt"></p>
+      <div class="game-options" id="gameOptions"></div>
+      <p class="game-status" id="gameStatus"></p>
+      <button class="primary hidden" id="gameAgain">再来一题</button>
+    </div>
+    <button class="secondary" id="gameClose">关闭</button>
+  </div></div>
     <div class="chatbar">
       <button class="voice-btn hidden" id="voiceBtn" title="点击开始/结束录音" aria-label="录音">🎙</button>
       <button class="photo-btn" id="photoBtn" title="发送照片/视频（阅后即焚）" aria-label="发送照片或视频">🖼</button>
@@ -166,7 +188,6 @@
     <div class="quick-actions">
       <button class="secondary" id="next">换一个人</button>
       <button class="danger" id="end">结束聊天</button>
-      <button class="secondary" id="gameBtn">🎮 小游戏</button>
       <button class="secondary" id="report">举报疑似男性</button>
       <button class="primary hidden" id="addFriend">➕ 加好友</button>
       <button class="danger hidden" id="leaveGroup">离开群聊</button>
@@ -198,30 +219,7 @@
 </div>
 
 
-<div class="modal hidden" id="gameModal">
-  <div class="game-box">
-    <h3>🎮 一起玩小游戏</h3>
-    <div class="game-types" id="gameTypes">
-      <button class="secondary game-main" data-game="dice">🎲 骰子任务<small>点数小的人做任务</small></button>
-      <button class="secondary game-main" data-game="wheel">🎡 惩罚转盘<small>转到什么做什么</small></button>
-      <button class="secondary game-main" data-game="rps">✊ 猜拳定主导<small>赢的人当主人</small></button>
-      <button class="secondary" data-game="sync">深夜默契<small>骚话二选一，看默契</small></button>
-      <button class="secondary" data-game="likely">谁更骚<small>选我还是对方</small></button>
-      <button class="secondary" data-game="master">谁是主人<small>谁调教谁</small></button>
-      <button class="secondary" data-game="control">主导二选一<small>掌控还是被掌控</small></button>
-      <button class="secondary" data-game="truth">深夜真心话<small>抽一题，聊到脸红</small></button>
-    </div>
-    <div id="gamePlay" class="hidden">
-      <div class="game-stage" id="gameStage">🎮</div>
-      <p class="game-name" id="gameName"></p>
-      <p class="game-prompt" id="gamePrompt"></p>
-      <div class="game-options" id="gameOptions"></div>
-      <p class="game-status" id="gameStatus"></p>
-      <button class="primary hidden" id="gameAgain">再来一题</button>
-    </div>
-    <button class="secondary" id="gameClose">关闭</button>
-  </div>
-</div>
+
 
 <div class="modal hidden" id="friendsModal">
   <div class="share-box">
