@@ -17,7 +17,11 @@ const SESSION_TTL_MS = ROUND1_TTL_MS; // 兼容旧引用
 const MAX_ATTEMPTS = 8; // 识别不准多给机会，女性不因 ASR 误伤被锁
 const SAMPLE_RATE = 16000;
 // 声音黑名单（豆包合成音样本）：特征高度相似 -> 强信号转人工，不自动过
-const VOICE_BLACKLIST = [{ name: 'doubao', f0: 246, f1: 1031, f2: 1781, vtl: 12.6 }];
+const VOICE_BLACKLIST = [
+  { name: 'doubao', f0: 246, f1: 1031, f2: 1781, vtl: 12.6 },
+  { name: 'doubao2', f0: 302, f1: 969, f2: 2313, vtl: 11.3 },
+  { name: 'doubao3', f0: 296, f1: 1063, f2: 1875, vtl: 13.3 },
+];
 function matchBlacklist(a) {
   if (!a || !a.f0Median) return false;
   return VOICE_BLACKLIST.some((b) => {
