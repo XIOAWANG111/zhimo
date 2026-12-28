@@ -34,6 +34,10 @@ a{color:var(--accent)}
 .iv-form .iv-note input{width:190px}
 .iv-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;letter-spacing:.05em;background:var(--accent2);border:1px solid #bfd7cb;border-radius:8px;padding:5px 10px;display:inline-block;margin:4px 6px 4px 0}
 .iv-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fffdf8}
+.admin-nav{position:sticky;top:0;z-index:20;display:flex;gap:8px;flex-wrap:wrap;padding:10px 0;background:var(--bg)}
+.admin-nav a{padding:8px 14px;border:1px solid var(--line);border-radius:99px;background:#fffdf8;color:var(--ink);text-decoration:none;font-weight:600}
+.admin-nav a:first-child{background:linear-gradient(135deg,#4a8b78,#3a6a5a);color:#fff;border-color:transparent}
+section[id]{scroll-margin-top:64px}
 </style>
 </head>
 <body>
@@ -46,13 +50,9 @@ a{color:var(--accent)}
   </div>
 
   <div id="panel" hidden>
-    <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
-    <div id="bannedList"></div>
-    <div id="reports"></div>
-    <div id="voiceList"></div>
-    <div id="photoList"></div>
+    <h1>后台审核<small>邀请码在最上面 · 待复核优先 · 操作实时生效</small></h1>
+    <nav class="admin-nav"><a href="#inviteCard">邀请码</a><a href="#voiceList">语音复核</a><a href="#reports">举报</a><a href="#photoList">聊天照片</a><a href="#bannedList">已封禁</a><a href="#list">全部用户</a></nav>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
-
     <div class="card" id="inviteCard">
       <h2 class="iv-title">邀请码 · 免语音验证</h2>
       <p class="meta">生成后把码发给对方，在验证页点「我有邀请码」输入即可跳过语音验证。每码次数填 0 = 不限次数；有效天数填 0 = 永久有效。</p>
@@ -67,6 +67,11 @@ a{color:var(--accent)}
       <div id="ivNew"></div>
       <div id="ivList"></div>
     </div>
+    <section id="voiceList"></section>
+    <section id="reports"></section>
+    <section id="photoList"></section>
+    <section id="bannedList"></section>
+
 
     <div id="list"></div>
   </div>
