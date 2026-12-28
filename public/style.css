@@ -301,3 +301,6 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .game-types button,.game-options button{background:#1d2f29 !important;color:#eef6f2 !important;border:1px solid #35544a}
 .game-types small{color:#b9d2c8 !important}
 .game-stage{border-color:#35544a}
+.topic-card:has(input[value="ziwei"]){background:linear-gradient(135deg,#3b2145,#24162e);border:1px solid #c98bb8}
+.topic-card:has(input[value="ziwei"]) b{color:#f3d7ee}
+.topic-card:has(input[value="ziwei"]) small{color:#e3c4dc}
