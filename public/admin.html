@@ -189,6 +189,9 @@ async function load() {
   $('pendingCount').textContent = pending;
   $('list').innerHTML = '';
   // 举报单独列表：被举报用户排最前，方便处理
+  const isPending = (r) => !!(r.voiceReviewPending || (r.voiceSession && r.voiceSession.result === 'pending_review'));
+  const pendingReason = (r) => r.voiceReviewReason || (r.voiceSession && r.voiceSession.reason) || 'pending_review';
+  const voiceLabel = (r) => isPending(r) ? '待复核（未放行 · ' + pendingReason(r) + '）' : (r.voice ? '已通过' : '未通过');
   const bannedUsers = d.list.filter((r) => r.banned);
   const bEl = document.createElement('div'); bEl.className = 'rec';
   bEl.innerHTML = '<div class="rec-head"><div class="id">已封禁用户（' + bannedUsers.length + ' 人）</div></div>' +
@@ -198,13 +201,13 @@ async function load() {
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
     (reported.length ? reported.map((r) => { const vs = r.voiceSession || {}; const r1 = (vs.rounds || {}).round1 || {}; const r2 = (vs.rounds || {}).round2 || {};
-      return `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>语音验证：${r.voice ? '已通过' : '未通过'}${r.voiceMethod === 'invite' ? '（邀请码免验证）' : ''}${r.voiceF0 ? ' · 基频 ' + r.voiceF0 + 'Hz' : ''}${r1.pitchMedian ? ' · 第1轮F0 ' + r1.pitchMedian + 'Hz' : ''}${r2.pitchMedian ? ' · 第2轮F0 ' + r2.pitchMedian + 'Hz' : ''}${vs.reason ? ' · 结果 ' + vs.reason : ''}${r.lastFailReason ? ' · 未过原因 ' + r.lastFailReason : ''}${r1.asrText ? '<br>第1轮识别：' + String(r1.asrText).slice(0, 40) : ''}${r2.asrText ? '<br>第2轮识别：' + String(r2.asrText).slice(0, 30) : ''}${(vs.riskFlags && vs.riskFlags.length) ? '<br>风险标志：' + vs.riskFlags.join('、') : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}${(r.reportTranscripts && r.reportTranscripts.length) ? '<br>被举报聊天记录：<br>' + r.reportTranscripts.map((t) => t.lines.map((l) => (l.who === r.anonId ? '被举报人' : '对方') + '：' + String(l.text).replace(/</g, '&lt;')).join('<br>')).join('<hr>') : '<br>无聊天记录（旧举报未保存）'}${r.voiceAudio ? '<br><audio controls preload="none" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放验证语音</button>' : '<br>无验证录音（旧记录未保存）'}${r.challengeAudio ? '<audio controls preload="none" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放验证码录音</button>' : ''}<br>${r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>'}</div>`; }).join('') : '<div class="meta">暂无举报</div>');
+      return `<div class="meta">用户 ${r.anonId} · 被举报 ${r.reports} 次${r.banned ? ' · 已封禁' : ''}<br>语音验证：${voiceLabel(r)}${r.voiceMethod === 'invite' ? '（邀请码免验证）' : ''}${r.voiceF0 ? ' · 基频 ' + r.voiceF0 + 'Hz' : ''}${r1.pitchMedian ? ' · 第1轮F0 ' + r1.pitchMedian + 'Hz' : ''}${r2.pitchMedian ? ' · 第2轮F0 ' + r2.pitchMedian + 'Hz' : ''}${vs.reason ? ' · 结果 ' + vs.reason : ''}${r.lastFailReason ? ' · 未过原因 ' + r.lastFailReason : ''}${r1.asrText ? '<br>第1轮识别：' + String(r1.asrText).slice(0, 40) : ''}${r2.asrText ? '<br>第2轮识别：' + String(r2.asrText).slice(0, 30) : ''}${(vs.riskFlags && vs.riskFlags.length) ? '<br>风险标志：' + vs.riskFlags.join('、') : ''}<br>${(r.reportsFrom || []).map((x) => '· ' + (x.reason || '未填原因') + ' @' + new Date(x.at).toLocaleString()).join('<br>')}${(r.reportTranscripts && r.reportTranscripts.length) ? '<br>被举报聊天记录：<br>' + r.reportTranscripts.map((t) => t.lines.map((l) => (l.who === r.anonId ? '被举报人' : '对方') + '：' + String(l.text).replace(/</g, '&lt;')).join('<br>')).join('<hr>') : '<br>无聊天记录（旧举报未保存）'}${r.voiceAudio ? '<br><audio controls preload="none" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放验证语音</button>' : '<br>无验证录音（旧记录未保存）'}${r.challengeAudio ? '<audio controls preload="none" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放验证码录音</button>' : ''}<br>${r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>'}</div>`; }).join('') : '<div class="meta">暂无举报</div>');
   $('reports').innerHTML=''; $('reports').appendChild(repEl);
   // 全部语音验证列表：有录音的都在这，能直接听
   const withVoice = d.list.filter((r) => r.voiceAudio || r.challengeAudio);
   const vEl = document.createElement('div'); vEl.className = 'rec';
   vEl.innerHTML = '<div class="rec-head"><div class="id">语音验证录音（' + withVoice.length + ' 人）</div></div>' +
-    (withVoice.length ? withVoice.map((r) => `<div class="meta">用户 ${r.anonId} · ${r.voice ? '已通过' : '未通过'}${r.voiceF0 ? ' · ' + r.voiceF0 + 'Hz' : ''}${r.lastFailReason ? ' · ' + r.lastFailReason : ''}${r.voiceAudio ? '<br><audio controls preload="none" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放承诺句</button>' : ''}${r.challengeAudio ? '<audio controls preload="none" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放验证码</button>' : ''}<br>${r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>'}</div>`).join('') : '<div class="meta">暂无录音（新验证的会自动出现在这里）</div>');
+    (withVoice.length ? withVoice.map((r) => `<div class="meta">用户 ${r.anonId} · ${voiceLabel(r)}${r.voiceF0 ? ' · ' + r.voiceF0 + 'Hz' : ''}${r.lastFailReason ? ' · ' + r.lastFailReason : ''}${r.voiceAudio ? '<br><audio controls preload="none" data-file="' + r.voiceAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.voiceAudio + '">播放承诺句</button>' : ''}${r.challengeAudio ? '<audio controls preload="none" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:6px 0"></audio><button class="secondary" data-act="loadaudio" data-file="' + r.challengeAudio + '">播放验证码</button>' : ''}<br>${isPending(r) ? '<button class="primary" data-act="voicereview" data-action="approve" data-id="' + r.anonId + '">复核通过</button> <button class="danger" data-act="voicereview" data-action="reject" data-id="' + r.anonId + '">复核拒绝</button> ' : ''}${r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>'}</div>`).join('') : '<div class="meta">暂无录音（新验证的会自动出现在这里）</div>');
   $('voiceList').innerHTML=''; $('voiceList').appendChild(vEl);
   const withPhoto = d.list.filter((r) => r.photos && r.photos.length);
   const pEl = document.createElement('div'); pEl.className = 'rec';
@@ -215,8 +218,8 @@ async function load() {
     const el = document.createElement('div');
     el.className = 'rec' + (r.decision === 'pending' ? ' pending' : '');
     const badges = [
-      r.voice ? `<span class="badge ok">语音 ✓ ${r.voiceF0 ? '· ' + r.voiceF0 + 'Hz' : ''}</span>` : '<span class="badge no">语音 ✗</span>',
-      r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待复核'}</span>` : '<span class="badge">未复核</span>',
+      isPending(r) ? `<span class="badge warn">语音待复核（未放行 · ${pendingReason(r)}）</span>` : (r.voice ? `<span class="badge ok">语音 ✓ ${r.voiceF0 ? '· ' + r.voiceF0 + 'Hz' : ''}</span>` : '<span class="badge no">语音 ✗</span>'),
+      isPending(r) ? '<span class="badge warn">复核：待复核</span>' : (r.decision ? `<span class="badge ${r.decision === 'rejected' ? 'no' : 'ok'}">复核：${r.decision === 'approved' ? '通过' : r.decision === 'rejected' ? '拒绝' : '待复核'}</span>` : '<span class="badge">未复核</span>'),
       r.isTest ? '<span class="badge warn">测试号</span>' : '',
       r.voiceMethod === 'invite' ? `<span class="badge warn">邀请码免验证${r.inviteCode ? ' · ' + r.inviteCode : ''}</span>` : '',
       r.banned ? '<span class="badge no">已封禁</span>' : '',
@@ -246,6 +249,10 @@ async function load() {
 }
 
 document.addEventListener('click', async (e) => {
+  const vb = e.target.closest('button[data-act="voicereview"]');
+  if (vb) { if (vb.dataset.action === 'reject' && !confirm('确认复核拒绝该用户？')) return;
+    await api('/api/admin/review', { method: 'POST', body: JSON.stringify({ anonId: vb.dataset.id, action: vb.dataset.action }) });
+    load(); return; }
   const bb = e.target.closest('button[data-act="banuser"], button[data-act="unban"]');
   if (bb) { const un = bb.dataset.act === 'unban';
     if (!confirm(un ? '确认解除封禁该用户？' : '确认封禁该用户？')) return;
