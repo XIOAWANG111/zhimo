@@ -291,3 +291,8 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .game-panel .game-types button{flex-direction:row;justify-content:flex-start;text-align:left;min-height:56px;padding:12px 14px}
 .game-panel .game-types button::after{content:'›';margin-left:auto;font-size:20px;opacity:.6}
 .game-panel .game-types small{margin-left:8px}
+.game-box{color:#1c2b26}
+.game-box h3,.game-name,.game-prompt,.game-status{color:#1c2b26}
+.game-options button{color:#1c2b26;background:#f3f7f5}
+#gameBtn{white-space:nowrap}
+.chat-head{flex-wrap:wrap;gap:8px}
