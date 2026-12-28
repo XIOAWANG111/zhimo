@@ -65,12 +65,16 @@ loadInvites();
 
 // 启动同步：若配置了云持久化，先从云拉取覆盖本地内存，再开始监听端口；
 // 云为空但本地有数据时反向推上去（首次迁移）。失败只记日志，退回本地文件模式。
+let bannedDevices = { fps: {}, ips: {} };
+function saveBannedDevices() { persist.save('zhimo:bannedDevices', bannedDevices); }
 async function syncFromCloud() {
   if (!persist.enabled()) return;
-  const [cv, ci] = await Promise.all([
+  const [cv, ci, cb] = await Promise.all([
     persist.load('zhimo:verifications'),
     persist.load('zhimo:invites'),
+    persist.load('zhimo:bannedDevices'),
   ]);
+  if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {} };
   if (cv && typeof cv === 'object') verifications = cv;
   else persist.save('zhimo:verifications', verifications);
   if (ci && typeof ci === 'object') invites = ci;
@@ -316,10 +320,18 @@ function isSecureReq(req) {
   return { secure: Boolean(req.secure || req.headers['x-forwarded-proto'] === 'https'), localhost };
 }
 app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
+  const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
+    return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+  }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
 });
 app.post('/api/verification/voice/retry', anonMiddleware, (req, res) => {
+  const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
+    return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+  }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
 });
@@ -586,6 +598,15 @@ app.post('/api/admin/ban', adminAuth, (req, res) => {
     v.bannedReason = reason || '违反社区规则';
     v.bannedAt = Date.now();
   }
+  const dev = (v.voiceSession && v.voiceSession.device) || {};
+  if (v.banned) {
+    if (dev.fp) bannedDevices.fps[dev.fp] = anonId;
+    if (v.voiceSession && v.voiceSession.ip) bannedDevices.ips[v.voiceSession.ip] = anonId;
+  } else {
+    if (dev.fp) delete bannedDevices.fps[dev.fp];
+    if (v.voiceSession && v.voiceSession.ip) delete bannedDevices.ips[v.voiceSession.ip];
+  }
+  saveBannedDevices();
   saveState();
   res.json({ ok: true, banned: v.banned });
 });
