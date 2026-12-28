@@ -1050,15 +1050,16 @@ function updatePresence() {
 let hadSession = false;
 function showReportLast() {
   let btn = document.getElementById('reportLast');
-  if (!btn) { btn = document.createElement('button'); btn.id = 'reportLast'; btn.className = 'secondary';
-    btn.textContent = '举报刚才的聊天对象';
+  if (!btn) { btn = document.createElement('button'); btn.id = 'reportLast'; btn.className = 'danger';
+    btn.style.cssText = 'width:100%;padding:14px;margin:0 0 12px;font-size:15px';
+    btn.textContent = '🚨 举报刚才的聊天对象（疑似男性）';
     btn.onclick = () => { if (!socket) return;
       if (!window.confirm('举报刚才的聊天对象疑似男性？')) return;
       socket.timeout(12000).emit('report_user', { reasonCode: 'ineligible_after_end' }, (err, result) => {
         if (err || !result || !result.ok) return modal('未能确认举报结果', '请检查连接后再试。');
         btn.remove(); modal('举报已提交', '感谢反馈。');
       }); };
-    $('setup').appendChild(btn); }
+    $('setup').prepend(btn); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 }
 function finish(reason) {
   hadSession = !!session;

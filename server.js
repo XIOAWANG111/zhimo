@@ -1131,9 +1131,9 @@ io.on('connection', (socket) => {
       if (lp && Date.now() - lp.at < 30 * 60 * 1000) targetAnon = lp.peerAnon; }
     if (targetAnon) {
       const v = getOrCreate(targetAnon);
-      v.reports = (v.reports || 0) + 1;
       if (!v.reportsFrom) v.reportsFrom = [];
-      if ((v.reportsFrom || []).some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000)) { ack && ack({ ok: true, duplicate: true }); return; }
+      if ((v.reportsFrom || []).some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000)) { leaveRoom(socket.id, true); ack && ack({ ok: true, duplicate: true }); return; }
+      v.reports = (v.reports || 0) + 1;
       v.reportsFrom.push({ by: anonId, at: Date.now(), reason: data && data.reasonCode });
       const tr = (room && room.transcript && room.transcript.length) ? room.transcript
         : ((lastTranscriptByAnon.get(anonId) || {}).lines || null);
