@@ -797,6 +797,34 @@ function saveChatPhoto(anonId, dataUrl) {
     saveState();
   } catch (_) {}
 }
+
+// ==================== 一对一小游戏（默契大考验 / 谁更可能 / 真心话） ====================
+const GAME_DEFS = {
+  sync: { name: '默契大考验', items: [
+    ['周末更想？', '宅家追剧', '出门逛街'], ['奶茶选？', '全糖加珍珠', '无糖清爽'], ['聊天更喜欢？', '打字', '发语音'],
+    ['睡前习惯？', '刷手机到困', '听歌入睡'], ['旅行选？', '海边', '山里'], ['吃饭选？', '火锅', '烧烤'],
+    ['下雨天？', '窝在被窝', '撑伞散步'], ['拍照选？', '自拍', '拍风景'], ['追剧选？', '甜宠剧', '悬疑剧'],
+    ['早餐选？', '豆浆油条', '咖啡面包'], ['冬天选？', '热奶茶', '冰淇淋'], ['约会选？', '看电影', '逛夜市'],
+  ] },
+  likely: { name: '谁更可能', items: [
+    '谁更可能熬夜到凌晨？', '谁更可能忘记回消息？', '谁更可能一见钟情？', '谁更可能为了一顿饭跑很远？',
+    '谁更可能哭着看完一部电影？', '谁更可能突然来一场说走就走的旅行？', '谁更可能把天聊死？',
+    '谁更可能先说晚安？', '谁更可能收藏一堆表情包？', '谁更可能在深夜想很多？',
+  ] },
+  truth: { name: '真心话', items: [
+    '最近一次心动是什么时候？', '你最想对过去的自己说什么？', '深夜睡不着时通常在想什么？',
+    '你觉得自己最吸引人的地方是什么？', '有没有一首歌一听就想起某个人？', '你理想中的约会是什么样？',
+    '最近最开心的一件小事是什么？', '你最害怕失去什么？', '如果明天放假一天，你最想做什么？',
+    '你希望对方第一眼注意到你什么？',
+  ] },
+};
+function gamePayload(room, forId) {
+  const g = room.game; if (!g) return null;
+  return { roomId: socketToRoom.get(forId), gameId: g.id, type: g.type, name: GAME_DEFS[g.type].name,
+    prompt: g.prompt, options: g.options, mine: g.answers[forId] ?? null,
+    peerAnswered: !!g.answers[forId === room.a ? room.b : room.a] };
+}
+
 io.on('connection', (socket) => {
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const anonId = cookies['zhimo_anon'] || null;
@@ -905,6 +933,48 @@ io.on('connection', (socket) => {
     const peer = io.sockets.sockets.get(peerId);
     const nickname = room.a === socket.id ? room.aNick : room.bNick;
     if (peer) peer.emit('voice', { roomId: socketToRoom.get(socket.id), nickname, data: audio, duration });
+    ack && ack({ ok: true });
+  });
+
+
+  socket.on('game_start', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room) return ack && ack({ ok: false, message: '先匹配到人才能玩小游戏' });
+    const type = GAME_DEFS[data && data.type] ? data.type : 'sync';
+    const items = GAME_DEFS[type].items;
+    const item = items[Math.floor(Math.random() * items.length)];
+    const prompt = Array.isArray(item) ? item[0] : item;
+    const options = Array.isArray(item) ? [item[1], item[2]] : (type === 'likely' ? ['我', '对方'] : ['认真回答', '跳过这题']);
+    room.game = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, prompt, options, answers: {} };
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    socket.emit('game_started', gamePayload(room, socket.id));
+    if (peer) peer.emit('game_started', gamePayload(room, peerId));
+    ack && ack({ ok: true });
+  });
+
+  socket.on('game_answer', (data, ack) => {
+    const room = roomOf(socket.id);
+    if (!room || !room.game || room.game.id !== (data && data.gameId)) return ack && ack({ ok: false, message: '这一题已经结束了' });
+    const choice = Number(data && data.choice);
+    if (choice !== 0 && choice !== 1) return ack && ack({ ok: false, message: '选项不对' });
+    room.game.answers[socket.id] = choice;
+    const peerId = room.a === socket.id ? room.b : room.a;
+    const peer = io.sockets.sockets.get(peerId);
+    const mine = room.game.answers[socket.id], theirs = room.game.answers[peerId];
+    if (theirs === undefined) {
+      socket.emit('game_waiting', gamePayload(room, socket.id));
+      if (peer) peer.emit('game_peer_answered', gamePayload(room, peerId));
+      return ack && ack({ ok: true, waiting: true });
+    }
+    const g = room.game;
+    const agree = g.type === 'likely' ? (mine === 0) !== (theirs === 0) : mine === theirs;
+    const verdict = g.type === 'truth' ? '聊聊这题吧，答案在聊天里说' : (agree ? '默契满分，你们选到了一起' : '想法不一样，正好聊聊为什么');
+    const mk = (forId, my, th) => ({ roomId: socketToRoom.get(forId), gameId: g.id, type: g.type, name: GAME_DEFS[g.type].name,
+      prompt: g.prompt, options: g.options, mine: my, peer: th, agree, verdict });
+    socket.emit('game_result', mk(socket.id, mine, theirs));
+    if (peer) peer.emit('game_result', mk(peerId, theirs, mine));
+    room.game = null;
     ack && ack({ ok: true });
   });
 

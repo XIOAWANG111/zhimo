@@ -166,6 +166,7 @@
     <div class="quick-actions">
       <button class="secondary" id="next">换一个人</button>
       <button class="danger" id="end">结束聊天</button>
+      <button class="secondary" id="gameBtn">🎮 小游戏</button>
       <button class="secondary" id="report">举报疑似男性</button>
       <button class="primary hidden" id="addFriend">➕ 加好友</button>
       <button class="danger hidden" id="leaveGroup">离开群聊</button>
@@ -194,6 +195,26 @@
 <div class="photo-viewer hidden" id="photoViewer">
   <img id="pvImg" alt="照片大图">
   <button class="pv-close" id="pvClose" aria-label="关闭预览">✕ 关闭</button>
+</div>
+
+
+<div class="modal hidden" id="gameModal">
+  <div class="game-box">
+    <h3>🎮 一起玩小游戏</h3>
+    <div class="game-types" id="gameTypes">
+      <button class="secondary" data-game="sync">默契大考验<small>同时二选一，看默契</small></button>
+      <button class="secondary" data-game="likely">谁更可能<small>选我还是对方</small></button>
+      <button class="secondary" data-game="truth">真心话<small>抽一题，认真聊</small></button>
+    </div>
+    <div id="gamePlay" class="hidden">
+      <p class="game-name" id="gameName"></p>
+      <p class="game-prompt" id="gamePrompt"></p>
+      <div class="game-options" id="gameOptions"></div>
+      <p class="game-status" id="gameStatus"></p>
+      <button class="primary hidden" id="gameAgain">再来一题</button>
+    </div>
+    <button class="secondary" id="gameClose">关闭</button>
+  </div>
 </div>
 
 <div class="modal hidden" id="friendsModal">

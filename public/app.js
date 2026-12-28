@@ -1076,6 +1076,7 @@ function finish(reason) {
   $('next').classList.remove('hidden'); $('end').classList.remove('hidden');
   $('report').classList.remove('hidden');
   $('leaveGroup').classList.add('hidden');
+  $('gameBtn').classList.remove('hidden'); $('gameModal').classList.add('hidden'); currentGame = null;
   $('addFriend').classList.add('hidden');
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
@@ -1201,6 +1202,21 @@ function getSocket() {
     if (!matched || !session || session.roomId !== data.roomId) return;
     addMessage('系统', data.nickname + ' 也把你加为好友了！', false, true);
   });
+
+  socket.on('game_started', (data) => {
+    if (!matched || !session || session.roomId !== data.roomId) return;
+    currentGame = data; openGame(); renderGame(data, '选一个，等对方也选完一起揭晓');
+    addMessage('系统', '🎮 ' + data.name + '：' + data.prompt, false, true);
+  });
+  socket.on('game_waiting', (data) => { if (currentGame && data.gameId === currentGame.gameId) $('gameStatus').textContent = '已选好，等对方选完…'; });
+  socket.on('game_peer_answered', (data) => { if (currentGame && data.gameId === currentGame.gameId) $('gameStatus').textContent = '对方已经选好了，就差你啦'; });
+  socket.on('game_result', (data) => {
+    if (!matched || !session || session.roomId !== data.roomId) return;
+    currentGame = data; openGame(); renderGame(data, '');
+    $('gameStatus').textContent = '你选「' + data.options[data.mine] + '」· 对方选「' + data.options[data.peer] + '」— ' + data.verdict;
+    $('gameAgain').classList.remove('hidden');
+    addMessage('系统', '🎮 ' + data.name + '结果：你「' + data.options[data.mine] + '」/ 对方「' + data.options[data.peer] + '」，' + data.verdict, false, true);
+  });
   socket.on('error_message', (data) => {
     finish();
     if (data && data.code === 'gate') {
@@ -1282,6 +1298,42 @@ function joinGroup(forceTopic) {
   });
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
 }
+
+// ---------- 一对一小游戏 ----------
+let currentGame = null;
+function openGame() { $('gameModal').classList.remove('hidden'); }
+function renderGame(data, status) {
+  $('gameTypes').classList.add('hidden'); $('gamePlay').classList.remove('hidden');
+  $('gameName').textContent = data.name; $('gamePrompt').textContent = data.prompt;
+  $('gameStatus').textContent = status || ''; $('gameAgain').classList.add('hidden');
+  const box = $('gameOptions'); box.replaceChildren();
+  data.options.forEach((opt, i) => {
+    const b = document.createElement('button');
+    b.className = 'secondary' + (data.mine === i ? ' picked' : ''); b.textContent = opt;
+    b.onclick = () => {
+      if (!socket || !currentGame) return;
+      [...box.children].forEach((x) => x.classList.remove('picked')); b.classList.add('picked');
+      socket.timeout(10000).emit('game_answer', { gameId: currentGame.gameId, choice: i }, (err, res) => {
+        if (err || !res || !res.ok) $('gameStatus').textContent = (res && res.message) || '发送失败，请重试';
+      });
+    };
+    box.append(b);
+  });
+}
+function startGame(type) {
+  if (!matched || groupMode || !socket) { modal('小游戏', '先在一对一聊天里匹配到人，再一起玩。'); return; }
+  socket.timeout(10000).emit('game_start', { type }, (err, res) => {
+    if (err || !res || !res.ok) modal('小游戏', (res && res.message) || '开局失败，请重试。');
+  });
+}
+$('gameBtn').onclick = () => {
+  if (!matched || groupMode) { modal('小游戏', '小游戏在一对一聊天里玩，先匹配到人。'); return; }
+  $('gameTypes').classList.remove('hidden'); $('gamePlay').classList.add('hidden'); openGame();
+};
+document.querySelectorAll('#gameTypes button[data-game]').forEach((b) => { b.onclick = () => startGame(b.dataset.game); });
+$('gameAgain').onclick = () => { if (currentGame) startGame(currentGame.type); };
+$('gameClose').onclick = () => $('gameModal').classList.add('hidden');
+
 $('groupBtn').onclick = () => joinGroup();
 $('voiceGroupBtn').onclick = () => joinGroup('voice');
 $('picGroupBtn').onclick = () => joinGroup('pic');
