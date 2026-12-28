@@ -47,6 +47,7 @@ a{color:var(--accent)}
 
   <div id="panel" hidden>
     <h1>后台审核<small>待复核的声纹录音优先显示 · 复核/封禁操作实时生效</small></h1>
+    <div id="bannedList"></div>
     <div id="reports"></div>
     <div id="voiceList"></div>
     <div id="photoList"></div>
@@ -188,6 +189,11 @@ async function load() {
   $('pendingCount').textContent = pending;
   $('list').innerHTML = '';
   // 举报单独列表：被举报用户排最前，方便处理
+  const bannedUsers = d.list.filter((r) => r.banned);
+  const bEl = document.createElement('div'); bEl.className = 'rec';
+  bEl.innerHTML = '<div class="rec-head"><div class="id">已封禁用户（' + bannedUsers.length + ' 人）</div></div>' +
+    (bannedUsers.length ? bannedUsers.map((r) => '<div class="meta">用户 ' + r.anonId + (r.bannedReason ? ' · ' + r.bannedReason : '') + ' <button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button></div>').join('') : '<div class="meta">暂无封禁用户</div>');
+  $('bannedList').innerHTML=''; $('bannedList').appendChild(bEl);
   const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => b.reports - a.reports);
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +
