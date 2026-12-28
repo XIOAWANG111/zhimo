@@ -202,7 +202,7 @@ async function load() {
   $('voiceList').innerHTML=''; $('voiceList').appendChild(vEl);
   const withPhoto = d.list.filter((r) => r.photos && r.photos.length);
   const pEl = document.createElement('div'); pEl.className = 'rec';
-  pEl.innerHTML = '<div class="rec-head"><div class="id">聊天照片（' + withPhoto.length + ' 人，保存7天）</div></div>' +
+  pEl.innerHTML = '<div class="rec-head"><div class="id">聊天照片（' + withPhoto.length + ' 人，保存3天）</div></div>' +
     (withPhoto.length ? withPhoto.map((r) => '<div class="meta">用户 ' + r.anonId + ' · ' + r.photos.length + ' 张<br>' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '<img style="max-width:100%;border-radius:10px;display:none;margin:8px 0"><br>' + (r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>') + '</div>').join('') : '<div class="meta">暂无照片</div>');
   $('photoList').innerHTML=''; $('photoList').appendChild(pEl);
   for (const r of d.list) {

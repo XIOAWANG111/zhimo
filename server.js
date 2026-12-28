@@ -503,7 +503,7 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     reports: v.reports || 0,
     reportsFrom: v.reportsFrom || [],
     reportTranscripts: (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
-    photos: (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
+    photos: (v.photos || []).filter((x) => Date.now() - x.at < 3 * 24 * 3600 * 1000),
     lastFailReason: v.lastFailReason || null,
     lastFailMessage: v.lastFailMessage || null,
     lastVoiceAt: v.lastVoiceAt || null,
@@ -765,9 +765,9 @@ function saveChatPhoto(anonId, dataUrl) {
     if (!m || !anonId) return;
     const file = 'photo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8) + '.' + m[1].replace('jpeg', 'jpg');
     fs.writeFileSync(path.join(UPLOAD_DIR, file), Buffer.from(m[2], 'base64'));
-    persist.saveEx('zhimo:photo:' + file, { b64: m[2], mime: 'image/' + m[1] }, 7 * 24 * 3600);
+    persist.saveEx('zhimo:photo:' + file, { b64: m[2], mime: 'image/' + m[1] }, 3 * 24 * 3600);
     const v = getOrCreate(anonId);
-    v.photos = (v.photos || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
+    v.photos = (v.photos || []).filter((x) => Date.now() - x.at < 3 * 24 * 3600 * 1000);
     v.photos.push({ file, at: Date.now() });
     if (v.photos.length > 30) v.photos = v.photos.slice(-30);
     saveState();
