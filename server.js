@@ -58,7 +58,7 @@ async function saveState() {
           if (!cur) { verifications[id]=rec; continue; }
           const seen=new Set((cur.photos||[]).map(x=>x.file));
           cur.photos=[...(cur.photos||[]), ...((rec.photos||[]).filter(x=>!seen.has(x.file)))];
-          if (rec.banned && !cur.banned) { cur.banned=true; cur.bannedReason=rec.bannedReason||cur.bannedReason; }
+          const rt=Math.max(rec.bannedAt||0,rec.unbannedAt||0), ct=Math.max(cur.bannedAt||0,cur.unbannedAt||0); if (rt>ct) { cur.banned=!!rec.banned; cur.bannedReason=rec.bannedReason||null; cur.bannedAt=rec.bannedAt||null; cur.unbannedAt=rec.unbannedAt||null; }
           if ((rec.reports||0)>(cur.reports||0)) cur.reports=rec.reports;
         }
       }
@@ -265,33 +265,7 @@ app.get('/api/config', (req, res) => {
 });
 
 // 测试账号：输入测试口令后跳过语音/手部验证（仅用于测试聊天）
-// AI 陪聊（明确标注 AI，匹配不到真人时陪聊，测试中）
-app.post('/api/ai-chat', async (req, res) => {
-  try {
-    const history = Array.isArray(req.body && req.body.history) ? req.body.history.slice(-20) : [];
-    const msgs = history.filter(m => m && (m.role === 'user' || m.role === 'assistant') && m.content)
-      .map(m => ({ role: m.role, content: String(m.content).slice(0, 500) }));
-    if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.json({ ok: false, message: '消息为空' });
-    const models = [process.env.AI_CHAT_MODEL, 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'].filter(Boolean);
-    let text = null;
-    for (const model of models) {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + process.env.GROQ_API_KEY },
-      body: JSON.stringify({
-        model,
-        temperature: 0.9, max_tokens: 120,
-        messages: [{ role: 'system', content: '你是小茉，指茉的AI陪聊，明确是AI不是真人。像朋友微信聊天：回复短，一两句，口语化，带语气词，偶尔用表情符号。认真接对方的话，记住上下文，不要书面腔，不要说"作为AI"，不要长篇大论。对方聊什么就顺着聊，适当反问。' }, ...msgs],
-      }),
-    });
-    const j = await r.json().catch(() => null); global.__aiDebug = { status: r.status, err: j && j.error && (j.error.code || j.error.type || String(j.error.message||'').slice(0,80)) };
-    text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-    if (text) break;
-    }
-    if (!text) return res.json({ ok: false, message: 'AI暂时没回应', debug: global.__aiDebug || null });
-    res.json({ ok: true, text: text.trim() });
-  } catch (e) { res.json({ ok: false, message: 'AI暂时没回应' }); }
-});
+// AI 陪聊已下线：不提供公开 AI 接口，避免冒充真人及占用语音识别额度
 
 app.post('/api/test/activate', anonMiddleware, (req, res) => {
   if (!TEST_CODE || String(req.body.code || '') !== TEST_CODE) {
@@ -611,6 +585,7 @@ app.post('/api/admin/ban', adminAuth, (req, res) => {
   if (v.banned) {
     v.banned = false;
     v.bannedReason = null;
+    v.unbannedAt = Date.now();
   } else {
     v.banned = true;
     v.bannedReason = reason || '违反社区规则';
@@ -800,7 +775,7 @@ function leaveRoom(socketId, notify = true) {
   }
 }
 
-// 聊天照片保存7天供举报复核（页面已明示），到期自动清理
+// 聊天照片保存3天供举报复核（页面已明示），到期自动清理
 function saveChatPhoto(anonId, dataUrl) {
   try {
     const m = /^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/.exec(dataUrl || '');

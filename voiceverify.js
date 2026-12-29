@@ -33,7 +33,7 @@ function matchBlacklist(a) {
     return hits >= 4;
   });
 }
-// 验证录音保存7天供人工复核（页面已明示），wav格式后台可播放
+// 验证录音保存3天供人工复核（页面已明示），wav格式后台可播放
 function saveVoiceWav(userId, roundNo, pcmBuf) {
   try {
     if (!pcmBuf || !pcmBuf.length) return null;
@@ -986,7 +986,8 @@ module.exports = function createVoiceVerify(opts) {
     const sim = similarity(asrNorm, targetNorm);
     let reason = null;
     let ok2 = codeOk;
-    if (!ok2 && analysis && analysis.f0Median >= 180 && r.code) {
+    // 160Hz以上女声验证码差一位/漏一位可过；两轮都低音仍转人工
+    if (!ok2 && analysis && analysis.f0Median >= 160 && r.code) {
       const cands = [...codeDigitCandidates(asrNorm), ...codeDigitCandidates(normText(asr.text, true))];
       ok2 = cands.some((d) => d.length === r.code.length && levenshtein(d, r.code) <= 1)
         // 识别漏一位：候选三位是验证码的子序列也算读对（女声实时读，防重放靠随机码本身）
@@ -1360,8 +1361,10 @@ module.exports = function createVoiceVerify(opts) {
       }
       return failAttempt(s, r, reason, publicDetail(result));
     }
-    // 男声嫌疑（边界基频 + 男性声道）：第一轮就转人工复核，不放行进第二轮
-    if (maleSuspect(analysis.f0Median, analysis.vtlCm)) {
+    // 男声嫌疑：严格模式第一轮低音先不卡死，进第二轮取第二个样本再综合判定，
+    // 避免真人女生一轮轻声/手机麦采集偏低就被转人工；两轮都低音仍转人工（见 finalize）。
+    // 降级模式只有一轮，保持直接转人工。
+    if (maleSuspect(analysis.f0Median, analysis.vtlCm) && s.mode !== 'strict') {
       return finalize(s, r, result, 'male_voice_suspect');
     }
 
@@ -1411,7 +1414,11 @@ module.exports = function createVoiceVerify(opts) {
       ...(dev.flags || []),
     ];
     // 边界基频 + 男性声道 -> 男声嫌疑（原只查基频<F0_PASS，阈值提高后已成死代码，改为联合判定）
-    if (maleSuspect(res1.pitchMedian, res1.vtlCm) || maleSuspect(res2.pitchMedian, res2.vtlCm)) {
+    // 两轮综合：只有两轮都呈男声嫌疑（或只有一轮样本）才转人工；
+    // 任一轮音高明确为女声即不因另一轮偏低误伤。豆包黑名单/合成信号判定不受影响。
+    const suspect1 = maleSuspect(res1.pitchMedian, res1.vtlCm);
+    const suspect2 = res2.pitchMedian ? maleSuspect(res2.pitchMedian, res2.vtlCm) : null;
+    if (suspect2 === null ? suspect1 : (suspect1 && suspect2)) {
       flags.push('male_voice_suspect');
     }
     if (typeof spoof === 'number') {

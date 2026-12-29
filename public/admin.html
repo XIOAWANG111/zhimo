@@ -38,6 +38,7 @@ a{color:var(--accent)}
 .admin-nav a{padding:8px 14px;border:1px solid var(--line);border-radius:99px;background:#fffdf8;color:var(--ink);text-decoration:none;font-weight:600}
 .admin-nav a:first-child{background:linear-gradient(135deg,#4a8b78,#3a6a5a);color:#fff;border-color:transparent}
 section[id]{scroll-margin-top:64px}
+@media(max-width:640px){section[id]{scroll-margin-top:132px}} /* 手机导航两排，避免锚点标题被吸顶栏遮住 */
 </style>
 </head>
 <body>
@@ -216,7 +217,7 @@ async function load() {
   $('voiceList').innerHTML=''; $('voiceList').appendChild(vEl);
   const withPhoto = d.list.filter((r) => r.photos && r.photos.length);
   const pEl = document.createElement('div'); pEl.className = 'rec';
-  pEl.innerHTML = '<div class="rec-head"><div class="id">聊天照片（' + withPhoto.length + ' 人，保存7天）</div></div>' +
+  pEl.innerHTML = '<div class="rec-head"><div class="id">聊天照片（' + withPhoto.length + ' 人，保存3天）</div></div>' +
     (withPhoto.length ? withPhoto.map((r) => '<div class="meta">用户 ' + r.anonId + ' · ' + r.photos.length + ' 张<br>' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '<img style="max-width:100%;border-radius:10px;display:none;margin:8px 0"><br>' + (r.banned ? '<button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button>' : '<button class="danger" data-act="banuser" data-id="' + r.anonId + '">封禁用户</button>') + '</div>').join('') : '<div class="meta">暂无照片</div>');
   $('photoList').innerHTML=''; $('photoList').appendChild(pEl);
   for (const r of d.list) {
@@ -240,7 +241,7 @@ async function load() {
       ${r.challengeCode ? `<div class="meta">随机数字应读：<b style="font-size:16px;letter-spacing:4px;color:#b3564a">${r.challengeCode}</b></div>` : ''}
       ${r.challengeAudio ? '<audio controls preload="none" data-audio="' + r.challengeAudio + '" data-file="' + r.challengeAudio + '" style="max-width:100%;display:block;margin:8px 0"></audio>' : ''}
       ${r.reports > 0 ? `<div class="meta">举报详情：${r.reportsFrom.map((x) => `${x.reason} @${new Date(x.at).toLocaleString()}`).join('；')}</div>` : ''}
-      ${(r.photos && r.photos.length) ? '<div class="meta">聊天照片（保存7天）：' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '</div><img style="max-width:100%;border-radius:10px;display:none;margin:8px 0">' : ''}
+      ${(r.photos && r.photos.length) ? '<div class="meta">聊天照片（保存3天）：' + r.photos.map((x) => '<button class="secondary" data-act="loadphoto" data-file="' + x.file + '">' + new Date(x.at).toLocaleString() + '</button>').join(' ') + '</div><img style="max-width:100%;border-radius:10px;display:none;margin:8px 0">' : ''}
       ${r.video ? '<video controls preload="none" playsinline></video>' : ''}
       <div class="actions">
         ${r.video ? '<button class="secondary" data-act="loadvideo" data-file="' + r.video + '">播放手部视频</button>' : ''}
