@@ -21,12 +21,21 @@ const VOICE_BLACKLIST = [
   { name: 'doubao', f0: 246, f1: 1031, f2: 1781, vtl: 12.6 },
   { name: 'doubao2', f0: 302, f1: 969, f2: 2313, vtl: 11.3 },
   { name: 'doubao3', f0: 296, f1: 1063, f2: 1875, vtl: 13.3 },
+  // 2026-12-29 复测第一层样本：外录特征 F0 被 YIN 测成 124Hz（约 248Hz 的一半，倍频误判），
+  // F1/F2/VTL=1063/2250/11.3 与旧样本高度相似；按还原后的 248Hz 入库。
+  { name: 'doubao4', f0: 248, f1: 1063, f2: 2250, vtl: 11.3 },
 ];
 function matchBlacklist(a) {
   if (!a || !a.f0Median) return false;
   return VOICE_BLACKLIST.some((b) => {
     let hits = 0;
-    if (Math.abs(a.f0Median - b.f0) <= 25) hits += 2;
+    // YIN 偶发倍频误判：实测 124Hz 实为约 248Hz。低 F0 时同时按 2 倍比对，
+    // 仍须共振峰/VTL 再凑够分才命中，不单独靠音高放宽。
+    const f0Diff = Math.min(
+      Math.abs(a.f0Median - b.f0),
+      (a.f0Median >= 100 && a.f0Median < 170) ? Math.abs(a.f0Median * 2 - b.f0) : Infinity
+    );
+    if (f0Diff <= 25) hits += 2;
     if (a.f1 && Math.abs(a.f1 - b.f1) <= 300) hits += 1;
     if (a.f2 && Math.abs(a.f2 - b.f2) <= 550) hits += 1;
     if (a.vtlCm && Math.abs(a.vtlCm - b.vtl) <= 2.5) hits += 1;
@@ -1347,6 +1356,13 @@ module.exports = function createVoiceVerify(opts) {
       }
       return failAttempt(s, r, content.reason, publicDetail(result));
     }
+    // 强信号第一轮就转人工，不等第二轮：豆包黑名单命中/明显多余语音（AI 播报特征）
+    // 原先只在 finalize 综合判定，第一轮会先显示通过、第二轮才拦，用户观感是第一层漏了。
+    if (roundNo === 1 && s.mode === 'strict'
+      && (result.flags.includes('blacklist_voice') || result.flags.includes('extra_speech'))) {
+      return finalize(s, r, result, result.flags.includes('blacklist_voice') ? 'blacklist_voice' : 'extra_speech');
+    }
+
     // 基频硬失败（男声/异常）。原 >0 短路已移除：基频未检出一律不放行
     if (!(analysis.f0Median > 0) || analysis.f0Median < F0_FAIL) {
       const reason = analysis.f0Median > 0 ? 'pitch_low' : 'pitch_undetected';
