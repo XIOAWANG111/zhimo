@@ -1146,6 +1146,18 @@ function getSocket() {
     const el = $('onlineCount');
     if (el && data && typeof data.online === 'number') el.textContent = data.online;
   });
+  socket.on('mode_counts', (d) => {
+    if (!d) return;
+    const set = (id, n) => { const el = $(id); if (el) { const b = el.querySelector('b'); if (b) b.textContent = n; } };
+    set('mcMatching', d.matching || 0);
+    set('mcChat', d.chat || 0);
+    const g = d.group || {};
+    set('mcGroup', (g.normal || 0) + (g.random || 0) + (g.adult || 0));
+    set('mcVoiceGroup', g.voice || 0);
+    set('mcPicGroup', g.pic || 0);
+    set('mcVoiceRoom', d.voiceTotal || 0);
+    set('mcFriend', d.friendChat || 0);
+  });
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued && !data.friendRoom) { socket.emit('end_chat', { roomId: data.roomId }); return; }
@@ -1597,6 +1609,10 @@ $('voiceRoom').addEventListener('click', () => {
   vrConnText();
 });
 const waitGroupBtn = $('waitGroupBtn'); if (waitGroupBtn) waitGroupBtn.onclick = () => joinGroup('random');
+[['mcMatching', () => begin()], ['mcChat', () => begin()], ['mcGroup', () => joinGroup('random')],
+ ['mcVoiceGroup', () => joinGroup('voice')], ['mcPicGroup', () => joinGroup('pic')],
+ ['mcVoiceRoom', () => vrOpenList()], ['mcFriend', () => { const b = $('friendsBtn'); if (b) b.click(); }]]
+ .forEach(([id, fn]) => { const b = $(id); if (b) b.onclick = fn; });
 $('voiceGroupBtn').onclick = () => joinGroup('voice');
 $('picGroupBtn').onclick = () => joinGroup('pic');
 $('leaveGroup').onclick = () => { finish(); };

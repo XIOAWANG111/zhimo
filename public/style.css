@@ -313,3 +313,9 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .vr-member.onmic{border-color:#7fd1b4;box-shadow:0 0 0 1px #7fd1b4}
 .vr-member button{margin-top:6px;padding:4px 10px;font-size:12px}
 #vrRooms .group-entry{width:100%;text-align:left;margin:8px 0}
+
+.mode-counts{margin:14px 0;padding:12px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,143,179,.35)}
+.mode-counts-title{font-weight:700;margin-bottom:8px}
+.mode-chips{display:flex;flex-wrap:wrap;gap:8px}
+.mode-chip{padding:8px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.25);color:inherit;font-size:14px;cursor:pointer}
+.mode-chip b{color:#ff8fb3}

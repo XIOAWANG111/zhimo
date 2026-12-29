@@ -624,7 +624,36 @@ const pendingFriendInvites = new Map(); // inviteId -> {fromAnon,toAnon,fromSock
 // 在线人数：真实在线 socket
 function broadcastOnline() {
   io.emit('online_count', { online: io.sockets.sockets.size, real: io.sockets.sockets.size });
+  broadcastModeCounts();
 }
+// 各模式实时人数（只发给验证通过的连接，验证前不展示）
+function modeCounts() {
+  let chat = 0, friendChat = 0;
+  for (const rid of new Set(socketToRoom.values())) {
+    const r = rooms.get(rid); if (!r) continue;
+    if (r.friendRoom) friendChat += 2; else chat += 2;
+  }
+  const group = {};
+  let groupTotal = 0;
+  for (const t of Object.keys(GROUP_TOPICS)) { group[t] = groupCount(t); groupTotal += group[t]; }
+  const voiceRoom = {};
+  let voiceTotal = 0, voiceMic = 0;
+  for (const [k, m] of voiceRooms) {
+    voiceRoom[k] = m.size; voiceTotal += m.size;
+    voiceMic += [...m.values()].filter((x) => x.onMic).length;
+  }
+  return { online: io.sockets.sockets.size, matching: waiting.size, chat, friendChat,
+    group, groupTotal, voiceRoom, voiceTotal, voiceMic };
+}
+function broadcastModeCounts() {
+  const data = modeCounts();
+  for (const [sid, sock] of io.sockets.sockets) {
+    const aid = socketToAnon.get(sid);
+    const v = aid && verifications[aid];
+    if (v && v.voice && v.hand && !v.banned) sock.emit('mode_counts', data);
+  }
+}
+setInterval(broadcastModeCounts, 3000).unref?.();
 
 function onlineSockets(anonId) {
   const out = [];
