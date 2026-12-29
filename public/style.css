@@ -570,3 +570,7 @@ body.chatting .footlinks{display:none}
 .wait-btn small{font-size:12.5px;font-weight:600;color:#5a4632}
 .wait-btn:active{transform:scale(.99)}
 .wait-cancel{align-self:center;background:transparent;border:0;color:#cbbfa5;font-size:14px;padding:10px 22px;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+
+/* p20 等待页两卡人数 */
+.wait-btn-top{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
+.wait-cnt{font-style:normal;font-weight:800;font-size:14px;color:#8a2b4d;background:rgba(217,72,110,.14);border-radius:999px;padding:3px 12px;white-space:nowrap}

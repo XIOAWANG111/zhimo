@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="theme-color" content="#000000">
 <title>指茉 · 深夜遇见同频的她</title>
-<link rel="stylesheet" href="/style.css?v=p19">
+<link rel="stylesheet" href="/style.css?v=p20">
 </head>
 <body>
 
@@ -139,8 +139,8 @@
     <p class="wait-meta"><span id="waitTime">已等待 0 秒</span><span class="wait-sep">·</span><span id="waitCount">等待匹配中 · … 人</span></p>
     <p class="wait-hint" id="matchHint">请保持页面打开，匹配成功后会自动进入匿名夜话。等太久可以先去群聊热闹一下。</p>
     <div class="wait-actions">
-      <button class="wait-btn" id="waitGroupBtn"><b>👥 先去深夜群聊大厅</b><small>不用干等，一群人一起聊</small></button>
-      <button class="wait-btn" id="waitVoiceBtn"><b>🎙 先去语音房听听</b><small>不用干等，进房先旁听</small></button>
+      <button class="wait-btn" id="waitGroupBtn"><span class="wait-btn-top"><b>👥 先去深夜群聊大厅</b><em class="wait-cnt" id="waitGroupCnt">… 人</em></span><small>不用干等，一群人一起聊</small></button>
+      <button class="wait-btn" id="waitVoiceBtn"><span class="wait-btn-top"><b>🎙 先去语音房听听</b><em class="wait-cnt" id="waitVoiceCnt">… 人</em></span><small>不用干等，进房先旁听</small></button>
       <button class="wait-cancel" id="cancel">取消寻找</button>
     </div>
   </section>
@@ -308,6 +308,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=p19"></script>
+<script src="/app.js?v=p20"></script>
 </body>
 </html>

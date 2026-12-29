@@ -1162,6 +1162,8 @@ function getSocket() {
     const tp=d.topics||{}; put('cntTopicNormal',tp.normal||0); put('cntTopicRandom',tp.random||0); put('cntTopicAdult',tp.adult||0); put('cntTopicZiwei',tp.ziwei||0);
     if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
     const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
+    const wg=$('waitGroupCnt'); if(wg)wg.textContent=(g.random||0)+' 人';
+    const wv=$('waitVoiceCnt'); if(wv)wv.textContent=(d.voiceTotal||0)+' 人';
     put('cntGroup',g.random||0); put('cntVoiceGroup',g.voice||0); put('cntPicGroup',g.pic||0);
     const vr=d.voiceRoom||{}; put('cntVrNight',vr.night||0); const saoEl=$('cntVrSao'); if(saoEl) saoEl.textContent=(vr.sao?('她在线 · '+vr.sao):'等你开口 · 0'); put('cntVrZiwei',vr.ziwei||0);
   });
