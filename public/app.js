@@ -1306,9 +1306,27 @@ function joinGroup(forceTopic) {
 
 // ---------- 语音房（WebRTC 点对点，服务端只转发信令，语音不保存） ----------
 let vrActive = false, vrRoom = null, vrMyId = null, vrMembers = [], vrOnMic = false, vrMuted = false;
-let vrStream = null;
-const vrPeers = new Map(); // socketId -> {pc, audio}
-const VR_ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+let vrStream = null, vrWantMic = false, vrAudioBlocked = false;
+const vrPeers = new Map(); // socketId -> {pc, audio, polite, makingOffer, ignoreOffer, iceQueue}
+const VR_ICE = { iceCandidatePoolSize: 4, iceServers: [
+  { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' },
+] };
+function vrConnText() {
+  const el = $('vrConn'); if (!el || !vrActive) return;
+  if (vrAudioBlocked) { el.textContent = '🔇 浏览器拦住了声音，点一下页面任意处开启声音'; return; }
+  const states = [...vrPeers.values()].map((x) => x.pc.connectionState);
+  const onMicOthers = vrMembers.filter((m) => m.id !== vrMyId && m.onMic).length;
+  if (!onMicOthers && !vrOnMic) el.textContent = '旁听中：房里有人上麦后会自动连上他的声音';
+  else if (states.includes('connected')) el.textContent = '✅ 语音已连接' + (onMicOthers ? '，能听见麦上的人' : '');
+  else if (states.includes('failed')) el.textContent = '⚠ 语音连不上：请复制链接用系统浏览器打开，或换个网络再进房';
+  else el.textContent = '⏳ 语音连接中…几秒还没声音就退出重进，或换系统浏览器';
+}
+function vrPlayAudio(audio) {
+  audio.muted = false; audio.volume = 1;
+  const pr = audio.play();
+  if (pr && pr.catch) pr.catch(() => { vrAudioBlocked = true; vrConnText(); });
+}
 
 function vrRenderRooms(rooms) {
   const box = $('vrRooms'); box.replaceChildren();
@@ -1340,12 +1358,18 @@ function vrJoin(room) {
   const s = getSocket();
   const doJoin = () => s.timeout(10000).emit('join_voice_room', { room }, (err, res) => {
     if (err || !res || !res.ok) { modal('进不了语音房', (res && res.message) || '连接失败，请重试。'); return; }
-    if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
+    // 重连/换房时旧连接全部作废（socketId 已变），但保留麦克风流和上麦意愿
+    for (const id of [...vrPeers.keys()]) vrClosePeer(id);
     vrActive = true; vrRoom = res.room; vrMyId = res.myId; vrMembers = res.members || [];
-    vrOnMic = false; vrMuted = false;
+    vrOnMic = false;
     $('vrName').textContent = res.name;
     $('vrList').classList.add('hidden'); $('vrRoom').classList.remove('hidden');
     show('voiceRoom'); vrRenderMembers(); vrUpdateMicBtn();
+    if (vrWantMic && vrStream && vrStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      s.timeout(10000).emit('voice_mic', { on: true }, (e2, r2) => {
+        if (!e2 && r2 && r2.ok) { vrOnMic = true; vrUpdateMicBtn(); vrEnsureConnections(); }
+      });
+    } else { vrWantMic = false; vrStream = null; }
   });
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
 }
@@ -1376,6 +1400,8 @@ function vrRenderMembers() {
   for (const id of [...vrPeers.keys()]) {
     if (!vrMembers.some((m) => m.id === id)) vrClosePeer(id);
   }
+  vrEnsureConnections();
+  vrConnText();
 }
 function vrUpdateMicBtn() {
   $('vrMic').textContent = vrOnMic ? '🎤 下麦旁听' : '🎤 上麦说话';
@@ -1389,49 +1415,105 @@ function vrClosePeer(id) {
   if (p.audio) p.audio.remove();
   vrPeers.delete(id);
 }
+function vrAttachLocal(p) {
+  if (!vrStream) return;
+  const track = vrStream.getAudioTracks()[0];
+  if (!track) return;
+  const sender = p.pc.getSenders().find((sd) => sd.track && sd.track.kind === 'audio');
+  if (sender) {
+    const tr = p.pc.getTransceivers().find((t) => t.sender === sender);
+    if (tr && tr.direction === 'recvonly') tr.direction = 'sendrecv';
+    if (sender.track !== track) sender.replaceTrack(track).catch(() => {});
+    return;
+  }
+  const emptyTr = p.pc.getTransceivers().find((t) => !t.sender.track);
+  if (emptyTr) {
+    if (emptyTr.direction === 'recvonly' || emptyTr.direction === 'inactive') emptyTr.direction = 'sendrecv';
+    emptyTr.sender.replaceTrack(track).catch(() => { try { p.pc.addTrack(track, vrStream); } catch (_) {} });
+    return;
+  }
+  try { p.pc.addTrack(track, vrStream); } catch (_) {}
+}
 function vrPeer(id) {
   let p = vrPeers.get(id);
   if (p) return p;
   const pc = new RTCPeerConnection(VR_ICE);
   const audio = document.createElement('audio');
-  audio.autoplay = true; audio.playsInline = true; audio.style.display = 'none';
+  audio.autoplay = true; audio.playsInline = true; audio.setAttribute('playsinline', '');
+  audio.style.display = 'none';
   document.body.append(audio);
-  p = { pc, audio };
+  // 完美协商：id 小的一方 polite，撞 offer 时让行，避免两人同时上麦建连失败
+  p = { pc, audio, polite: String(vrMyId) < String(id), makingOffer: false, ignoreOffer: false, iceQueue: [] };
   vrPeers.set(id, p);
-  pc.ontrack = (e) => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+  pc.ontrack = (e) => {
+    const stream = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+    if (audio.srcObject !== stream) audio.srcObject = stream;
+    vrPlayAudio(audio);
+  };
   pc.onicecandidate = (e) => {
     if (e.candidate && socket) socket.emit('voice_signal', { to: id, data: { ice: e.candidate } });
   };
-  if (vrStream) vrStream.getTracks().forEach((t) => pc.addTrack(t, vrStream));
+  pc.onnegotiationneeded = async () => {
+    try {
+      p.makingOffer = true;
+      await pc.setLocalDescription();
+      if (socket) socket.emit('voice_signal', { to: id, data: { sdp: pc.localDescription } });
+    } catch (_) {} finally { p.makingOffer = false; }
+  };
+  pc.onconnectionstatechange = () => {
+    vrConnText();
+    if (pc.connectionState === 'failed') { try { pc.restartIce(); } catch (_) {} }
+  };
+  pc.oniceconnectionstatechange = () => {
+    vrConnText();
+    if (pc.iceConnectionState === 'failed') { try { pc.restartIce(); } catch (_) {} }
+  };
+  if (vrOnMic) vrAttachLocal(p);
   return p;
 }
-async function vrOfferTo(id) {
-  const p = vrPeer(id);
-  try {
-    const offer = await p.pc.createOffer();
-    await p.pc.setLocalDescription(offer);
-    socket.emit('voice_signal', { to: id, data: { sdp: p.pc.localDescription } });
-  } catch (_) {}
+// 谁该和谁建连：我上麦 -> 连所有人；对方上麦 -> 我主动连他（后进房也能听见先上麦的人）
+function vrEnsureConnections() {
+  if (!vrActive || typeof RTCPeerConnection === 'undefined') return;
+  for (const m of vrMembers) {
+    if (m.id === vrMyId) continue;
+    if (!vrOnMic && !m.onMic) continue;
+    const existed = vrPeers.has(m.id);
+    const p = vrPeer(m.id);
+    if (vrOnMic) vrAttachLocal(p);
+    else if (!existed && !p.pc.getTransceivers().length) {
+      // 纯旁听也要一条 recvonly 通道来发起 offer，对方答复时把他的麦带过来
+      try { p.pc.addTransceiver('audio', { direction: 'recvonly' }); } catch (_) {}
+    }
+  }
 }
 async function vrOnSignal(from, data) {
   if (!vrActive || !data) return;
   const p = vrPeer(from);
+  const pc = p.pc;
   try {
     if (data.sdp) {
-      await p.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      const offerCollision = data.sdp.type === 'offer' &&
+        (p.makingOffer || pc.signalingState !== 'stable');
+      p.ignoreOffer = !p.polite && offerCollision;
+      if (p.ignoreOffer) return;
+      await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      for (const c of p.iceQueue.splice(0)) { try { await pc.addIceCandidate(c); } catch (_) {} }
       if (data.sdp.type === 'offer') {
-        const ans = await p.pc.createAnswer();
-        await p.pc.setLocalDescription(ans);
-        socket.emit('voice_signal', { to: from, data: { sdp: p.pc.localDescription } });
+        if (vrOnMic) vrAttachLocal(p); // 答复前挂上自己的麦，对方才听得见
+        await pc.setLocalDescription();
+        if (socket) socket.emit('voice_signal', { to: from, data: { sdp: pc.localDescription } });
       }
     } else if (data.ice) {
-      await p.pc.addIceCandidate(new RTCIceCandidate(data.ice));
+      const cand = new RTCIceCandidate(data.ice);
+      if (pc.remoteDescription) { try { await pc.addIceCandidate(cand); } catch (_) { if (!p.ignoreOffer) throw _; } }
+      else p.iceQueue.push(cand); // ICE 先于 SDP 到达时排队，别丢
     }
   } catch (_) {}
 }
 async function vrToggleMic() {
   const s = getSocket();
   if (vrOnMic) { // 下麦：停发声，保留连接继续旁听
+    vrWantMic = false;
     s.emit('voice_mic', { on: false });
     if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
     for (const p of vrPeers.values()) p.pc.getSenders().forEach((sd) => { try { sd.replaceTrack(null); } catch (_) {} });
@@ -1454,21 +1536,13 @@ async function vrToggleMic() {
       modal('上不了麦', (res && res.message) || '请稍后再试。');
       return;
     }
-    vrStream = stream; vrOnMic = true; vrMuted = false; vrUpdateMicBtn();
-    const track = stream.getAudioTracks()[0];
-    for (const m of vrMembers) {
-      if (m.id === vrMyId) continue;
-      const p = vrPeer(m.id);
-      const sender = p.pc.getSenders().find((sd) => !sd.track || sd.track.kind === 'audio');
-      if (sender) { try { await sender.replaceTrack(track); } catch (_) { p.pc.addTrack(track, stream); } }
-      else p.pc.addTrack(track, stream);
-      vrOfferTo(m.id);
-    }
+    vrStream = stream; vrOnMic = true; vrWantMic = true; vrMuted = false; vrUpdateMicBtn();
+    vrEnsureConnections(); vrConnText();
   });
 }
 function vrLeave(goSetup = true) {
   if (socket && vrActive) socket.emit('leave_voice_room');
-  vrActive = false; vrRoom = null; vrMembers = []; vrOnMic = false; vrMuted = false;
+  vrActive = false; vrRoom = null; vrMembers = []; vrOnMic = false; vrWantMic = false; vrMuted = false;
   if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
   for (const id of [...vrPeers.keys()]) vrClosePeer(id);
   if (goSetup) show('setup');
@@ -1516,6 +1590,12 @@ $('vrBack').onclick = () => show('setup');
 $('vrMic').onclick = () => vrToggleMic();
 $('vrMute').onclick = () => { vrMuted = !vrMuted; if (vrStream) vrStream.getAudioTracks().forEach((t) => { t.enabled = !vrMuted; }); getSocket().emit('voice_mic', { muted: vrMuted }); vrUpdateMicBtn(); };
 $('vrLeave').onclick = () => vrLeave(true);
+$('voiceRoom').addEventListener('click', () => {
+  if (!vrAudioBlocked) return;
+  vrAudioBlocked = false;
+  for (const p of vrPeers.values()) if (p.audio.srcObject) vrPlayAudio(p.audio);
+  vrConnText();
+});
 const waitGroupBtn = $('waitGroupBtn'); if (waitGroupBtn) waitGroupBtn.onclick = () => joinGroup('random');
 $('voiceGroupBtn').onclick = () => joinGroup('voice');
 $('picGroupBtn').onclick = () => joinGroup('pic');
