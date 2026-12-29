@@ -304,3 +304,12 @@ body.pic-only #photoBtn{flex:1;height:54px;font-size:22px;border-radius:14px}
 .topic-card:has(input[value="ziwei"]){background:linear-gradient(135deg,#3b2145,#24162e);border:1px solid #c98bb8}
 .topic-card:has(input[value="ziwei"]) b{color:#f3d7ee}
 .topic-card:has(input[value="ziwei"]) small{color:#e3c4dc}
+
+/* 语音房 */
+.vr-members{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
+.vr-member{border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:14px 8px;text-align:center;background:rgba(0,0,0,.18);color:#eef6f2}
+.vr-member .ava{font-size:30px}
+.vr-member small{display:block;color:#b9d2c8}
+.vr-member.onmic{border-color:#7fd1b4;box-shadow:0 0 0 1px #7fd1b4}
+.vr-member button{margin-top:6px;padding:4px 10px;font-size:12px}
+#vrRooms .group-entry{width:100%;text-align:left;margin:8px 0}

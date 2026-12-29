@@ -964,7 +964,7 @@ function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const t
 function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
 
 function show(id) {
-  ['setup', 'matching', 'chat'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  ['setup', 'matching', 'chat', 'voiceRoom'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   document.body.classList.toggle('chatting', id === 'chat');
   if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
   else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); }
@@ -1057,6 +1057,7 @@ function showReportLast() {
     $('setup').prepend(btn); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 }
 function finish(reason) {
+  if (typeof vrActive !== 'undefined' && vrActive) vrLeave(false);
   hadSession = !!session;
   clearTimeout(watchdog); clearTimeout(retryLimit);
   stopVoiceRecord(); closePhotoViewer();
@@ -1121,7 +1122,8 @@ function getSocket() {
         if (err || !result) { finish('原会话已结束或无法恢复，请重新匹配。'); return; } // 保留连接，不主动断开，便于立即重新匹配
         session = result; reconnecting = false; watch(); updatePresence();
       });
-    } else if (queued) { socket.emit('join_queue', payload()); watch(); }
+    } else if (vrActive && vrRoom) { const r = vrRoom; vrActive = false; vrJoin(r); }
+    else if (queued) { socket.emit('join_queue', payload()); watch(); }
     else if (groupMode && groupTopic) {
       // 群聊切后台重连：按 anonId 认回原群成员槽位
       const connection = socket.id;
@@ -1194,6 +1196,12 @@ function getSocket() {
     $('addFriend').classList.remove('hidden');
     addMessage('系统', '你们已经聊了 10 句以上，可以互相加好友了。', false, true);
   });
+  socket.on('voice_room_members', (d) => { if (vrActive && d.room === vrRoom) { vrMembers = d.members || []; vrRenderMembers(); } });
+  socket.on('voice_signal', (d) => { if (d) vrOnSignal(d.from, d.data); });
+  socket.on('friend_chat_invite', (d) => window.__friendInvite && window.__friendInvite(d));
+  socket.on('friend_chat_declined', () => modal('好友私聊', '她现在不方便，稍后再邀请吧。'));
+  socket.on('friend_presence', () => loadFriends());
+  socket.on('friend_pinged', () => loadFriends());
   socket.on('friend_added', (data) => {
     if (!matched || !session || session.roomId !== data.roomId) return;
     addMessage('系统', data.nickname + ' 也把你加为好友了！', false, true);
@@ -1295,6 +1303,177 @@ function joinGroup(forceTopic) {
   if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
 }
 
+
+// ---------- 语音房（WebRTC 点对点，服务端只转发信令，语音不保存） ----------
+let vrActive = false, vrRoom = null, vrMyId = null, vrMembers = [], vrOnMic = false, vrMuted = false;
+let vrStream = null;
+const vrPeers = new Map(); // socketId -> {pc, audio}
+const VR_ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+
+function vrRenderRooms(rooms) {
+  const box = $('vrRooms'); box.replaceChildren();
+  (rooms || []).forEach((r) => {
+    const b = document.createElement('button');
+    b.className = 'secondary group-entry';
+    b.innerHTML = '';
+    b.textContent = r.name + ' ';
+    const sm = document.createElement('small');
+    sm.textContent = r.count + ' 人在房 · ' + r.micCount + ' 人上麦' + (r.count >= r.max ? ' · 已满' : '');
+    b.append(sm);
+    b.disabled = r.count >= r.max;
+    b.onclick = () => vrJoin(r.room);
+    box.append(b);
+  });
+}
+function vrOpenList() {
+  const s = getSocket();
+  finish(); show('voiceRoom');
+  $('vrList').classList.remove('hidden'); $('vrRoom').classList.add('hidden');
+  $('vrRooms').textContent = '正在加载语音房…';
+  const load = () => s.timeout(10000).emit('voice_room_list', {}, (err, res) => {
+    if (err || !res || !res.ok) { $('vrRooms').textContent = '语音房加载失败，请检查连接后重试。'; return; }
+    vrRenderRooms(res.rooms);
+  });
+  if (s.connected) load(); else { s.connect(); s.once('connect', load); }
+}
+function vrJoin(room) {
+  const s = getSocket();
+  const doJoin = () => s.timeout(10000).emit('join_voice_room', { room }, (err, res) => {
+    if (err || !res || !res.ok) { modal('进不了语音房', (res && res.message) || '连接失败，请重试。'); return; }
+    if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
+    vrActive = true; vrRoom = res.room; vrMyId = res.myId; vrMembers = res.members || [];
+    vrOnMic = false; vrMuted = false;
+    $('vrName').textContent = res.name;
+    $('vrList').classList.add('hidden'); $('vrRoom').classList.remove('hidden');
+    show('voiceRoom'); vrRenderMembers(); vrUpdateMicBtn();
+  });
+  if (s.connected) doJoin(); else { s.connect(); s.once('connect', doJoin); }
+}
+function vrRenderMembers() {
+  const box = $('vrMembers'); if (!box) return; box.replaceChildren();
+  vrMembers.forEach((m) => {
+    const d = document.createElement('div');
+    d.className = 'vr-member' + (m.onMic && !m.muted ? ' onmic' : '');
+    const ava = document.createElement('div'); ava.className = 'ava'; ava.textContent = m.id === vrMyId ? '💛' : '🌸';
+    const nm = document.createElement('div'); nm.textContent = m.nickname + (m.id === vrMyId ? '（你）' : '');
+    const st = document.createElement('small');
+    st.textContent = m.onMic ? (m.muted ? '已闭麦' : '上麦中') : '旁听';
+    d.append(ava, nm, st);
+    if (m.id !== vrMyId) {
+      const rb = document.createElement('button');
+      rb.className = 'danger'; rb.textContent = '举报';
+      rb.onclick = () => {
+        if (!window.confirm('举报 ' + m.nickname + ' 疑似男性？')) return;
+        getSocket().timeout(10000).emit('voice_report', { targetId: m.id }, (err, res) => {
+          modal('举报', (!err && res && res.ok) ? '举报已提交，感谢反馈。' : ((res && res.message) || '举报失败，请重试。'));
+        });
+      };
+      d.append(rb);
+    }
+    box.append(d);
+  });
+  // 房里有人走了就断开对应连接
+  for (const id of [...vrPeers.keys()]) {
+    if (!vrMembers.some((m) => m.id === id)) vrClosePeer(id);
+  }
+}
+function vrUpdateMicBtn() {
+  $('vrMic').textContent = vrOnMic ? '🎤 下麦旁听' : '🎤 上麦说话';
+  $('vrMute').classList.toggle('hidden', !vrOnMic);
+  $('vrMute').textContent = vrMuted ? '🔊 开麦' : '🔇 闭麦';
+  $('vrStatus').textContent = vrOnMic ? (vrMuted ? '你已闭麦，大家听不见你' : '你已上麦，大家能听见你') : '你正在旁听，还没上麦';
+}
+function vrClosePeer(id) {
+  const p = vrPeers.get(id); if (!p) return;
+  try { p.pc.close(); } catch (_) {}
+  if (p.audio) p.audio.remove();
+  vrPeers.delete(id);
+}
+function vrPeer(id) {
+  let p = vrPeers.get(id);
+  if (p) return p;
+  const pc = new RTCPeerConnection(VR_ICE);
+  const audio = document.createElement('audio');
+  audio.autoplay = true; audio.playsInline = true; audio.style.display = 'none';
+  document.body.append(audio);
+  p = { pc, audio };
+  vrPeers.set(id, p);
+  pc.ontrack = (e) => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+  pc.onicecandidate = (e) => {
+    if (e.candidate && socket) socket.emit('voice_signal', { to: id, data: { ice: e.candidate } });
+  };
+  if (vrStream) vrStream.getTracks().forEach((t) => pc.addTrack(t, vrStream));
+  return p;
+}
+async function vrOfferTo(id) {
+  const p = vrPeer(id);
+  try {
+    const offer = await p.pc.createOffer();
+    await p.pc.setLocalDescription(offer);
+    socket.emit('voice_signal', { to: id, data: { sdp: p.pc.localDescription } });
+  } catch (_) {}
+}
+async function vrOnSignal(from, data) {
+  if (!vrActive || !data) return;
+  const p = vrPeer(from);
+  try {
+    if (data.sdp) {
+      await p.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      if (data.sdp.type === 'offer') {
+        const ans = await p.pc.createAnswer();
+        await p.pc.setLocalDescription(ans);
+        socket.emit('voice_signal', { to: from, data: { sdp: p.pc.localDescription } });
+      }
+    } else if (data.ice) {
+      await p.pc.addIceCandidate(new RTCIceCandidate(data.ice));
+    }
+  } catch (_) {}
+}
+async function vrToggleMic() {
+  const s = getSocket();
+  if (vrOnMic) { // 下麦：停发声，保留连接继续旁听
+    s.emit('voice_mic', { on: false });
+    if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
+    for (const p of vrPeers.values()) p.pc.getSenders().forEach((sd) => { try { sd.replaceTrack(null); } catch (_) {} });
+    vrOnMic = false; vrMuted = false; vrUpdateMicBtn(); return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    modal('麦克风打不开', '当前浏览器不支持语音房通话。请复制链接，用系统默认浏览器打开再进语音房（推特/微信等内置浏览器多半不支持）。');
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (_) {
+    modal('麦克风打不开', '没拿到麦克风权限。请允许麦克风；如果是在推特/微信等内置浏览器里打开的，请复制链接用系统默认浏览器打开。');
+    return;
+  }
+  s.timeout(10000).emit('voice_mic', { on: true }, async (err, res) => {
+    if (err || !res || !res.ok) {
+      stream.getTracks().forEach((t) => t.stop());
+      modal('上不了麦', (res && res.message) || '请稍后再试。');
+      return;
+    }
+    vrStream = stream; vrOnMic = true; vrMuted = false; vrUpdateMicBtn();
+    const track = stream.getAudioTracks()[0];
+    for (const m of vrMembers) {
+      if (m.id === vrMyId) continue;
+      const p = vrPeer(m.id);
+      const sender = p.pc.getSenders().find((sd) => !sd.track || sd.track.kind === 'audio');
+      if (sender) { try { await sender.replaceTrack(track); } catch (_) { p.pc.addTrack(track, stream); } }
+      else p.pc.addTrack(track, stream);
+      vrOfferTo(m.id);
+    }
+  });
+}
+function vrLeave(goSetup = true) {
+  if (socket && vrActive) socket.emit('leave_voice_room');
+  vrActive = false; vrRoom = null; vrMembers = []; vrOnMic = false; vrMuted = false;
+  if (vrStream) { vrStream.getTracks().forEach((t) => t.stop()); vrStream = null; }
+  for (const id of [...vrPeers.keys()]) vrClosePeer(id);
+  if (goSetup) show('setup');
+}
+
 // ---------- 一对一小游戏 ----------
 let currentGame = null;
 function openGame() { $('gameModal').classList.remove('hidden'); }
@@ -1331,6 +1510,12 @@ $('gameAgain').onclick = () => { if (currentGame) startGame(currentGame.type); }
 $('gameClose').onclick = () => $('gameModal').classList.add('hidden');
 
 $('groupBtn').onclick = () => joinGroup();
+const voiceRoomBtn = $('voiceRoomBtn'); if (voiceRoomBtn) voiceRoomBtn.onclick = () => vrOpenList();
+const waitVoiceBtn = $('waitVoiceBtn'); if (waitVoiceBtn) waitVoiceBtn.onclick = () => vrOpenList();
+$('vrBack').onclick = () => show('setup');
+$('vrMic').onclick = () => vrToggleMic();
+$('vrMute').onclick = () => { vrMuted = !vrMuted; if (vrStream) vrStream.getAudioTracks().forEach((t) => { t.enabled = !vrMuted; }); getSocket().emit('voice_mic', { muted: vrMuted }); vrUpdateMicBtn(); };
+$('vrLeave').onclick = () => vrLeave(true);
 const waitGroupBtn = $('waitGroupBtn'); if (waitGroupBtn) waitGroupBtn.onclick = () => joinGroup('random');
 $('voiceGroupBtn').onclick = () => joinGroup('voice');
 $('picGroupBtn').onclick = () => joinGroup('pic');
@@ -2041,17 +2226,22 @@ $('friendsBtn').onclick = async () => {
     e.textContent = '还没有好友，和对方聊满 10 句后就能互相添加啦。';
     box.append(e);
   } else {
-    list.slice().reverse().forEach((f) => {
+    list.forEach((f) => { // 服务端已按在线优先、最近聊过排序
       const item = document.createElement('div');
       item.className = 'friend-item';
-      const fav = document.createElement('span'); fav.className = 'fav'; fav.textContent = '💛';
-      const name = document.createElement('span'); name.className = 'fname'; name.textContent = f.nickname || '匿名用户';
+      const dot = document.createElement('span'); dot.textContent = f.online ? '🟢' : '⚪';
+      const name = document.createElement('span'); name.className = 'fname';
+      name.textContent = (f.nickname || '匿名用户') + (f.unreadPings ? ' · 👋' + f.unreadPings : '');
       const t = document.createElement('span'); t.className = 'ftime';
-      t.textContent = f.at ? new Date(f.at).toLocaleDateString('zh-CN') : '';
+      t.textContent = f.online ? '在线' : (f.lastSeenAt ? '离线' : '');
       const chatBtn = document.createElement('button');
-      chatBtn.className = 'secondary friend-chat-btn'; chatBtn.textContent = '💬 私聊';
-      chatBtn.onclick = () => startFriendChat(f.anonId, chatBtn);
-      item.append(fav, name, t, chatBtn);
+      chatBtn.className = 'secondary friend-chat-btn';
+      chatBtn.textContent = f.online ? '💬 邀请私聊' : '👋 打招呼';
+      chatBtn.onclick = () => f.online ? startFriendChat(f.anonId, chatBtn) : pingFriend(f.anonId, chatBtn);
+      const delBtn = document.createElement('button');
+      delBtn.className = 'secondary friend-chat-btn'; delBtn.textContent = '删除';
+      delBtn.onclick = () => { if (confirm('删除这个好友？')) getSocket().emit('remove_friend', { friendAnonId: f.anonId }, () => $('friendsBtn').click()); };
+      item.append(dot, name, t, chatBtn, delBtn);
       box.append(item);
     });
   }
@@ -2074,6 +2264,20 @@ function startFriendChat(friendAnonId, btn) {
       modal('无法开始私聊', (res && res.message) || '请稍后再试。');
       return;
     }
+    if (res.invited) { modal('邀请已发出', res.message || '等她同意就进入私聊'); return; }
     $('friendsModal').classList.add('hidden');
   });
 }
+function pingFriend(friendAnonId, btn) {
+  const s = getSocket();
+  s.timeout(10000).emit('friend_ping', { friendAnonId }, (err, res) => {
+    modal('打招呼', (!err && res && res.message) || '请稍后再试。');
+  });
+}
+// 好友私聊邀请 / 上线提醒（在 socket 初始化处挂载，见 ensureSocket 内同名事件转发）
+window.__friendInvite = (d) => {
+  if (confirm('好友「' + (d.nickname||'') + '」邀请你私聊，接受吗？')) {
+    getSocket().emit('friend_chat_reply', { inviteId: d.inviteId, accept: true });
+    $('friendsModal').classList.add('hidden');
+  } else getSocket().emit('friend_chat_reply', { inviteId: d.inviteId, accept: false });
+};

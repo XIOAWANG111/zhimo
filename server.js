@@ -299,7 +299,15 @@ app.get('/api/verify/status', anonMiddleware, (req, res) => {
 // 查询当前匿名身份的好友列表
 app.get('/api/friends', anonMiddleware, (req, res) => {
   const v = verifications[req.anonId];
-  res.json({ ok: true, friends: (v && v.friends) ? v.friends : [] });
+  const list = ((v && v.friends) || []).map((f) => {
+    const fv = verifications[f.anonId] || {};
+    return { ...f, online: onlineSockets(f.anonId).length > 0,
+      lastSeenAt: fv.lastSeenAt || null,
+      unreadPings: (fv.friendPings && fv.friendPings[req.anonId]) || 0 };
+  }).sort((a,b)=> (b.online-a.online) || ((b.lastChatAt||b.at||0)-(a.lastChatAt||a.at||0)));
+  // 打开列表即清掉好友给我的招呼计数（只存计数不存内容）
+  if (v && v.friendPings && Object.keys(v.friendPings).length) { v.friendPings = {}; saveState(); }
+  res.json({ ok: true, friends: list });
 });
 
 // ==================== 语音验证 v3 严格模式：两轮挑战 + 流式 PCM + 本地 ASR/声学/融合判定 ====================
@@ -610,7 +618,8 @@ const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, crea
 const socketToRoom = new Map(); // socketId -> roomId
 const socketToAnon = new Map(); // socketId -> anonId
 const lastPeerByAnon = new Map();
-const lastTranscriptByAnon = new Map(); // anonId -> {lines, at} 被举报时供复核 // anonId -> {peerAnon, at} 聊天结束后也能举报
+const lastTranscriptByAnon = new Map();
+const pendingFriendInvites = new Map(); // inviteId -> {fromAnon,toAnon,fromSocketId,at} // anonId -> {lines, at} 被举报时供复核 // anonId -> {peerAnon, at} 聊天结束后也能举报
 
 // 在线人数：真实在线 socket
 function broadcastOnline() {
@@ -828,11 +837,37 @@ function gamePayload(room, forId) {
     peerAnswered: !!g.answers[forId === room.a ? room.b : room.a] };
 }
 
+// ==================== 语音房（WebRTC 点对点，服务端只做信令，语音不保存） ====================
+const VOICE_ROOMS = { night: '🌙 深夜语音房', sao: '🎙 语音骚话房', ziwei: '💦 紫薇互助语音房' };
+const VOICE_ROOM_MAX = 8, VOICE_MIC_MAX = 4;
+const voiceRooms = new Map(Object.keys(VOICE_ROOMS).map((k) => [k, new Map()])); // room -> Map<socketId,{anonId,nickname,onMic,muted}>
+const socketToVoiceRoom = new Map();
+function voiceMembers(room) {
+  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => ({ id, nickname: m.nickname, onMic: !!m.onMic, muted: !!m.muted }));
+}
+function broadcastVoiceRoom(room) {
+  const members = voiceMembers(room);
+  for (const sid of (voiceRooms.get(room) || new Map()).keys()) {
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit('voice_room_members', { room, members });
+  }
+}
+function leaveVoiceRoom(socketId) {
+  const room = socketToVoiceRoom.get(socketId);
+  if (!room) return;
+  socketToVoiceRoom.delete(socketId);
+  const m = voiceRooms.get(room);
+  if (m) m.delete(socketId);
+  broadcastVoiceRoom(room);
+}
+
 io.on('connection', (socket) => {
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const anonId = cookies['zhimo_anon'] || null;
   if (anonId) socketToAnon.set(socket.id, anonId);
   broadcastOnline();
+  if (anonId) { const r0 = getOrCreate(anonId); r0.lastSeenAt = Date.now();
+    (r0.friends||[]).forEach(f=>onlineSockets(f.anonId).forEach(s2=>s2.emit('friend_presence',{anonId,online:true}))); }
 
   function record() {
     return anonId ? (verifications[anonId] || getOrCreate(anonId)) : null;
@@ -859,6 +894,7 @@ io.on('connection', (socket) => {
     const topic = payload && payload.topic ? payload.topic : 'random';
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
+    leaveVoiceRoom(socket.id);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
     socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);
@@ -868,6 +904,7 @@ io.on('connection', (socket) => {
     if (!checkGate(socket, ack)) return;
     leaveRoom(socket.id, true);
     leaveGroup(socket.id);
+    leaveVoiceRoom(socket.id);
     const topic = payload && payload.topic ? payload.topic : 'random';
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
     socket.emit('queued', { waiting: waiting.size });
@@ -1024,7 +1061,7 @@ io.on('connection', (socket) => {
     if (peer) peer.emit('friend_added', { roomId: socketToRoom.get(socket.id), nickname: myNick });
   });
 
-  // 好友私聊：仅双方互为好友时，按好友 anonId 建立 1v1 房间，复用现有消息/语音/照片链路
+  // 好友私聊：先发邀请，对方同意才建房，不再把对方从当前聊天/群聊硬拉走
   socket.on('start_friend_chat', (data, ack) => {
     if (!checkGate(socket, ack)) return;
     const myAnon = anonId || socket.id;
@@ -1034,33 +1071,61 @@ io.on('connection', (socket) => {
     const myFriend = (mine.friends || []).find((f) => f.anonId === friendAnon);
     if (!myFriend) return ack && ack({ ok: false, message: '你们还不是好友' });
     const theirs = getOrCreate(friendAnon);
-    if (!(theirs.friends || []).some((f) => f.anonId === myAnon)) {
-      return ack && ack({ ok: false, message: '好友关系未生效' });
-    }
-    // 找对方在线 socket
-    const peerSockets = onlineSockets(friendAnon);
-    const peerSocket = peerSockets[0];
-    if (!peerSocket) return ack && ack({ ok: false, message: '对方当前不在线，稍后再试' });
-    // 清理双方当前房间/群聊/排队
-    [socket, peerSocket].forEach((s) => {
-      leaveRoom(s.id, true);
-      leaveGroup(s.id);
-      waiting.delete(s.id);
-    });
+    if (!(theirs.friends || []).some((f) => f.anonId === myAnon)) return ack && ack({ ok: false, message: '好友关系未生效' });
+    const peerSocket = onlineSockets(friendAnon)[0];
+    if (!peerSocket) return ack && ack({ ok: false, offline: true, message: '对方不在线，可以先打个招呼，她上线就能看到' });
+    const inviteId = crypto.randomBytes(8).toString('hex');
+    pendingFriendInvites.set(inviteId, { fromAnon: myAnon, toAnon: friendAnon, fromSocketId: socket.id, at: Date.now() });
+    setTimeout(() => pendingFriendInvites.delete(inviteId), 60000);
+    const myNickForPeer = ((theirs.friends||[]).find(f=>f.anonId===myAnon)||{}).nickname || '好友';
+    peerSocket.emit('friend_chat_invite', { inviteId, nickname: myNickForPeer });
+    ack && ack({ ok: true, invited: true, message: '邀请已发出，等她同意' });
+  });
+  socket.on('friend_chat_reply', (data, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const inv = pendingFriendInvites.get(String(data && data.inviteId || ''));
+    if (!inv || inv.toAnon !== (anonId || socket.id)) return ack && ack({ ok: false, message: '邀请已过期' });
+    pendingFriendInvites.delete(String(data.inviteId));
+    const fromSocket = io.sockets.sockets.get(inv.fromSocketId);
+    if (!data.accept) { if (fromSocket) fromSocket.emit('friend_chat_declined', {}); return ack && ack({ ok: true }); }
+    if (!fromSocket) return ack && ack({ ok: false, message: '对方已离开' });
+    const mine = getOrCreate(inv.fromAnon), theirs = getOrCreate(inv.toAnon);
+    const myFriend = (mine.friends||[]).find(f=>f.anonId===inv.toAnon);
+    const theirFriend = (theirs.friends||[]).find(f=>f.anonId===inv.fromAnon);
+    if (!myFriend || !theirFriend) return ack && ack({ ok: false, message: '好友关系未生效' });
+    [fromSocket, socket].forEach((s2) => { leaveRoom(s2.id, true); leaveGroup(s2.id); waiting.delete(s2.id); });
     const roomId = crypto.randomBytes(8).toString('hex');
     const token = crypto.randomBytes(16).toString('hex');
-    const theirFriend = (theirs.friends || []).find((f) => f.anonId === myAnon);
-    const myNick = theirFriend ? theirFriend.nickname : randomNickname();
-    const peerNick = myFriend.nickname || randomNickname();
-    const room = { a: socket.id, b: peerSocket.id, aAnon: myAnon, bAnon: friendAnon,
-      topic: 'friend', aNick: myNick, bNick: peerNick, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
-    rooms.set(roomId, room);
-    socketToRoom.set(socket.id, roomId);
-    socketToRoom.set(peerSocket.id, roomId);
-    const scope = '好友私聊';
-    socket.emit('matched', { roomId, token, peerNickname: peerNick, scope, voiceEnabled: true, friendRoom: true });
-    peerSocket.emit('matched', { roomId, token, peerNickname: myNick, scope, voiceEnabled: true, friendRoom: true });
+    const room = { a: fromSocket.id, b: socket.id, aAnon: inv.fromAnon, bAnon: inv.toAnon,
+      topic: 'friend', aNick: theirFriend.nickname, bNick: myFriend.nickname, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
+    rooms.set(roomId, room); socketToRoom.set(fromSocket.id, roomId); socketToRoom.set(socket.id, roomId);
+    myFriend.lastChatAt = theirFriend.lastChatAt = Date.now(); saveState();
+    fromSocket.emit('matched', { roomId, token, peerNickname: myFriend.nickname, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
+    socket.emit('matched', { roomId, token, peerNickname: theirFriend.nickname, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
     ack && ack({ ok: true });
+  });
+  // 离线打招呼：只存计数不存内容，对方打开好友列表即清
+  socket.on('friend_ping', (data, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const myAnon = anonId || socket.id;
+    const friendAnon = String((data && data.friendAnonId) || '');
+    const mine = getOrCreate(myAnon);
+    if (!(mine.friends||[]).some(f=>f.anonId===friendAnon)) return ack && ack({ ok:false, message:'你们还不是好友' });
+    const theirs = getOrCreate(friendAnon);
+    theirs.friendPings = theirs.friendPings || {};
+    theirs.friendPings[myAnon] = Math.min(99, (theirs.friendPings[myAnon]||0)+1);
+    saveState();
+    onlineSockets(friendAnon).forEach(s2=>s2.emit('friend_pinged',{}));
+    ack && ack({ ok:true, message:'招呼已送到，她上线打开好友就能看到' });
+  });
+  socket.on('remove_friend', (data, ack) => {
+    const myAnon = anonId || socket.id;
+    const friendAnon = String((data && data.friendAnonId) || '');
+    const mine = getOrCreate(myAnon);
+    mine.friends = (mine.friends||[]).filter(f=>f.anonId!==friendAnon);
+    const theirs = verifications[friendAnon];
+    if (theirs) theirs.friends = (theirs.friends||[]).filter(f=>f.anonId!==myAnon);
+    saveState(); ack && ack({ ok:true });
   });
 
   // ---------- 群聊大厅 ----------
@@ -1072,6 +1137,7 @@ io.on('connection', (socket) => {
     waiting.delete(socket.id);
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
+    leaveVoiceRoom(socket.id);
     if (groupCount(topic) >= GROUP_MAX) return ack && ack({ ok: false, message: '该群已满，换个话题试试。' });
     const nickname = randomNickname();
     const myAnon = anonId || socket.id;
@@ -1134,6 +1200,73 @@ io.on('connection', (socket) => {
     const nickname = g.members.get(socket.id).nickname;
     groupEmit(topic, 'group_voice', { topic, nickname, data: audio, duration }, socket.id);
     ack && ack({ ok: true });
+  });
+
+
+  // ---------- 语音房 ----------
+  socket.on('voice_room_list', (data, ack) => {
+    if (!checkGate(socket, ack)) return;
+    ack && ack({ ok: true, rooms: Object.entries(VOICE_ROOMS).map(([room, name]) => {
+      const ms = voiceMembers(room);
+      return { room, name, count: ms.length, micCount: ms.filter((m) => m.onMic).length, max: VOICE_ROOM_MAX };
+    }) });
+  });
+  socket.on('join_voice_room', (payload, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const room = VOICE_ROOMS[payload && payload.room] ? payload.room : 'night';
+    const members = voiceRooms.get(room);
+    const already = socketToVoiceRoom.get(socket.id) === room;
+    if (!already && members.size >= VOICE_ROOM_MAX) return ack && ack({ ok: false, message: '这个语音房满了（最多8人），换一间试试。' });
+    waiting.delete(socket.id);
+    leaveRoom(socket.id, false);
+    leaveGroup(socket.id);
+    if (!already) {
+      leaveVoiceRoom(socket.id);
+      members.set(socket.id, { anonId: anonId || socket.id, nickname: randomNickname(), onMic: false, muted: false });
+      socketToVoiceRoom.set(socket.id, room);
+    }
+    const me = members.get(socket.id);
+    ack && ack({ ok: true, room, name: VOICE_ROOMS[room], nickname: me.nickname, myId: socket.id, members: voiceMembers(room) });
+    broadcastVoiceRoom(room);
+  });
+  socket.on('leave_voice_room', () => leaveVoiceRoom(socket.id));
+  socket.on('voice_mic', (data, ack) => {
+    const room = socketToVoiceRoom.get(socket.id);
+    const members = room && voiceRooms.get(room);
+    const me = members && members.get(socket.id);
+    if (!me) return ack && ack({ ok: false, message: '先进入语音房' });
+    if (data && data.on) {
+      const micCount = [...members.values()].filter((m) => m.onMic).length;
+      if (!me.onMic && micCount >= VOICE_MIC_MAX) return ack && ack({ ok: false, message: '麦上已经有4个人了，先旁听一会儿。' });
+      me.onMic = true; me.muted = false;
+    } else if (data && data.muted !== undefined && me.onMic) {
+      me.muted = !!data.muted;
+    } else { me.onMic = false; me.muted = false; }
+    broadcastVoiceRoom(room);
+    ack && ack({ ok: true, onMic: me.onMic, muted: me.muted });
+  });
+  socket.on('voice_signal', (data) => {
+    const room = socketToVoiceRoom.get(socket.id);
+    if (!room || !data || !data.to) return;
+    if (socketToVoiceRoom.get(data.to) !== room) return; // 只允许同房信令
+    const peer = io.sockets.sockets.get(data.to);
+    if (peer) peer.emit('voice_signal', { from: socket.id, data: data.data });
+  });
+  socket.on('voice_report', (data, ack) => {
+    const room = socketToVoiceRoom.get(socket.id);
+    const members = room && voiceRooms.get(room);
+    const target = members && data && members.get(data.targetId);
+    if (!target || target.anonId === (anonId || socket.id)) return ack && ack({ ok: false, message: '举报对象不在房内' });
+    const v = getOrCreate(target.anonId);
+    if (!v.reportsFrom) v.reportsFrom = [];
+    const dup = v.reportsFrom.some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000);
+    if (!dup) {
+      v.reports = (v.reports || 0) + 1;
+      v.reportsFrom.push({ by: anonId, at: Date.now(), reason: 'voice_room' });
+      if (v.reports >= REPORT_AUTOBAN && !v.banned) { v.banned = true; v.bannedReason = `被举报 ${v.reports} 次，系统暂停匹配`; v.bannedAt = Date.now(); }
+      saveState();
+    }
+    ack && ack({ ok: true, duplicate: dup });
   });
 
   socket.on('leave_group', () => { leaveGroup(socket.id); });
@@ -1221,6 +1354,7 @@ io.on('connection', (socket) => {
   socket.on('keepalive', () => {});
 
   socket.on('disconnect', () => {
+    leaveVoiceRoom(socket.id);
     waiting.delete(socket.id);
     // 1v1 房间：切后台/网络抖动断线时先保留房间 90s 等待重连重绑，
     // 不立刻销毁（否则 resume_chat 必然失败、发消息提示会话不存在/请检查连接）。
@@ -1265,6 +1399,8 @@ io.on('connection', (socket) => {
         broadcastGroupCount(topic);
       }
     }
+    if (anonId && onlineSockets(anonId).length <= 1) { const r1 = verifications[anonId]; if (r1) { r1.lastSeenAt = Date.now();
+      (r1.friends||[]).forEach(f=>onlineSockets(f.anonId).forEach(s2=>s2.emit('friend_presence',{anonId,online:false}))); } }
     socketToAnon.delete(socket.id);
     broadcastOnline();
   });
