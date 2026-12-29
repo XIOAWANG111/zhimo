@@ -574,3 +574,8 @@ body.chatting .footlinks{display:none}
 /* p20 等待页两卡人数 */
 .wait-btn-top{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
 .wait-cnt{font-style:normal;font-weight:800;font-size:14px;color:#8a2b4d;background:rgba(217,72,110,.14);border-radius:999px;padding:3px 12px;white-space:nowrap}
+
+/* p21 群成员举报改小胶囊 */
+.group-members{align-items:center;gap:6px;padding:6px 2px}
+.group-members span{font-size:12px;color:#cbbfa5}
+.group-members button{flex:0 1 auto;width:auto!important;max-width:46%;padding:3px 9px!important;font-size:12px!important;line-height:1.5;border-radius:999px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
