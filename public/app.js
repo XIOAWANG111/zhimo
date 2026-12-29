@@ -847,6 +847,7 @@ function showStep(id) {
 $('enterBtn').onclick = () => {
   $('gate').classList.add('hidden');
   $('main').classList.remove('hidden');
+  const bn=$('bottomNav'); if(bn) bn.classList.remove('hidden'); loadShareInfo();
   const s = getSocket();
   if (!s.connected) s.connect();
   window.scrollTo({ top: 0 });
@@ -914,6 +915,7 @@ async function submitInvite() {
       msg.classList.add('bad');
       return;
     }
+    if (d.share) { msg.textContent = d.message || '已记下邀请，请完成语音验证。'; msg.classList.add('ok'); return; }
     msg.textContent = '邀请码有效，已免语音验证。';
     msg.classList.add('ok');
     applyInvitePassed();
@@ -964,7 +966,7 @@ function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const t
 function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
 
 function show(id) {
-  ['setup', 'matching', 'chat', 'voiceRoom'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
+  ['setup', 'matching', 'chat', 'voiceRoom', 'pageGroup', 'pageVoice', 'pageFriend'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   document.body.classList.toggle('chatting', id === 'chat');
   if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
   else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); }
@@ -1048,12 +1050,7 @@ function showReportLast() {
   if (!btn) { btn = document.createElement('button'); btn.id = 'reportLast'; btn.className = 'danger';
     btn.style.cssText = 'width:100%;padding:14px;margin:0 0 12px;font-size:15px';
     btn.textContent = '🚨 举报刚才的聊天对象（疑似男性）';
-    btn.onclick = () => { if (!socket) return;
-      if (!window.confirm('举报刚才的聊天对象疑似男性？')) return;
-      socket.timeout(12000).emit('report_user', { reasonCode: 'ineligible_after_end' }, (err, result) => {
-        if (err || !result || !result.ok) return modal('未能确认举报结果', '请检查连接后再试。');
-        btn.remove(); modal('举报已提交', '感谢反馈。');
-      }); };
+btn.onclick = () => { if (socket) openReport('last'); };
     $('setup').prepend(btn); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 }
 function finish(reason) {
@@ -1074,7 +1071,7 @@ function finish(reason) {
   $('report').classList.remove('hidden');
   $('leaveGroup').classList.add('hidden');
   $('gameBtn').classList.remove('hidden'); $('gameModal').classList.add('hidden'); currentGame = null;
-  $('addFriend').classList.add('hidden');
+  $('addFriend').classList.add('hidden'); showCtrlBar(false);
   stopWaitTimer();
   $('messages').replaceChildren(); $('message').value = '';
   $('report').disabled = false;
@@ -1157,6 +1154,9 @@ function getSocket() {
     set('mcPicGroup', g.pic || 0);
     set('mcVoiceRoom', d.voiceTotal || 0);
     set('mcFriend', d.friendChat || 0);
+    const put=(id,n)=>{const e=$(id); if(e)e.textContent=n+' 人';};
+    put('cntGroup',(g.normal||0)+(g.random||0)+(g.adult||0)); put('cntVoiceGroup',g.voice||0); put('cntPicGroup',g.pic||0);
+    const vr=d.voiceRoom||{}; put('cntVrNight',vr.night||0); put('cntVrSao',vr.sao||0); put('cntVrZiwei',vr.ziwei||0);
   });
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
@@ -1170,7 +1170,7 @@ function getSocket() {
     $('messages').replaceChildren(); $('message').value = '';
     addMessage('系统', data.friendRoom ? '好友私聊 · 聊天内容不保存' : data.scope, false, true);
     if (data.friendRoom) $('icebreaker').classList.add('hidden'); else showIcebreaker();
-    show('chat'); updatePresence(); watch();
+    show('chat'); updatePresence(); watch(); showCtrlBar(true);
   });
   socket.on('message', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
@@ -1256,6 +1256,8 @@ function getSocket() {
   socket.on('group_system', (data) => {
     if (groupMode && data.topic === groupTopic) addMessage('系统', data.text, false, true);
   });
+  socket.on('group_members', (data) => { if (groupMode && data.topic===groupTopic) renderGroupMembers(data.members); });
+  socket.on('control_event', (data) => { onControlEvent(data); });
   socket.on('group_message', (data) => {
     if (!groupMode || data.topic !== groupTopic) return;
     addMessage(data.nickname, data.text, false);
@@ -1305,7 +1307,7 @@ function joinGroup(forceTopic) {
   const doJoin = () => s.timeout(10000).emit('join_group', { topic }, (err, res) => {
     if (!groupMode) return;
     if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
-    groupNick = res.nickname; groupCount = res.count;
+    groupNick = res.nickname; groupCount = res.count; renderGroupMembers(res.members);
     $('messages').replaceChildren();
     if (isVoice) addMessage('系统', '你已进入「语音群聊」，只能发语音和图片、不能发文字。', false, true);
     else if (isPic) addMessage('系统', '你已进入「美图群聊」，照片、语音、文字都能发。', false, true);
@@ -2177,20 +2179,7 @@ $('end').onclick = () => {
   finish('你已结束聊天。');
 };
 $('next').onclick = () => { if (aiMode) { finish(); begin(true); return; } if (matched && socket.connected && !reconnecting) begin(true); };
-$('report').onclick = () => {
-  if (!matched || $('report').disabled) return;
-  if (!socket.connected || reconnecting) return modal('连接中断', '请在连接恢复后重试。');
-  if (!window.confirm('举报对方疑似男性？提交后本次聊天将结束。')) return;
-  $('report').disabled = true;
-  const roomId = session.roomId;
-  socket.timeout(12000).emit('report_user', { reasonCode: 'ineligible', roomId }, (err, result) => {
-    if (session.roomId !== roomId) return;
-    $('report').disabled = false;
-    if (err || !result || !result.ok) { modal('未能确认举报结果', '请检查连接后再试。'); return; }
-    finish();
-    modal('举报已提交', '感谢反馈，聊天已结束。');
-  });
-};
+$('report').onclick = () => { if (matched) openReport('chat'); };
 
 window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });
 // 手机切后台会冻结定时器导致连接假死；切回前台时主动唤醒重连并刷新聊天视口状态。
@@ -2259,13 +2248,7 @@ function copyShare() {
     navigator.clipboard.writeText(text).then(() => modal('已复制', '链接和文案已复制，去粘贴分享吧。'), () => fallbackCopy(text));
   } else fallbackCopy(text);
 }
-function showShare() {
-  if (navigator.share) {
-    navigator.share({ title: '指茉 · 匿名夜话', text: SHARE_TEXT, url: shareUrl() }).catch(() => {});
-    return;
-  }
-  $('shareModal').classList.remove('hidden');
-}
+function showShare() { $('shareModal').classList.remove('hidden'); loadShareInfo(); }
 document.querySelectorAll('.share-btn').forEach((b) => { b.onclick = showShare; });
 $('shareCopy').onclick = copyShare;
 $('shareX').onclick = () => window.open('https://twitter.com/intent/tweet?text=' + encodeURIComponent(SHARE_TEXT) + '&url=' + encodeURIComponent(shareUrl()), '_blank', 'noopener');
@@ -2377,3 +2360,125 @@ window.__friendInvite = (d) => {
     $('friendsModal').classList.add('hidden');
   } else getSocket().emit('friend_chat_reply', { inviteId: d.inviteId, accept: false });
 };
+
+// ===== 预览15：底部导航 / 分享邀请 / 操控 / 举报分类 / 群成员举报 =====
+(function(){ const c=document.createElement('div'); c.className='candle'; document.body.append(c);
+  for(let i=0;i<10;i++){ const p=document.createElement('div'); p.className='petal-fall'; p.textContent='🌸';
+    p.style.left=(Math.random()*100)+'vw'; p.style.fontSize=(10+Math.random()*10)+'px';
+    p.style.animationDuration=(11+Math.random()*10)+'s'; p.style.animationDelay=(-Math.random()*14)+'s'; document.body.append(p); } })();
+let shareInfo=null;
+async function loadShareInfo(){ try{ const r=await fetch('/api/share',{credentials:'same-origin'}); const d=await r.json();
+  const box=$('shareInviteBox'); if(!box) return;
+  if(!d.ok){ box.textContent='通过语音验证后，这里会出现你的专属邀请码。邀1位姐妹优先匹配，邀2位解锁操控模式。'; return; }
+  shareInfo=d; const pct=Math.min(100,d.count/2*100);
+  box.innerHTML='';
+  const a=document.createElement('div'); a.textContent='你的姐妹专属邀请码（她仍要语音验证，封禁绕不过）'; box.append(a);
+  const code=document.createElement('div'); code.className='code'; code.textContent=d.code; box.append(code);
+  const pr=document.createElement('div'); pr.className='progress'; const bar=document.createElement('i'); bar.style.width=pct+'%'; pr.append(bar); box.append(pr);
+  const st=document.createElement('div'); st.textContent='已邀 '+d.count+'/2 位通过语音验证'+(d.controlUnlocked?' · 🎛️ 操控已解锁':d.priority?' · ⚡ 已优先匹配，再邀1位解锁操控':' · 邀1位优先匹配，邀2位解锁操控'); box.append(st);
+  const cp=document.createElement('button'); cp.className='primary'; cp.textContent='复制邀请文案+邀请码';
+  cp.onclick=()=>{ const t=SHARE_TEXT+' '+shareUrl()+' 邀请码：'+d.code+'（进来填邀请码，再完成语音验证）';
+    if(navigator.clipboard) navigator.clipboard.writeText(t).then(()=>modal('已复制','发给姐妹吧。'),()=>fallbackCopy(t)); else fallbackCopy(t); };
+  box.append(cp);
+  const tg=$('ctrlToggle'); if(tg) tg.textContent=d.controlUnlocked?'🎛️ 操控':'🎛️ 操控 🔒';
+ }catch{} }
+document.querySelectorAll('#bottomNav button').forEach(b=>{ b.onclick=()=>{
+  document.querySelectorAll('#bottomNav button').forEach(x=>x.classList.toggle('on',x===b));
+  const id=b.dataset.nav; if(id==='pageFriend'){ renderFriendPage(); }
+  show(id); window.scrollTo({top:0}); }; });
+document.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>joinGroup(b.dataset.group));
+document.querySelectorAll('[data-vroom]').forEach(b=>b.onclick=()=>{ vrOpenList(); setTimeout(()=>vrJoin(b.dataset.vroom),350); });
+const rulesLink=$('rulesLink'); if(rulesLink) rulesLink.onclick=()=>modal('平台规则 · 隐私说明','仅限18+成年女性。聊天文字平时不保存；被举报时最近聊天记录保存7天供管理员复核；聊天照片保存3天、验证录音保存3天，到期自动删除，仅管理员可查看。聊天里点顶部「举报」可选原因，聊天结束后30分钟内也能举报刚才的对象。');
+async function renderFriendPage(){ const list=await loadFriends(); const box=$('friendPageList'); box.replaceChildren();
+  if(!list.length){ const e=document.createElement('div'); e.className='friend-card'; e.textContent='还没有好友，和对方聊满 10 句后就能互相添加啦。'; box.append(e); return; }
+  list.forEach(f=>{ const card=document.createElement('div'); card.className='friend-card';
+    const nm=document.createElement('div'); nm.className='fname'; nm.textContent=(f.online?'🟢 ':'⚪ ')+(f.nickname||'匿名用户')+(f.unreadPings?' · 👋'+f.unreadPings:'');
+    const st=document.createElement('div'); st.textContent=f.online?'在线，现在就能聊':'离线，可以打个招呼';
+    const btn=document.createElement('button'); btn.className=f.online?'primary':'secondary';
+    btn.textContent=f.online?'💬 邀请她私聊':'👋 打招呼';
+    btn.onclick=()=>f.online?startFriendChat(f.anonId,btn):pingFriend(f.anonId,btn);
+    const del=document.createElement('button'); del.className='secondary'; del.textContent='··· 删除好友';
+    del.onclick=()=>{ if(confirm('删除这个好友？')) getSocket().emit('remove_friend',{friendAnonId:f.anonId},()=>renderFriendPage()); };
+    card.append(nm,st,btn,del); box.append(card); }); }
+// 举报分类
+let reportCtx=null;
+function openReport(kind,target){ reportCtx={kind,target};
+  $('reportTarget').textContent=kind==='group'?('举报「'+(target&&target.nickname||'群成员')+'」，选择原因，后台会收到'):'选择原因，后台会收到。提交后本次聊天将结束。';
+  $('reportModal').classList.remove('hidden'); }
+$('reportCancel').onclick=()=>$('reportModal').classList.add('hidden');
+document.querySelectorAll('.report-reasons button').forEach(b=>b.onclick=()=>{
+  const reason=b.dataset.reason; $('reportModal').classList.add('hidden');
+  if(!reportCtx) return;
+  if(reportCtx.kind==='group'){ getSocket().timeout(10000).emit('group_report',{targetId:reportCtx.target.id,reason},(err,res)=>{
+    modal('举报',(!err&&res&&res.ok)?'✅ 举报已提交，后台已收到。':((res&&res.message)||'举报失败，请重试。')); }); return; }
+  if(reportCtx.kind==='last'){ getSocket().timeout(12000).emit('report_user',{reasonCode:reason},(err,res)=>{
+    if(err||!res||!res.ok) return modal('未能确认举报结果',(res&&res.message)||'请检查连接后再试。');
+    const btn=document.getElementById('reportLast'); if(btn)btn.remove(); modal('举报已提交','✅ 后台已收到，感谢反馈。'); }); return; }
+  const roomId=session&&session.roomId;
+  socket.timeout(12000).emit('report_user',{reasonCode:reason,roomId},(err,res)=>{
+    if(err||!res||!res.ok) return modal('未能确认举报结果',(res&&res.message)||'请检查连接后再试。');
+    finish(); modal('举报已提交','✅ 后台已收到，聊天已结束。'); });
+});
+function renderGroupMembers(members){ const box=$('groupMembers'); if(!box) return; box.replaceChildren();
+  if(!groupMode||!Array.isArray(members)){ box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const lab=document.createElement('span'); lab.textContent='群成员（点她可举报）：'; box.append(lab);
+  members.forEach(m=>{ if(typeof m==='string') m={nickname:m}; const b=document.createElement('button'); b.textContent=m.nickname;
+    b.onclick=()=>{ if(m.nickname===groupNick) return modal('提示','这是你自己。'); openReport('group',m); }; box.append(b); }); }
+// 聊天顶部三按钮
+$('reportTop').onclick=()=>{ if(groupMode) return modal('举报','点下方群成员名字就能举报她。'); if(matched) openReport('chat'); };
+$('nextTop').onclick=()=>$('next').click();
+$('endTop').onclick=()=>{ if(groupMode){ $('leaveGroup').click(); } else $('end').click(); };
+// 操控模式（只在聊天里）
+let ctrl={authorized:false,maxLevel:5,level:0,peerLink:null,stopped:false};
+function showCtrlBar(on){ const bar=$('ctrlBar'); if(bar) bar.classList.toggle('hidden',!on);
+  if(!on){ const p=$('ctrlPanel'); if(p)p.classList.add('hidden'); ctrl={authorized:false,maxLevel:5,level:0,peerLink:null,stopped:false}; }
+  if(on) loadShareInfo(); }
+function ctrlUnlocked(){ return !!(shareInfo&&shareInfo.controlUnlocked); }
+function renderCtrl(){ const p=$('ctrlPanel'); p.replaceChildren();
+  const h=document.createElement('div'); h.innerHTML='<b>🎛️ 操控模式</b>'; p.append(h);
+  if(!ctrlUnlocked()){ const d=document.createElement('div');
+    d.textContent='🔒 邀2位姐妹通过语音验证后解锁（已邀 '+((shareInfo&&shareInfo.count)||0)+'/2）。点右上角 💌 去邀请。';
+    const b=document.createElement('button'); b.className='primary'; b.textContent='去邀请姐妹'; b.onclick=showShare; p.append(d,b); return; }
+  const auth=document.createElement('label');
+  const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=ctrl.authorized;
+  cb.onchange=()=>{ ctrl.authorized=cb.checked; ctrl.stopped=false;
+    getSocket().emit('control_event',{type:'auth',authorized:cb.checked,maxLevel:ctrl.maxLevel}); renderCtrl(); };
+  auth.append(cb,document.createTextNode(' 我授权对方操控')); p.append(auth);
+  const mx=document.createElement('div'); mx.textContent='最高档位上限：';
+  const sel=document.createElement('select'); [1,2,3,4,5].forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n+'档'; if(n===ctrl.maxLevel)o.selected=true; sel.append(o); });
+  sel.onchange=()=>{ ctrl.maxLevel=Number(sel.value); renderCtrl(); }; mx.append(sel); p.append(mx);
+  const cur=document.createElement('div'); cur.textContent='当前档位：'+ctrl.level+' / 上限 '+ctrl.maxLevel+(ctrl.stopped?'（已停止）':''); p.append(cur);
+  const lv=document.createElement('div'); lv.className='lvls';
+  [0,1,2,3,4,5].forEach(n=>{ const b=document.createElement('button'); b.textContent=n===0?'停':n;
+    b.disabled=n>ctrl.maxLevel; if(n===ctrl.level)b.className='on';
+    b.onclick=()=>{ getSocket().timeout(8000).emit('control_event',{type:'level',level:n},(err,res)=>{
+      if(err||!res||!res.ok) return modal('操控',(res&&res.message)||'对方还没授权/发链接。');
+      ctrl.level=res.level; renderCtrl(); }); };
+    lv.append(b); });
+  p.append(lv);
+  const inp=document.createElement('input'); inp.type='text'; inp.placeholder='粘贴你的操控链接（玩具APP生成的链接）'; p.append(inp);
+  const row=document.createElement('div'); row.className='rowbtns';
+  const sendB=document.createElement('button'); sendB.className='primary'; sendB.textContent='发送操控链接给她';
+  sendB.onclick=()=>{ if(!ctrl.authorized) return modal('操控','先打开授权，再发送链接。');
+    const url=inp.value.trim(); if(!/^https:\/\//i.test(url)) return modal('操控','链接格式不对，要完整的 https 链接。');
+    getSocket().timeout(8000).emit('control_event',{type:'link',url,maxLevel:ctrl.maxLevel},(err,res)=>{
+      if(err||!res||!res.ok) return modal('操控',(res&&res.message)||'发送失败。');
+      addMessage('系统','🎛️ 你已发送操控链接，对方点开就能在小窗里调档位。',false,true); inp.value=''; }); };
+  const stopB=document.createElement('button'); stopB.className='danger'; stopB.textContent='■ 立刻停止';
+  stopB.onclick=()=>{ ctrl.level=0; ctrl.stopped=false;
+    getSocket().emit('control_event',{type:'stop'}); renderCtrl(); addMessage('系统','■ 已立刻停止，档位归零，可重新点档位。',false,true); };
+  row.append(sendB,stopB); p.append(row);
+  if(ctrl.peerLink){ const open=document.createElement('button'); open.className='primary'; open.textContent='🎛️ 在小窗开始操控';
+    open.onclick=()=>window.open(ctrl.peerLink,'zhimo_ctrl','width=420,height=640,noopener'); p.append(open); }
+}
+$('ctrlToggle').onclick=()=>{ const p=$('ctrlPanel'); const open=p.classList.contains('hidden');
+  p.classList.toggle('hidden',!open); if(open){ loadShareInfo().then(renderCtrl); renderCtrl(); } };
+function onControlEvent(d){ if(!d) return;
+  if(d.type==='link'){ ctrl.peerLink=d.url; ctrl.maxLevel=d.maxLevel||5; ctrl.stopped=false;
+    const b=addMessage('她','🎛️ 她发来了操控链接，点操控面板里的「在小窗开始操控」，边聊边调档位。',false);
+    $('ctrlPanel').classList.remove('hidden'); renderCtrl(); }
+  else if(d.type==='level'){ ctrl.level=d.level; addMessage('系统','🎛️ 对方把档位调到 '+d.level+' 档。',false,true); renderCtrl(); }
+  else if(d.type==='stop'){ ctrl.level=0; ctrl.stopped=false; addMessage('系统','■ 已立刻停止，档位归零，可重新点档位。',false,true); renderCtrl(); }
+  else if(d.type==='auth'){ addMessage('系统',d.authorized?'🎛️ 对方已授权操控，上限 '+(d.maxLevel||5)+' 档。':'对方已关闭操控授权。',false,true); }
+}

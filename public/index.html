@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0e1419">
 <title>指茉 · 深夜遇见同频的她</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=p15">
 </head>
 <body>
 <div class="aurora"></div>
@@ -16,7 +16,7 @@
     <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
     <div class="top-right">
       <span class="pill">18+ 女性专属</span>
-      <button class="share-btn" title="分享本站" aria-label="分享本站">分享</button>
+      <button class="share-btn" title="分享本站" aria-label="分享本站" aria-label="分享邀请">💌</button>
     </div>
   </header>
 
@@ -88,14 +88,14 @@
     <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
     <div class="top-right">
       <span class="pill online-pill">🌙 在线 <b id="onlineCount">…</b> 人</span>
-      <button class="share-btn" title="分享本站" aria-label="分享本站">分享</button>
+      <button class="share-btn" title="分享本站" aria-label="分享本站" aria-label="分享邀请">💌</button>
     </div>
   </header>
 
   <section class="hero compact">
     <div class="hero-glow">茉</div>
-    <h1>今夜，想聊点什么</h1>
-    <p>选择此刻的心情，遇见同频的她</p>
+    <h1>门后有人</h1>
+    <p>今晚，推开哪扇门 · 她在线，声音放轻一点，她听得见</p>
   </section>
 
   <section id="setup">
@@ -145,7 +145,7 @@
         </div>
       </div>
       <div class="actions">
-        <button class="primary" id="start">开始一对一匹配</button>
+        <button class="primary" id="start">推门进去</button>
         <button class="secondary group-entry" id="groupBtn">👥 深夜群聊大厅 <small>一群人一起聊，热闹不冷场</small></button>
         <button class="secondary group-entry" id="voiceGroupBtn">🎙 语音骚话群 <small>只能发语音和照片，听声音更刺激</small></button>
         <button class="secondary group-entry" id="picGroupBtn">💦 紫薇互助群 <small>边聊边弄，互相陪着，语音文字都行</small></button>
@@ -193,7 +193,7 @@
   <section id="chat" class="card hidden">
     <div class="chat-head">
       <div class="peer"><span class="peer-avatar">她</span><div><strong id="nickname">一位匿名用户</strong><div id="presence" role="status">连接中…</div></div></div>
-      <span class="chat-scope" id="chatScope">匿名夜话</span><button class="secondary" id="gameBtn" style="border-radius:999px;padding:6px 14px">🎮 小游戏</button>
+      <span class="chat-scope" id="chatScope">匿名夜话</span><div class="chat-top-actions"><button class="danger" id="reportTop">🚨 举报</button><button class="secondary" id="nextTop">🔀 换一个</button><button class="secondary" id="endTop">退出聊天</button></div><button class="secondary" id="gameBtn" style="border-radius:999px;padding:6px 14px">🎮 小游戏</button>
     </div>
     <div class="chatbox" id="messages" aria-live="polite"></div>
     <div class="icebreaker" id="icebreaker">
@@ -222,6 +222,9 @@
     </div>
     <button class="secondary" id="gameClose">关闭</button>
   </div></div>
+    <div class="ctrl-bar hidden" id="ctrlBar"><button class="secondary" id="ctrlToggle">🎛️ 操控</button><span id="ctrlHint">聊天里的小游戏</span></div>
+    <div class="ctrl-panel hidden" id="ctrlPanel"></div>
+    <div class="group-members hidden" id="groupMembers"></div>
     <div class="chatbar">
       <button class="voice-btn hidden" id="voiceBtn" title="点击开始/结束录音" aria-label="录音">🎙</button>
       <button class="photo-btn" id="photoBtn" title="发送照片/视频（阅后即焚）" aria-label="发送照片或视频">🖼</button>
@@ -238,9 +241,27 @@
     </div>
   </section>
 
+  <section id="pageGroup" class="hidden"><h2 class="page-title">群聊 · 一屋子姐妹</h2><p class="whisper">人越多越好聊，点一间进去</p>
+<button class="scene-card g1" data-group="random"><span class="tag">最热闹</span><b>深夜群聊大厅</b><small>一群人一起聊，不冷场</small><em class="cnt" id="cntGroup">… 人</em></button>
+<button class="scene-card g2" data-group="voice"><span class="tag">听声音</span><b>语音骚话群</b><small>只能发语音和照片</small><em class="cnt" id="cntVoiceGroup">… 人</em></button>
+<button class="scene-card g3" data-group="pic"><span class="tag">互相陪着</span><b>紫薇互助群</b><small>边聊边弄，语音文字都行</small><em class="cnt" id="cntPicGroup">… 人</em></button></section>
+  <section id="pageVoice" class="hidden"><h2 class="page-title">语音房 · 先听听</h2><p class="whisper">进房先旁听，想说再上麦</p>
+<button class="scene-card v1" data-vroom="night"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><b>深夜语音房</b><small>轻声聊聊今晚</small><em class="cnt" id="cntVrNight">… 人</em></button>
+<button class="scene-card v2" data-vroom="sao"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><b>语音骚话房</b><small>声音放开一点</small><em class="cnt" id="cntVrSao">… 人</em></button>
+<button class="scene-card v3" data-vroom="ziwei"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><b>紫薇互助语音房</b><small>互相陪着到</small><em class="cnt" id="cntVrZiwei">… 人</em></button></section>
+  <section id="pageFriend" class="hidden"><h2 class="page-title">好友 · 她还在等你</h2><p class="whisper">在线的排前面，离线可以打招呼</p><div id="friendPageList"></div></section>
+  <p class="footlinks"><button id="rulesLink" type="button">平台规则 · 隐私说明 · 举报与求助</button></p>
   <div class="footer">指茉 · 深夜里一个让相遇自然发生的地方<br>请保护个人隐私，谨慎分享联系方式与真实身份。</div>
 </main>
-
+<nav class="bottom-nav hidden" id="bottomNav">
+<button data-nav="setup" class="on"><span>🌙</span>匹配</button>
+<button data-nav="pageGroup"><span>👥</span>群聊</button>
+<button data-nav="pageVoice"><span>🎙</span>语音房</button>
+<button data-nav="pageFriend"><span>💛</span>好友</button>
+</nav>
+<div class="modal hidden" id="reportModal"><div class="share-box"><h3>举报</h3><p class="share-desc" id="reportTarget">选择原因，后台会收到</p>
+<div class="report-reasons"><button data-reason="suspect_male">疑似男生</button><button data-reason="harassment">骚扰</button><button data-reason="ads">广告</button><button data-reason="other">其他</button></div>
+<button class="primary" id="reportCancel">取消</button></div></div>
 <div class="modal hidden" id="modal">
   <div><h3 id="modalTitle">提示</h3><p id="modalText"></p><button class="primary" id="modalClose">我知道了</button></div>
 </div>
@@ -276,7 +297,7 @@
 
 <div class="modal hidden" id="shareModal">
   <div class="share-box">
-    <h3>分享指茉</h3>
+    <h3>💌 邀请姐妹</h3><p class="share-desc">这里没有男生 · 只有姐妹的夜晚。人越多越好聊。</p><div id="shareInviteBox" class="share-invite">正在生成你的专属邀请码…</div>
     <p class="share-desc">把这片只属于成年女性的匿名夜话，分享给想遇见的人。</p>
     <div class="share-btns">
       <button class="share-item" id="shareCopy">🔗 复制链接</button>
@@ -289,6 +310,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js"></script>
+<script src="/app.js?v=p15"></script>
 </body>
 </html>

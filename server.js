@@ -117,6 +117,10 @@ function inviteState(code) {
   if (it.maxUses > 0 && Number(it.uses || 0) >= it.maxUses) return { ok: false, error: '邀请码使用次数已用完' };
   return { ok: true, it };
 }
+// 分享邀请：专属码不免验证，只记录邀请关系；被邀者通过语音验证后才计奖励
+function shareInfo(v){ const c=Number(v&&v.invitedCount||0); return {code:v&&v.shareCode||null,count:c,priority:c>=1,controlUnlocked:c>=2}; }
+function ensureShareCode(anonId){ const v=getOrCreate(anonId); if(!v.shareCode){ let code; do{ code='ZM-S'+genInviteCode().slice(3); }while(Object.values(verifications).some(x=>x&&x.shareCode===code)||invites[code]); v.shareCode=code; saveState(); } return v; }
+function creditShareInvite(anonId){ try{ const v=verifications[anonId]; if(!v||v.inviteCredited||!v.invitedBy||v.invitedBy===anonId) return; if(v.trust_level!=='high') return; const inv=verifications[v.invitedBy]; if(!inv||inv.banned) return; v.inviteCredited=true; inv.invitedCount=Number(inv.invitedCount||0)+1; saveState(); }catch(_){} }
 // 防暴力猜码：同一匿名身份 1 小时内最多 10 次尝试
 const inviteTries = new Map();
 const INVITE_TRY_LIMIT = 10;
@@ -296,6 +300,7 @@ app.get('/api/verify/status', anonMiddleware, (req, res) => {
   });
 });
 
+app.get('/api/share', anonMiddleware, (req,res)=>{ const v=verifications[req.anonId]; if(!v||!v.voice||!v.hand||v.banned) return res.status(403).json({ok:false,error:'通过语音验证后才能邀请姐妹'}); const vv=ensureShareCode(req.anonId); res.json({ok:true,...shareInfo(vv)}); });
 // 查询当前匿名身份的好友列表
 app.get('/api/friends', anonMiddleware, (req, res) => {
   const v = verifications[req.anonId];
@@ -358,7 +363,7 @@ app.post('/api/verification/voice/submit', anonMiddleware, async (req, res) => {
     v.lastVoiceAt = Date.now();
     if (b.ok || b.status === 'passed') { v.lastFailReason = null; }
     else if (b.reason || b.status) { v.lastFailReason = b.reason || b.status; v.lastFailMessage = b.message || null; }
-    saveState();
+    saveState(); if (b.ok || b.status === 'passed') creditShareInvite(req.anonId);
   } catch (_) {}
   res.status(out.status).json(out.body);
 });
@@ -385,8 +390,19 @@ app.post('/api/verification/invite', anonMiddleware, (req, res) => {
     return res.status(429).json({ ok: false, error: '尝试过于频繁，请 1 小时后再试' });
   }
   rec.count++;
+  const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0,64) : '';
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok:false, error:'该设备已被限制使用，邀请码不能绕过' });
   const it = invites[code];
-  if (!it) return res.status(403).json({ ok: false, error: '邀请码不存在' });
+  if (!it) { // 分享专属码：不免验证、不绕封，只记邀请关系
+    const entry = Object.entries(verifications).find(([,x])=>x&&x.shareCode===code);
+    if (!entry) return res.status(403).json({ ok: false, error: '邀请码不存在' });
+    const [inviterId, inviter] = entry; const v0 = getOrCreate(req.anonId);
+    if (v0.banned) return res.status(403).json({ ok:false, error:'该身份已被暂停，邀请码不能绕过' });
+    if (inviterId === req.anonId) return res.status(400).json({ ok:false, error:'不能邀请自己' });
+    if (inviter.banned) return res.status(403).json({ ok:false, error:'邀请码无效' });
+    if (!v0.inviteCredited && !v0.invitedBy) { v0.invitedBy = inviterId; v0.invitedAt = now; saveState(); }
+    return res.json({ ok:true, share:true, needVoice:true, message:'已记下姐妹邀请，请完成语音验证，验证照常进行' });
+  }
   const v = getOrCreate(req.anonId);
   if (v.banned) return res.status(403).json({ ok: false, error: '该身份已被暂停匹配，无法使用邀请码' });
   if (!Array.isArray(it.usedBy)) it.usedBy = [];
@@ -671,7 +687,7 @@ function canMatch(a, b) {
   const r = ['random'];
   if (r.includes(a.topic) || r.includes(b.topic)) return true;
   // 人少时话题分池会互相等不到：等超过 20 秒自动放宽到任意话题
-  return Date.now() - Math.min(a.ts, b.ts) > 20000;
+  return Date.now() - Math.min(a.ts, b.ts) > ((a.priority||b.priority) ? 5000 : 20000);
 }
 // 定期重试匹配：等待放宽后能自动配上，不用用户重新点
 setInterval(() => {
@@ -686,14 +702,13 @@ function tryMatch(socket) {
   const me = waiting.get(socket.id);
   if (!me) return;
 
-  let best = null;
+  let best = null, bestScore = -1;
   for (const [sid, other] of waiting) {
     if (sid === socket.id) continue;
-    if (other.anonId === me.anonId) continue; // 不与自己匹配
+    if (other.anonId === me.anonId) continue;
     if (!canMatch(me, other)) continue;
-    // 优先同话题
-    if (other.topic === me.topic) { best = sid; break; }
-    if (!best) best = sid;
+    const score = (other.priority?4:0) + (other.topic===me.topic?2:0) + Math.min(1,(Date.now()-other.ts)/60000);
+    if (score > bestScore) { bestScore = score; best = sid; }
   }
   if (!best) return;
 
@@ -924,7 +939,7 @@ io.on('connection', (socket) => {
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
-    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
+    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);
   });
@@ -935,7 +950,7 @@ io.on('connection', (socket) => {
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
     const topic = payload && payload.topic ? payload.topic : 'random';
-    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now() });
+    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);
   });
@@ -1174,9 +1189,9 @@ io.on('connection', (socket) => {
     g.graceTimers.delete(myAnon);
     g.members.set(socket.id, { nickname, anonId: myAnon, offline: false });
     socketToGroup.set(socket.id, topic);
-    const members = [...g.members.values()].map((m) => m.nickname);
+    const members = [...g.members.entries()].map(([sid,m]) => ({ id: sid, nickname: m.nickname }));
     ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname, members, count: groupCount(topic) });
-    broadcastGroupSystem(topic, nickname + ' 加入了群聊');
+    broadcastGroupSystem(topic, nickname + ' 加入了群聊'); groupEmit(topic,'group_members',{topic,members:[...g.members.entries()].map(([sid,m])=>({id:sid,nickname:m.nickname}))});
     broadcastGroupCount(topic);
   });
 
@@ -1298,6 +1313,33 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true, duplicate: dup });
   });
 
+  socket.on('group_report', (data, ack) => {
+    const topic = socketToGroup.get(socket.id); const g = groups.get(topic);
+    const target = g && data && g.members.get(data.targetId);
+    if (!target || target.anonId === anonId) return ack && ack({ ok:false, message:'举报对象不在群里' });
+    const reason = ['suspect_male','harassment','ads','other'].includes(data.reason) ? data.reason : 'other';
+    const v = getOrCreate(target.anonId); if (!v.reportsFrom) v.reportsFrom=[];
+    const dup = v.reportsFrom.some(x=>x.by===anonId && Date.now()-x.at<30*60*1000);
+    if (!dup) { v.reports=(v.reports||0)+1; v.reportsFrom.push({by:anonId,at:Date.now(),reason:'group_'+reason});
+      if (v.reports>=REPORT_AUTOBAN && !v.banned){ v.banned=true; v.bannedReason='被举报 '+v.reports+' 次，系统暂停匹配'; v.bannedAt=Date.now(); } saveState(); }
+    ack && ack({ ok:true, duplicate:dup });
+  });
+  // 操控模式：只在聊天房间内转发状态；链接只发给对方，不落盘
+  socket.on('control_event', (data, ack) => {
+    const room = roomOf(socket.id); if (!room) return ack && ack({ok:false,message:'不在聊天中'});
+    const me = record(); const unlocked = Number(me&&me.invitedCount||0)>=2 || (me&&me.isTest);
+    const type = data && data.type;
+    if (type==='link' || type==='level') { if (!unlocked && type==='link') return ack && ack({ok:false,message:'邀2位姐妹通过语音验证后解锁操控'}); }
+    let payload = { type, from: socket.id };
+    if (type==='link') { const url=String(data.url||'').slice(0,500); if(!/^https:\/\//i.test(url)) return ack && ack({ok:false,message:'链接格式不对'}); payload.url=url; payload.maxLevel=Math.min(5,Math.max(1,Number(data.maxLevel)||5)); room.control={owner:socket.id,maxLevel:payload.maxLevel,level:0,active:true}; }
+    else if (type==='level') { const c=room.control; if(!c||!c.active) return ack && ack({ok:false,message:'对方还没授权'}); if(c.owner===socket.id) return ack && ack({ok:false,message:'等对方操控'}); const lv=Math.min(c.maxLevel,Math.max(0,Number(data.level)||0)); c.level=lv; payload.level=lv; }
+    else if (type==='stop') { if(room.control) room.control.level=0; payload.level=0; }
+    else if (type==='auth') { payload.authorized=!!data.authorized; payload.maxLevel=Math.min(5,Math.max(1,Number(data.maxLevel)||5)); if(!payload.authorized && room.control) room.control.active=false; }
+    else return ack && ack({ok:false});
+    const peerId = room.a===socket.id?room.b:room.a; const peer=io.sockets.sockets.get(peerId);
+    if (peer) peer.emit('control_event', payload);
+    ack && ack({ ok:true, level: payload.level });
+  });
   socket.on('leave_group', () => { leaveGroup(socket.id); });
 
   socket.on('end_chat', (data) => {
@@ -1319,7 +1361,7 @@ io.on('connection', (socket) => {
       if (!v.reportsFrom) v.reportsFrom = [];
       if ((v.reportsFrom || []).some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000)) { leaveRoom(socket.id, true); ack && ack({ ok: true, duplicate: true }); return; }
       v.reports = (v.reports || 0) + 1;
-      v.reportsFrom.push({ by: anonId, at: Date.now(), reason: data && data.reasonCode });
+      v.reportsFrom.push({ by: anonId, at: Date.now(), reason: ['suspect_male','harassment','ads','other','ineligible','ineligible_after_end'].includes(data&&data.reasonCode)?data.reasonCode:'other' });
       const tr = (room && room.transcript && room.transcript.length) ? room.transcript
         : ((lastTranscriptByAnon.get(anonId) || {}).lines || null);
       if (tr) { v.reportTranscripts = (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
@@ -1331,8 +1373,9 @@ io.on('connection', (socket) => {
       }
       saveState();
     }
+    const found = !!targetAnon;
     leaveRoom(socket.id, true);
-    ack && ack({ ok: true, duplicate: false });
+    ack && ack(found ? { ok: true, duplicate: false } : { ok: false, message: '没找到要举报的聊天对象' });
   });
 
   socket.on('resume_chat', (data, ack) => {
