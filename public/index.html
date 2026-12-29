@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="theme-color" content="#000000">
 <title>指茉 · 深夜遇见同频的她</title>
-<link rel="stylesheet" href="/style.css?v=p18">
+<link rel="stylesheet" href="/style.css?v=p19">
 </head>
 <body>
 
@@ -89,7 +89,8 @@
 
   <section id="setup">
     <h2 class="page-title serif">今晚，推开哪扇门</h2>
-    <p class="whisper">她在线 · 声音放轻一点，她听得见</p>
+    <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnline">她在线 · … 人</span></p>
+    <p class="whisper">声音放轻一点，她听得见</p>
     <fieldset class="topics">
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="normal" checked>
@@ -130,15 +131,17 @@
     <p class="foot">仅限成年女性 · 匿名</p>
   </section>
 
-  <section id="matching" class="card hidden">
-    <div class="radar"><span class="radar-core"></span><span class="radar-ring"></span></div>
+  <section id="matching" class="hidden">
+    <div class="breath" aria-hidden="true"><span class="breath-ring"></span><span class="breath-ring r2"></span><span class="breath-core serif">茉</span></div>
+    <h2 class="page-title serif">门后，她在靠近</h2>
+    <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnlineWait">她在线 · … 人</span></p>
     <div class="status"><strong id="statusText">正在寻找在线用户…</strong></div>
-    <p class="wait-time" id="waitTime">已等待 0 秒</p>
-    <p class="tiny" id="matchHint">请保持页面打开，匹配成功后会自动进入匿名夜话。等太久可以先去群聊热闹一下。</p>
-    <div class="actions">
-      <button class="secondary group-entry" id="waitVoiceBtn">🎙 先去语音房听听 <small>不用干等，进房先旁听</small></button>
-      <button class="secondary group-entry" id="waitGroupBtn">👥 先去深夜群聊大厅 <small>不用干等，一群人一起聊</small></button>
-      <button class="secondary" id="cancel">取消寻找</button>
+    <p class="wait-meta"><span id="waitTime">已等待 0 秒</span><span class="wait-sep">·</span><span id="waitCount">等待匹配中 · … 人</span></p>
+    <p class="wait-hint" id="matchHint">请保持页面打开，匹配成功后会自动进入匿名夜话。等太久可以先去群聊热闹一下。</p>
+    <div class="wait-actions">
+      <button class="wait-btn" id="waitGroupBtn"><b>👥 先去深夜群聊大厅</b><small>不用干等，一群人一起聊</small></button>
+      <button class="wait-btn" id="waitVoiceBtn"><b>🎙 先去语音房听听</b><small>不用干等，进房先旁听</small></button>
+      <button class="wait-cancel" id="cancel">取消寻找</button>
     </div>
   </section>
 
@@ -305,6 +308,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=p18"></script>
+<script src="/app.js?v=p19"></script>
 </body>
 </html>

@@ -1142,8 +1142,10 @@ function getSocket() {
     if (reason === 'io server disconnect' && (queued || matched)) finish('连接已断开，请重新匹配。');
   });
   socket.on('online_count', (data) => {
-    const el = $('onlineCount');
-    if (el && data && typeof data.online === 'number') el.textContent = data.online;
+    if (!data || typeof data.online !== 'number') return;
+    const el = $('onlineCount'); if (el) el.textContent = data.online;
+    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人';
+    const sw = $('sheOnlineWait'); if (sw) sw.textContent = '她在线 · ' + data.online + ' 人';
   });
   socket.on('mode_counts', (d) => {
     if (!d) return;
@@ -1158,7 +1160,8 @@ function getSocket() {
     set('mcFriend', d.friendChat || 0);
     const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
     const tp=d.topics||{}; put('cntTopicNormal',tp.normal||0); put('cntTopicRandom',tp.random||0); put('cntTopicAdult',tp.adult||0); put('cntTopicZiwei',tp.ziwei||0);
-    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; }
+    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
+    const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
     put('cntGroup',g.random||0); put('cntVoiceGroup',g.voice||0); put('cntPicGroup',g.pic||0);
     const vr=d.voiceRoom||{}; put('cntVrNight',vr.night||0); const saoEl=$('cntVrSao'); if(saoEl) saoEl.textContent=(vr.sao?('她在线 · '+vr.sao):'等你开口 · 0'); put('cntVrZiwei',vr.ziwei||0);
   });
