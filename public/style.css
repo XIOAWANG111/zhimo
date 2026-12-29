@@ -371,3 +371,49 @@ body.chatting .bottom-nav{display:none}
 .friend-card{background:linear-gradient(165deg,rgba(250,245,233,.96),rgba(238,229,210,.92));color:#22362a;border-radius:24px;padding:18px;margin-bottom:14px;box-shadow:0 14px 32px rgba(0,0,0,.32)}
 .friend-card .fname{font-size:18px;font-weight:700}.friend-card button{width:100%;margin-top:12px;padding:13px;border-radius:99px}
 @media (prefers-reduced-motion:reduce){.petal-fall,.candle{animation:none}}
+
+/* ===== 预览17：纯黑高对比 + 顶部指茉标志（验证页同步） ===== */
+:root{--bg:#000;--bg2:#000;--glass:rgba(255,255,255,.08);--glass-strong:rgba(255,255,255,.12);--line:rgba(255,255,255,.32);--ink:#fff8ec;--muted:#fff3df;--dim:#f0e2cb}
+html,body{background:#000!important}
+body{background:#000!important;color:#fff8ec!important}
+.aurora{display:none!important}
+.candle{opacity:.5;width:260px;height:260px;background:radial-gradient(circle,rgba(255,190,120,.18),rgba(255,160,90,.05) 45%,transparent 70%)!important}
+.brand .mark.logo-mark,.logo-mark{background:none!important;box-shadow:none!important;width:44px;height:44px;display:block}
+.logo-mark svg{width:100%;height:100%;display:block}
+.hero-logo{width:52px;height:52px;margin:0 auto 10px;position:relative}
+.hero-logo .logo-mark{width:52px;height:52px}
+.hero-logo::after{content:"";position:absolute;right:-2px;bottom:2px;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle,#fff8e6,#f3d98b 55%,transparent 72%);box-shadow:0 0 12px 5px rgba(255,183,120,.8)}
+.brand-h1{margin:0!important;font-size:32px!important;letter-spacing:.45em;text-indent:.45em;font-weight:600;color:#fff8ec}
+.hero-sub{margin:10px 0 12px!important;color:#ffe9c9!important;font-size:12.5px;letter-spacing:.32em;text-indent:.32em}
+.hero p{color:#fff3df!important}
+.brand-text{color:#fff8ec}.brand-text small{color:#ffe9c9!important;letter-spacing:.32em}
+.pill,.share-btn{background:#000!important;color:#fff8ec!important;border:1px solid rgba(255,255,255,.4)!important}
+.online-pill,.online-pill b{color:#8ee6b0!important}
+.card{background:#0a0a0a!important;border:1px solid rgba(255,255,255,.28)!important;color:#fff8ec;box-shadow:0 14px 36px rgba(0,0,0,.8)}
+.hint,.tiny,.browser-note,.privacy,.rules li{color:#fff3df!important}
+.hint b{color:#fff!important}
+.step h2,.setup-title,.safe-title,.mode-counts-title{color:#fff8ec!important}
+.voice-script{background:#161616!important;border:1px solid rgba(255,255,255,.4)!important;color:#fff!important}
+.netnotice{background:#161006!important;color:#ffe9c9!important;border:1px solid rgba(255,233,201,.5)!important}
+.step-pill{color:#f0e2cb!important}.step-pill.active{color:#fff!important}
+.secondary{background:#1c1c1c!important;color:#fff8ec!important;border:1px solid rgba(255,255,255,.4)!important}
+.topic-card{background:#fff6e6!important;color:#1a1208!important;border:2px solid rgba(255,255,255,.9)!important;box-shadow:0 10px 30px rgba(0,0,0,.75)}
+.topic-card b{color:#1a1208!important}.topic-card small{color:#332416!important;font-weight:600}
+.topics .topic-card:nth-of-type(1){background:linear-gradient(150deg,#fff8e8,#ffe9c4)!important}
+.topics .topic-card:nth-of-type(2){background:linear-gradient(150deg,#ffe3d6,#ffbfa8)!important}
+.topics .topic-card:nth-of-type(3){background:linear-gradient(150deg,#ffd6e4,#ff9fbe)!important}
+.topic-card:has(input[value="ziwei"]){background:linear-gradient(150deg,#6d3fc2,#341763)!important;color:#fff!important;border-color:#d8c2ff!important}
+.topic-card:has(input[value="ziwei"]) b{color:#fff!important}.topic-card:has(input[value="ziwei"]) small{color:#fff!important}
+.topic-card:has(input:checked){outline:3px solid #ffb37a;outline-offset:2px}
+.topic-count{margin-left:auto;flex:none;font-size:12px;font-weight:900;color:#9c0033;background:rgba(255,255,255,.75);padding:4px 10px;border-radius:99px;white-space:nowrap}
+.topic-count::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#e5486f;box-shadow:0 0 7px 2px rgba(229,72,111,.6);margin-right:6px;vertical-align:2px}
+.topic-card:has(input[value="ziwei"]) .topic-count{color:#fff;background:rgba(0,0,0,.38)}
+.mode-counts{background:#0a0a0a!important;border:1px solid rgba(255,255,255,.35)!important}
+.mode-chip{background:#1c1c1c!important;color:#fff8ec!important;border:1px solid rgba(255,255,255,.4)!important}
+.mode-chip b{color:#ff9fbe!important}
+.scene-card .cnt{background:rgba(0,0,0,.45)!important;color:#fff!important;font-weight:800}
+.bottom-nav{background:rgba(0,0,0,.96)!important;border:1px solid rgba(255,255,255,.32)}
+.bottom-nav button{color:#f0e2cb!important}.bottom-nav button.on{color:#fff!important;background:rgba(255,255,255,.20)!important}
+.footlinks,.footlinks button{color:#f0e2cb!important}
+.whisper,.page-title{color:#fff3df!important}
+input.control,textarea{background:#161616!important;color:#fff!important;border:1px solid rgba(255,255,255,.4)!important}

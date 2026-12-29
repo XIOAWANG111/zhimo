@@ -658,7 +658,10 @@ function modeCounts() {
     voiceRoom[k] = m.size; voiceTotal += m.size;
     voiceMic += [...m.values()].filter((x) => x.onMic).length;
   }
-  return { online: io.sockets.sockets.size, matching: waiting.size, chat, friendChat,
+  const topics = { normal: 0, random: 0, adult: 0, ziwei: 0 };
+  for (const w of waiting.values()) if (w.topic in topics) topics[w.topic] += 1;
+  for (const rid of new Set(socketToRoom.values())) { const r = rooms.get(rid); if (r && !r.friendRoom && r.topic in topics) topics[r.topic] += 2; }
+  return { online: io.sockets.sockets.size, matching: waiting.size, chat, friendChat, topics,
     group, groupTotal, voiceRoom, voiceTotal, voiceMic };
 }
 function broadcastModeCounts() {

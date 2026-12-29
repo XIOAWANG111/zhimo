@@ -1154,7 +1154,9 @@ function getSocket() {
     set('mcPicGroup', g.pic || 0);
     set('mcVoiceRoom', d.voiceTotal || 0);
     set('mcFriend', d.friendChat || 0);
-    const put=(id,n)=>{const e=$(id); if(e)e.textContent=n+' 人';};
+    const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
+    const tp=d.topics||{}; put('cntTopicNormal',tp.normal||0); put('cntTopicRandom',tp.random||0); put('cntTopicAdult',tp.adult||0); put('cntTopicZiwei',tp.ziwei||0);
+    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; }
     put('cntGroup',(g.normal||0)+(g.random||0)+(g.adult||0)); put('cntVoiceGroup',g.voice||0); put('cntPicGroup',g.pic||0);
     const vr=d.voiceRoom||{}; put('cntVrNight',vr.night||0); put('cntVrSao',vr.sao||0); put('cntVrZiwei',vr.ziwei||0);
   });

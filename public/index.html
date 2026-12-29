@@ -3,17 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<meta name="theme-color" content="#0e1419">
+<meta name="theme-color" content="#000000">
 <title>指茉 · 深夜遇见同频的她</title>
-<link rel="stylesheet" href="/style.css?v=p15">
+<link rel="stylesheet" href="/style.css?v=p17">
 </head>
 <body>
-<div class="aurora"></div>
 
 <!-- ============ 验证门 ============ -->
 <main class="wrap" id="gate">
   <header class="top">
-    <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
+    <div class="brand"><span class="mark logo-mark"><svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#faf5e9"><ellipse cx="50" cy="27" rx="12" ry="23"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(72 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(144 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(216 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(288 50 50)"/></g><circle cx="50" cy="50" r="7" fill="#e9c96e"/></svg></span><span class="brand-text">指茉<small>门 后 有 人</small></span></div>
     <div class="top-right">
       <span class="pill">18+ 女性专属</span>
       <button class="share-btn" title="分享本站" aria-label="分享本站" aria-label="分享邀请">💌</button>
@@ -27,9 +26,10 @@
   </nav>
 
   <section class="hero">
-    <div class="hero-glow">茉</div>
-    <h1>夜色很轻<br>只说给同频的她</h1>
-    <p>一句语音验证，守住只属于成年女性的安静角落。</p>
+    <div class="hero-logo"><span class="logo-mark"><svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#faf5e9"><ellipse cx="50" cy="27" rx="12" ry="23"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(72 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(144 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(216 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(288 50 50)"/></g><circle cx="50" cy="50" r="7" fill="#e9c96e"/></svg></span></div>
+    <h1 class="brand-h1">指茉</h1>
+    <p class="hero-sub">门 后 有 人</p>
+    <p>夜色很轻，只说给同频的她 · 一句语音验证，守住只属于成年女性的安静角落。</p>
   </section>
 
   <div class="netnotice">🌐 本站托管于境外，需国际网络环境访问；验证语音发送至境外第三方实时转写，录音保存3天供人工复核、到期自动删除。</div>
@@ -85,17 +85,18 @@
 <!-- ============ 主界面（验证通过后显示） ============ -->
 <main class="wrap hidden" id="main">
   <header class="top">
-    <div class="brand"><span class="mark">茉</span><span class="brand-text">指茉<small>ZHIMO · 匿名夜话</small></span></div>
+    <div class="brand"><span class="mark logo-mark"><svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#faf5e9"><ellipse cx="50" cy="27" rx="12" ry="23"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(72 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(144 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(216 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(288 50 50)"/></g><circle cx="50" cy="50" r="7" fill="#e9c96e"/></svg></span><span class="brand-text">指茉<small>门 后 有 人</small></span></div>
     <div class="top-right">
-      <span class="pill online-pill">🌙 在线 <b id="onlineCount">…</b> 人</span>
+      <span class="pill online-pill">🌙 她在线 <b id="onlineCount">…</b> 人</span>
       <button class="share-btn" title="分享本站" aria-label="分享本站" aria-label="分享邀请">💌</button>
     </div>
   </header>
 
   <section class="hero compact">
-    <div class="hero-glow">茉</div>
-    <h1>门后有人</h1>
-    <p>今晚，推开哪扇门 · 她在线，声音放轻一点，她听得见</p>
+    <div class="hero-logo"><span class="logo-mark"><svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#faf5e9"><ellipse cx="50" cy="27" rx="12" ry="23"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(72 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(144 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(216 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(288 50 50)"/></g><circle cx="50" cy="50" r="7" fill="#e9c96e"/></svg></span></div>
+    <h1 class="brand-h1">指茉</h1>
+    <p class="hero-sub">门 后 有 人</p>
+    <p>今晚，推开哪扇门 · <span id="sheOnline">她在线</span>，声音放轻一点，她听得见</p>
   </section>
 
   <section id="setup">
@@ -106,21 +107,25 @@
           <input type="radio" autocomplete="off" name="topic" value="normal">
           <span class="topic-ico">☕</span>
           <span class="topic-body"><b>浅浅闲聊</b><small>先聊聊，感觉对了再深入</small></span>
+          <span class="topic-count" id="cntTopicNormal">她在线 · …</span>
         </label>
         <label class="topic-card">
           <input type="radio" autocomplete="off" name="topic" value="random" checked>
           <span class="topic-ico">🌙</span>
           <span class="topic-body"><b>暧昧拉扯</b><small>说点脸红的，看谁先招架不住</small></span>
+          <span class="topic-count" id="cntTopicRandom">她在线 · …</span>
         </label>
         <label class="topic-card">
           <input type="radio" autocomplete="off" name="topic" value="adult">
           <span class="topic-ico">🔥</span>
           <span class="topic-body"><b>直接聊骚</b><small>不绕弯子，今晚就想放纵一下</small></span>
+          <span class="topic-count" id="cntTopicAdult">她在线 · …</span>
         </label>
         <label class="topic-card">
           <input type="radio" autocomplete="off" name="topic" value="ziwei">
           <span class="topic-ico">💦</span>
           <span class="topic-body"><b>紫薇着急版</b><small>已经忍不住了，边聊边弄，互相陪着到</small></span>
+          <span class="topic-count" id="cntTopicZiwei">她在线 · …</span>
         </label>
       </fieldset>
       <div class="rules">
@@ -310,6 +315,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=p15"></script>
+<script src="/app.js?v=p17"></script>
 </body>
 </html>
