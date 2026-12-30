@@ -16,7 +16,7 @@ async function cmd(...args) {
     body: JSON.stringify([args]),
     signal: AbortSignal.timeout(8000),
   });
-  if (!r.ok) throw new Error('upstash http ' + r.status);
+  if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error('upstash http ' + r.status + ' ' + t.slice(0, 160)); }
   const j = await r.json();
   // /pipeline 返回数组：[{result:...} 或 {error:...}]
   const first = (Array.isArray(j) ? j[0] : j);
@@ -64,12 +64,13 @@ function saveEx(key, obj, ttlSec) {
 }
 
 // 严格写：失败抛错（调用方据此报错/回滚），不像 save 那样只记日志假装成功
+async function cmdRetry(...args) {
+  try { return await cmd(...args); }
+  catch (e) { await new Promise(r => setTimeout(r, 600)); return cmd(...args); }
+}
 function saveStrict(key, obj) {
   if (!ENABLED) return Promise.reject(new Error('persist disabled'));
-  const payload = JSON.stringify(obj);
-  const p = chain.then(() => cmd('SET', key, payload));
-  chain = p.catch(() => {});
-  return p;
+  return cmdRetry('SET', key, JSON.stringify(obj));
 }
 
 // 每条记录一个 hash field：新旧实例交替时只写自己改的那条，
@@ -79,9 +80,7 @@ function hsetMany(key, fields) {
   const args = ['HSET', key];
   for (const [f, v] of Object.entries(fields)) args.push(f, JSON.stringify(v));
   if (args.length === 2) return Promise.resolve(0);
-  const p = chain.then(() => cmd(...args));
-  chain = p.catch(() => {});
-  return p;
+  return cmdRetry(...args);
 }
 
 async function hgetall(key) {

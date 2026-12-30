@@ -108,7 +108,12 @@ async function saveInvites(changed) {
   const codes = Array.isArray(changed) && changed.length ? changed : Object.keys(invites);
   const fields = {};
   for (const c of codes) if (invites[c]) fields[c] = invites[c];
-  await persist.hsetMany(INVITES_HASH, fields); // 写失败抛错
+  try { await persist.hsetMany(INVITES_HASH, fields); } // 写失败抛错
+  catch (e) {
+    // hash 写不进时退回旧整表 SET（读取时两边都会合并），别让生成直接失败
+    console.error('[persist] invites hash write failed, fallback to whole-table:', e.message);
+    await persist.saveStrict('zhimo:invites', invites);
+  }
 }
 loadInvites();
 
@@ -510,7 +515,7 @@ app.post('/api/admin/invites', adminAuth, async (req, res) => {
   try { await saveInvites(codes); } catch (e) {
     for (const c of codes) delete invites[c];
     console.error('[persist] invite create save failed:', e.message);
-    return res.status(500).json({ ok: false, error: '邀请码保存到云端失败，未生成，请重试' });
+    return res.status(500).json({ ok: false, error: '邀请码保存到云端失败，未生成，请重试（' + String(e.message || e).slice(0, 160) + '）' });
   }
   res.json({ ok: true, codes, maxUses, cloud: persist.enabled(), expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
 });
