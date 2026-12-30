@@ -159,11 +159,7 @@ async function getUserMediaCompat() {
   throw lastErr || new Error('mic');
 }
 
-function voiceModeTipText(mode) {
-  return mode === 'strict'
-    ? '严格模式：桌面 Chrome/Edge + HTTPS，两轮挑战（读承诺句 → 慢一点读随机码）。'
-    : '降级模式：当前设备/浏览器仅支持录音+人工复核（不给高可信）。建议用电脑桌面 Chrome/Edge + HTTPS 完成严格验证。';
-}
+function voiceModeTipText(mode) { return ''; }
 
 function applyVoiceRoundUI() {
   const s = voiceSession;
@@ -178,14 +174,12 @@ function applyVoiceRoundUI() {
     $('voiceCode').textContent = s.challengeCode || '----';
     $('challengeHint').classList.remove('hidden');
     $('voiceStart').textContent = '开始读验证码';
-    $('voiceStatus').textContent = '点击「开始读验证码」，逐位清晰读出下方每个数字，每个数字之间停顿一下（别连读），读完停顿一下自动判定。';
+    $('voiceStatus').textContent = '';
   } else {
     $('voiceScript').textContent = s.sentence || '正在获取验证句…';
     $('challengeHint').classList.add('hidden'); // 第一轮只读句子，不显示验证码
     $('voiceStart').textContent = '开始朗读';
-    $('voiceStatus').textContent = s.mode === 'strict'
-      ? '第一轮：点击「开始朗读」，放慢语速、逐字清晰读出上方句子（别快读）；通过后立即进入验证码关。'
-      : '点击「开始朗读」，放慢语速、逐字清晰读出上方句子（别快读）；降级模式结果仅转人工复核。';
+    $('voiceStatus').textContent = '';
   }
 }
 function voiceModeTipEl() {

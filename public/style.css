@@ -691,3 +691,20 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 .bottom-nav button,.tabbar button{font-size:12px}
 .bottom-nav button.active,.tabbar button.active{color:#e9c96e;position:relative}
 .bottom-nav button.active::after,.tabbar button.active::after{content:"";position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2px;border-radius:50%;background:#e9c96e}
+
+/* master5 simplified gate */
+#gate{max-width:520px;margin:0 auto;padding:28px 20px 40px}
+#gate .hero{padding:8px 0 0}
+#gate .hero-logo{width:76px;height:76px;border-radius:26px}
+#gate .hero-logo .logo-mark{width:48px;height:48px}
+#gate .brand-h1{font-size:36px;margin-top:12px}
+#gate .hero-sub{margin-top:4px;font-size:13px}
+#gate .declare{margin-top:18px;padding:14px 18px;border-radius:20px}
+#gate .declare b{font-size:20px}
+#gate #stepVoice{margin-top:22px;padding:24px 20px 20px;border-radius:28px}
+#gate .verify-title{margin:0;font-size:30px;text-align:center}
+#gate .verify-sub{text-align:center;margin:8px 0 0}
+#gate .voice-script{margin-top:18px;padding:24px 18px}
+#gate .voice-actions{margin-top:16px}
+#gate .voice-status:empty,#gate .voice-result:empty{display:none}
+#gate .invite-entry{margin-top:16px;text-align:center}
