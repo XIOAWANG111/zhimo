@@ -100,4 +100,21 @@ async function hgetall(key) {
   return out;
 }
 
-module.exports = { enabled, load, loadStrict, save, saveEx, saveStrict, hsetMany, hgetall };
+// 按 pattern 扫描删除（只用于 zhimo:photo:* / zhimo:audio:* 等媒体键，绝不碰封禁/邀请码键）
+async function scanDelete(pattern) {
+  if (!ENABLED) return 0;
+  let cursor = '0', deleted = 0;
+  do {
+    const r = await cmdRetry('SCAN', cursor, 'MATCH', pattern, 'COUNT', '200');
+    cursor = String((r && r[0]) || '0');
+    const keys = (r && r[1]) || [];
+    if (keys.length) deleted += Number(await cmdRetry('DEL', ...keys)) || 0;
+  } while (cursor !== '0');
+  return deleted;
+}
+function delKey(key) {
+  if (!ENABLED) return Promise.resolve(0);
+  return cmdRetry('DEL', key);
+}
+
+module.exports = { enabled, load, loadStrict, save, saveEx, saveStrict, hsetMany, hgetall, scanDelete, delKey };

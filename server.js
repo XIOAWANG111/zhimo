@@ -46,9 +46,13 @@ function loadState() {
   try { verifications = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) || {}; } catch {}
 }
 let merging=false;
+let cloudSaveTimer=null, cloudSavePending=false;
 async function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
-  if (persist.enabled() && !merging) {
+  if (!persist.enabled()) return;
+  if (cloudSaveTimer) { cloudSavePending=true; return; }
+  cloudSaveTimer=setTimeout(()=>{ cloudSaveTimer=null; if (cloudSavePending){ cloudSavePending=false; saveState(); } }, 10000);
+  if (!merging) {
     merging=true;
     try {
       const cv = await persist.load('zhimo:verifications');
@@ -132,7 +136,41 @@ async function syncFromCloud() {
   else if (rv.ok) persist.save('zhimo:verifications', verifications);
   // 邀请码：合并旧整表 + 每码记录，再全量补写到 hash 完成迁移；读失败不写任何东西
   try { await saveInvites(); } catch (e) { console.error('[persist] sync invites failed, kept local only:', e.message); }
+  try { await cleanupOldData(false); } catch (e) { console.error('[cleanup] failed:', e.message); lastCleanup = { ok:false, error: String(e.message||e).slice(0,160) }; }
   console.log('[persist] Upstash enabled, verifications=' + Object.keys(verifications).length + ', invites=' + Object.keys(invites).length);
+}
+
+
+// ==================== 一次性清理旧数据腾 Upstash 额度（master10） ====================
+// 站长要求：之前的照片/录音/旧验证记录全删，只保留封禁（举报与邀请码一并保留）。
+let lastCleanup = null;
+async function cleanupOldData(force) {
+  if (!persist.enabled()) return { ok:false, error:'persist disabled' };
+  if (!force) {
+    const marker = await persist.loadStrict('zhimo:purge:master10').catch(()=>null);
+    if (marker) { lastCleanup = { skipped:true, at: marker.at || null }; return lastCleanup; }
+  }
+  const before = Object.keys(verifications).length;
+  const bannedBefore = Object.values(verifications).filter(v=>v&&v.banned).length;
+  const photosDeleted = await persist.scanDelete('zhimo:photo:*');
+  const audiosDeleted = await persist.scanDelete('zhimo:audio:*');
+  await persist.delKey('zhimo:sessions').catch(()=>{});
+  let kept = 0;
+  for (const [id, v] of Object.entries(verifications)) {
+    if (v && (v.banned || (v.reports||0) > 0)) {
+      v.photos = []; v.voiceAudio = null; v.challengeAudio = null; v.video = null;
+      v.reportTranscripts = (v.reportTranscripts||[]).filter(x=>Date.now()-x.at < 7*24*3600*1000);
+      kept++;
+    } else delete verifications[id];
+  }
+  // 直写修剪后的整表（不走 saveState 的照片合并，防已删照片引用被云端旧数据合并回来）
+  await persist.saveStrict('zhimo:verifications', verifications);
+  try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
+  lastCleanup = { ok:true, at: Date.now(), verificationsBefore: before, kept, bannedKept: bannedBefore,
+    invitesKept: Object.keys(invites).length, photosDeleted, audiosDeleted };
+  await persist.saveStrict('zhimo:purge:master10', { at: lastCleanup.at }).catch(()=>{});
+  console.log('[cleanup] ' + JSON.stringify(lastCleanup));
+  return lastCleanup;
 }
 
 // 去掉易混淆字符 I/O/0/1，方便口头传达与手抄
@@ -522,7 +560,11 @@ app.post('/api/admin/invites', adminAuth, async (req, res) => {
 
 app.get('/api/admin/persist', adminAuth, (req, res) => {
   res.json({ ok: true, cloud: persist.enabled(), backend: persist.enabled() ? 'upstash-redis' : 'local-file',
-    verifications: Object.keys(verifications).length, invites: Object.keys(invites).length });
+    verifications: Object.keys(verifications).length, invites: Object.keys(invites).length, lastCleanup });
+});
+app.post('/api/admin/cleanup-old', adminAuth, async (req, res) => {
+  try { res.json(await cleanupOldData(true)); }
+  catch (e) { res.status(500).json({ ok:false, error: String(e.message||e).slice(0,200) }); }
 });
 
 app.get('/api/admin/invites', adminAuth, async (req, res) => {
