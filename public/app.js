@@ -931,8 +931,52 @@ async function initInviteEntry() {
   } catch {}
 }
 
+// 管理员免认证：后台密码直接进，不走邀请码
+let adminBusy = false;
+function applyAdminPassed() {
+  voicePassed = true;
+  $('voiceStart').hidden = true;
+  $('voiceRetry').hidden = true;
+  $('doneText').textContent = '管理员已免认证进入。';
+  showStep('stepDone');
+}
+if ($('adminToggle')) $('adminToggle').onclick = () => {
+  const box = $('adminBox');
+  box.classList.toggle('hidden');
+  if (!box.classList.contains('hidden')) $('adminPassword').focus();
+};
+async function submitAdmin() {
+  if (adminBusy) return;
+  const password = $('adminPassword').value;
+  const msg = $('adminMsg');
+  msg.className = 'tiny';
+  if (!password) { msg.textContent = '请输入管理员密码。'; msg.classList.add('bad'); return; }
+  adminBusy = true; $('adminSubmit').disabled = true; msg.textContent = '正在核验…';
+  try {
+    const res = await fetch('/api/verification/admin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const d = await res.json().catch(() => null);
+    if (!res.ok || !d || !d.ok) { msg.textContent = (d && d.error) || '核验失败，请重试。'; msg.classList.add('bad'); return; }
+    $('adminPassword').value = '';
+    msg.textContent = '管理员核验通过。'; msg.classList.add('ok');
+    applyAdminPassed();
+  } catch { msg.textContent = '网络错误，请重试。'; msg.classList.add('bad'); }
+  finally { adminBusy = false; $('adminSubmit').disabled = false; }
+}
+if ($('adminSubmit')) $('adminSubmit').onclick = submitAdmin;
+if ($('adminPassword')) $('adminPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitAdmin(); } });
+async function initAdminEntry() {
+  try {
+    const st = await (await fetch('/api/verification/status')).json();
+    if (st && st.voiceVerified && st.method === 'admin') applyAdminPassed();
+  } catch {}
+}
+
 initTestEntry();
 initInviteEntry();
+initAdminEntry();
 loadFriends();
 initVoiceSessionV2();
 

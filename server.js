@@ -449,7 +449,10 @@ app.post('/api/verification/voice/refresh', anonMiddleware, (req, res) => {
   res.status(out.status).json(out.body);
 });
 app.get('/api/verification/status', anonMiddleware, (req, res) => {
-  res.json(voiceVerify.status(req.anonId));
+  const st = voiceVerify.status(req.anonId) || {};
+  const v = verifications[req.anonId];
+  if (v && v.isAdmin && v.voice && v.hand && !v.banned) { st.voiceVerified = true; st.method = 'admin'; }
+  res.json(st);
 });
 
 // 凭邀请码免语音验证：站长发放的码视为已授权，直接放行（信任级别 invite，低于语音严格验证 high）
@@ -507,6 +510,27 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
   v.voiceAttempts = 0;
   saveState();
   res.json({ ok: true, trustLevel: 'invite', method: 'invite_code' });
+});
+
+// 管理员免认证：输后台密码直接进站，不走邀请码、不写云端邀请码（Upstash 额度满也不受影响）
+const adminEntryTries = new Map();
+app.post('/api/verification/admin', anonMiddleware, (req, res) => {
+  const now = Date.now();
+  let rec = adminEntryTries.get(req.anonId);
+  if (!rec || now > rec.resetAt) { rec = { count: 0, resetAt: now + 3600000 }; adminEntryTries.set(req.anonId, rec); }
+  if (rec.count >= 10) return res.status(429).json({ ok: false, error: '尝试过于频繁，请 1 小时后再试' });
+  const pw = String((req.body && req.body.password) || '');
+  const a = Buffer.from(pw), b = Buffer.from(String(ADMIN_PASSWORD || ''));
+  const okPw = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+  if (!okPw) { rec.count++; return res.status(401).json({ ok: false, error: '管理员密码错误' }); }
+  const v = getOrCreate(req.anonId);
+  v.voice = true; v.hand = true; v.decision = 'approved';
+  v.trust_level = 'admin'; v.voiceMethod = 'admin'; v.voice_verified_method = 'admin';
+  v.isAdmin = true; v.banned = false; v.bannedReason = null;
+  v.voiceAt = v.handAt = v.voice_verified_at = now;
+  v.voiceReviewPending = false; v.voiceReviewReason = null; v.voiceAttempts = 0;
+  saveState(); // 只存本地/节流云写，云额度满也不阻塞进入
+  res.json({ ok: true, trustLevel: 'admin', method: 'admin' });
 });
 
 // ==================== 后台审核 ====================
@@ -1428,7 +1452,7 @@ io.on('connection', (socket) => {
   // 操控模式：只在聊天房间内转发状态；链接只发给对方，不落盘
   socket.on('control_event', (data, ack) => {
     const room = roomOf(socket.id); if (!room) return ack && ack({ok:false,message:'不在聊天中'});
-    const me = record(); const unlocked = Number(me&&me.invitedCount||0)>=2 || (me&&me.isTest);
+    const me = record(); const unlocked = Number(me&&me.invitedCount||0)>=2 || (me&&me.isTest) || (me&&me.isAdmin);
     const type = data && data.type;
     if (type==='link' || type==='level') { if (!unlocked && type==='link') return ack && ack({ok:false,message:'邀2位姐妹通过语音验证后解锁操控'}); }
     let payload = { type, from: socket.id };

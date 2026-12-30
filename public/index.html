@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master10">
+<link rel="stylesheet" href="/style.css?v=master11">
 </head>
 <body>
 
@@ -45,6 +45,14 @@
           <button class="secondary" id="inviteSubmit" type="button">免验证进入</button>
         </div>
         <p class="tiny" id="inviteMsg" role="status"></p>
+      </div>
+      <button class="test-toggle" id="adminToggle" type="button">管理员入口 · 免认证</button>
+      <div class="test-box hidden" id="adminBox">
+        <div class="test-row">
+          <input class="control" id="adminPassword" type="password" placeholder="管理员密码" autocomplete="current-password">
+          <button class="secondary" id="adminSubmit" type="button">直接进入</button>
+        </div>
+        <p class="tiny" id="adminMsg" role="status"></p>
       </div>
     </div>
   </section>
@@ -302,6 +310,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master10"></script>
+<script src="/app.js?v=master11"></script>
 </body>
 </html>
