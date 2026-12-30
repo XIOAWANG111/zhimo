@@ -626,3 +626,56 @@ body:has(#gate:not(.hidden)){background:radial-gradient(90% 55% at 50% -5%,rgba(
 #chat .quick-actions:has(#addFriend:not(.hidden)),#chat .quick-actions:has(#leaveGroup:not(.hidden)){display:grid}
 body.chatting #chat{padding:12px 12px 10px}
 body.chatting #messages{flex:1;min-height:0}
+
+/* master1 三处大师级：匹配 / 聊天 / 语音房 落花烛光 + 苹果风小胶囊 */
+html,body{background:#0d2b21!important}
+body{background:radial-gradient(90% 55% at 50% -5%,rgba(255,190,110,.40),transparent 60%),radial-gradient(70% 50% at 88% 28%,rgba(214,51,108,.34),transparent 65%),radial-gradient(80% 60% at 8% 88%,rgba(46,160,120,.30),transparent 60%),linear-gradient(165deg,#0d3b2e 0%,#123f31 38%,#2a1a2e 78%,#3d1626 100%)!important;color:#fff7e8!important;min-height:100dvh}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.6;background-image:radial-gradient(8px 5px at 10% 14%,rgba(255,214,224,.85) 50%,transparent 51%),radial-gradient(6px 4px at 84% 10%,rgba(255,183,120,.75) 50%,transparent 51%),radial-gradient(9px 5px at 68% 34%,rgba(255,214,224,.55) 50%,transparent 51%),radial-gradient(6px 4px at 22% 58%,rgba(255,214,224,.5) 50%,transparent 51%),radial-gradient(8px 5px at 92% 72%,rgba(255,183,120,.5) 50%,transparent 51%),radial-gradient(6px 4px at 44% 90%,rgba(255,214,224,.45) 50%,transparent 51%),radial-gradient(7px 4px at 58% 66%,rgba(255,233,201,.4) 50%,transparent 51%)}
+.wrap{position:relative;z-index:1}
+#main .hero.compact{padding:6px 8px 2px}
+#main .hero.compact .hero-logo{width:64px;height:64px;margin:0 auto 2px;border-radius:22px;background:linear-gradient(145deg,rgba(255,240,214,.95),rgba(255,214,190,.85));display:grid;place-items:center;box-shadow:0 14px 36px rgba(0,0,0,.32),0 0 48px rgba(255,180,90,.4)}
+#main .hero.compact .logo-mark{width:42px;height:42px}
+#main .brand-h1{font-size:34px;letter-spacing:.18em;text-indent:.18em;color:#fff7e8!important;margin:10px 0 0}
+#main .hero-sub{letter-spacing:.5em;text-indent:.5em;color:#ffd9a0!important;font-size:13px;margin:4px 0 0}
+/* 匹配 */
+#setup .page-title,#pageGroup .page-title,#pageVoice .page-title,#pageFriend .page-title{font-size:28px;line-height:1.35;color:#fff7e8;text-align:center;margin:22px 0 6px;letter-spacing:.04em}
+#setup .whisper,#pageGroup .whisper,#pageVoice .whisper,#pageFriend .whisper{color:rgba(255,233,201,.85)!important;text-align:center;font-size:13.5px;letter-spacing:.14em;margin:0 0 18px}
+.online-total{background:rgba(255,247,232,.12)!important;border:1px solid rgba(255,233,201,.35)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff3df!important;box-shadow:0 10px 28px rgba(0,0,0,.25)}
+.topic-card{border-radius:28px!important;border:1px solid rgba(255,217,160,.55)!important;box-shadow:0 20px 44px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.65)}
+.topic-card:has(input:checked){outline:2px solid #ffb37a;outline-offset:2px}
+.go{border-radius:999px;box-shadow:0 16px 36px rgba(214,58,99,.45)}
+.playing-now{background:rgba(255,247,232,.10)!important;border:1px solid rgba(255,243,223,.24)!important;border-radius:24px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.playing-now .mode-chip{background:rgba(255,255,255,.10)!important;border:1px solid rgba(255,243,223,.26)!important;border-radius:999px;color:#fff3df!important}
+.bottom-nav{background:rgba(13,43,33,.72)!important;border:1px solid rgba(255,243,223,.26)!important;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 18px 42px rgba(0,0,0,.4)}
+.bottom-nav button.on{background:rgba(255,247,232,.18)!important}
+.scene-card{border:1px solid rgba(255,217,160,.4);border-radius:28px}
+/* 聊天：输入悬浮胶囊 */
+#chat .icebreaker{background:rgba(255,247,232,.08);border:1px solid rgba(255,243,223,.16);border-radius:999px;padding:6px 12px;margin-top:8px}
+#chat .chatbar{display:flex;align-items:center;gap:6px;margin-top:10px;padding:6px;background:rgba(255,247,232,.12);border:1px solid rgba(255,243,223,.28);border-radius:999px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 14px 34px rgba(0,0,0,.32)}
+#chat .chatbar .voice-btn,#chat .chatbar .photo-btn{flex:0 0 40px;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,243,223,.28);background:rgba(255,255,255,.12);color:#fff8ec;font-size:17px;padding:0;cursor:pointer}
+#chat .chatbar .control{flex:1;min-width:0;height:40px;border:0!important;background:transparent!important;color:#fff8ec!important;padding:0 6px;font-size:15px;outline:none;box-shadow:none!important}
+#chat .chatbar .control::placeholder{color:rgba(255,243,223,.55)}
+#chat #send{flex:0 0 auto;height:40px;padding:0 18px;border:0;border-radius:999px;background:linear-gradient(120deg,#e9c96e,#d69a3a)!important;color:#2a1a08!important;font-weight:800;cursor:pointer}
+#chat .group-members{font-size:12px;color:rgba(255,233,201,.8)}
+#chat .quick-actions button{height:32px;padding:0 14px;border-radius:999px;font-size:12.5px}
+#chat .peer-avatar{background:linear-gradient(145deg,rgba(255,240,214,.95),rgba(255,214,190,.85));color:#8a1c4a;border-radius:50%}
+/* 语音房 */
+#voiceRoom{position:relative;background:radial-gradient(420px 260px at 85% -5%,rgba(255,183,120,.28),transparent 60%),radial-gradient(520px 380px at -10% 110%,rgba(214,58,99,.35),transparent 60%),linear-gradient(165deg,#0d2b21 0%,#101a16 45%,#2a0a18 100%)!important;border:1px solid rgba(255,243,223,.22)!important;border-radius:28px;overflow:hidden;padding:22px 18px}
+#vrName{font-size:24px;color:#fff7e8;text-align:center;margin:4px 0 6px;letter-spacing:.06em}
+#vrStatus{text-align:center;color:#ffe9c9!important}
+#vrConn{text-align:center;color:rgba(255,233,201,.7)!important;font-size:12.5px}
+.vr-members{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:14px 8px;margin:22px 0 18px}
+.vr-member{background:transparent!important;border:0!important;padding:6px 2px;text-align:center;color:#fff8ec}
+.vr-member .ava{display:grid;place-items:center;width:64px;height:64px;margin:0 auto 6px;border-radius:50%;font-size:28px;background:rgba(255,247,232,.12);border:1px solid rgba(255,243,223,.3);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.vr-member.onmic .ava{border-color:#ffb37a;box-shadow:0 0 0 3px rgba(255,179,122,.35),0 0 28px rgba(255,150,120,.55)}
+.vr-member small{color:rgba(255,233,201,.75)}
+.vr-member button{margin-top:5px;height:24px;padding:0 10px;font-size:11.5px;border-radius:999px;border:1px solid rgba(255,243,223,.3);background:rgba(255,255,255,.10);color:#ffd9da;cursor:pointer}
+#voiceRoom .actions{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+#vrMic{height:42px;padding:0 26px;border:0;border-radius:999px;background:linear-gradient(120deg,#ff5c8a,#d6336c)!important;color:#fff!important;font-size:15px;font-weight:700;box-shadow:0 14px 30px rgba(214,51,108,.42);cursor:pointer}
+#vrMute,#vrLeave,#vrBack{height:36px;padding:0 18px;border-radius:999px;border:1px solid rgba(255,243,223,.3)!important;background:rgba(255,255,255,.08)!important;color:#fff3df!important;font-size:13px;cursor:pointer}
+.vr-note{text-align:center;color:rgba(255,233,201,.65)!important;font-size:12px;margin-top:16px}
+#vrRooms .group-entry{background:rgba(255,247,232,.12)!important;color:#fff7e8!important;border:1px solid rgba(255,243,223,.26)!important;border-radius:22px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#vrRooms .group-entry small{color:rgba(255,233,201,.8)!important}
+.card{background:rgba(16,32,26,.55)!important;border:1px solid rgba(255,243,223,.2)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+#chat,#voiceRoom{backdrop-filter:none}
+@media(max-width:520px){#setup .page-title{font-size:25px}.vr-member .ava{width:58px;height:58px}}
