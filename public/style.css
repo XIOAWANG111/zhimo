@@ -609,3 +609,20 @@ body:has(#gate:not(.hidden)){background:radial-gradient(90% 55% at 50% -5%,rgba(
 #gate .test-box{background:rgba(255,247,232,.12);border:1px solid rgba(255,247,232,.28);border-radius:18px;padding:14px}
 #gate #inviteSubmit{background:#fff3df!important;color:#8a1c4a!important;border-radius:14px}
 @media(max-width:520px){#gate .verify-title{font-size:32px}#gate .voice-script{font-size:20px;padding:26px 18px}}
+
+/* chat2 聊天界面：落花烛光 + 顶部小胶囊，匹配页不改 */
+#chat{position:relative;background:radial-gradient(420px 260px at 85% -5%,rgba(255,183,120,.28),transparent 60%),radial-gradient(520px 380px at -10% 110%,rgba(214,58,99,.35),transparent 60%),linear-gradient(165deg,#0d2b21 0%,#101a16 45%,#2a0a18 100%)!important;border:1px solid rgba(255,243,223,.22)!important;border-radius:28px;overflow:hidden}
+#chat::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.55;background-image:radial-gradient(7px 4px at 12% 18%,rgba(255,214,224,.8) 50%,transparent 51%),radial-gradient(6px 4px at 82% 12%,rgba(255,183,120,.7) 50%,transparent 51%),radial-gradient(8px 5px at 68% 38%,rgba(255,214,224,.55) 50%,transparent 51%),radial-gradient(6px 4px at 24% 62%,rgba(255,214,224,.5) 50%,transparent 51%),radial-gradient(7px 4px at 90% 74%,rgba(255,183,120,.5) 50%,transparent 51%),radial-gradient(6px 4px at 45% 88%,rgba(255,214,224,.45) 50%,transparent 51%)}
+#chat>*{position:relative;z-index:1}
+.chat-actions{display:flex;gap:6px;padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid rgba(255,243,223,.16);overflow-x:auto;scrollbar-width:none}
+.chat-actions::-webkit-scrollbar{display:none}
+.chat-actions button{flex:1 0 auto;height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,243,223,.28);background:rgba(255,255,255,.10);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff8ec;font-size:12.5px;font-weight:600;box-shadow:none;white-space:nowrap}
+.chat-actions .btn-report{background:rgba(229,72,77,.22);color:#ffd9da}
+.chat-actions .btn-next{background:rgba(214,58,99,.35)}
+.chat-actions .ctrlbtn{background:rgba(255,183,120,.18)}
+.chat-actions .btn-exit{background:rgba(0,0,0,.28)}
+#chat .quick-actions #next,#chat .quick-actions #end,#chat .quick-actions #report{display:none!important}
+#chat .quick-actions{display:none;margin-top:6px}
+#chat .quick-actions:has(#addFriend:not(.hidden)),#chat .quick-actions:has(#leaveGroup:not(.hidden)){display:grid}
+body.chatting #chat{padding:12px 12px 10px}
+body.chatting #messages{flex:1;min-height:0}
