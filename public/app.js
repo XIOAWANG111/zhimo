@@ -1104,6 +1104,18 @@ function startWaitTimer() { stopWaitTimer(); waitStartedAt = Date.now(); const t
     : '请保持页面打开，匹配成功后会自动进入匿名夜话。等太久可以先去群聊热闹一下。';
   }; tick(); waitTimer = setInterval(tick, 1000); }
 function stopWaitTimer() { if (waitTimer) clearInterval(waitTimer); waitTimer = null; }
+// 排队心跳：界面在排队就每 4 秒向服务端确认一次入队。入队包丢失、服务端重启、
+// 断线后队列记录被清等情况都能自愈，不再出现「界面显示寻找、队列里没她」。
+let queueBeat = null;
+function startQueueBeat() {
+  stopQueueBeat();
+  queueBeat = setInterval(() => {
+    if (!queued || matched || !socket) { stopQueueBeat(); return; }
+    if (socket.connected) socket.emit('join_queue', payload());
+    else socket.connect();
+  }, 4000);
+}
+function stopQueueBeat() { if (queueBeat) clearInterval(queueBeat); queueBeat = null; }
 
 function show(id) {
   ['setup', 'matching', 'chat', 'voiceRoom', 'pageGroup', 'pageVoice', 'pageFriend'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
@@ -1199,6 +1211,7 @@ function finish(reason) {
   if (typeof vrActive !== 'undefined' && vrActive) vrLeave(false);
   hadSession = !!session;
   clearTimeout(watchdog); clearTimeout(retryLimit);
+  stopQueueBeat();
   stopVoiceRecord(); closePhotoViewer();
   if (groupMode && socket && socket.connected) socket.emit('leave_group');
   session = null; matched = queued = reconnecting = false; aiMode = false; aiHistory = []; groupMode = false; voiceOnly = false; picOnly = false; friendUnlocked = false;
@@ -1310,7 +1323,7 @@ function getSocket() {
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued && !data.friendRoom) { socket.emit('end_chat', { roomId: data.roomId }); return; }
-    session = data; session.online = true; queued = false; matched = true; aiMode = false; aiHistory = []; reconnecting = false; stopWaitTimer();
+    session = data; session.online = true; queued = false; matched = true; aiMode = false; aiHistory = []; reconnecting = false; stopWaitTimer(); stopQueueBeat();
     friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
     $('nickname').textContent = data.peerNickname || '匿名用户';
     $('chatScope').textContent = data.scope || '匿名夜话';
@@ -1789,7 +1802,7 @@ $('addFriend').onclick = () => {
 
 function begin(next = false) {
   const s = getSocket(), roomId = session && session.roomId;
-  finish(); queued = true; show('matching'); startWaitTimer();
+  finish(); queued = true; show('matching'); startWaitTimer(); startQueueBeat();
   $('statusText').textContent = '正在连接聊天服务…';
   watch();
   if (s.connected) s.emit(next ? 'next_match' : 'join_queue', { ...payload(), roomId });
@@ -2351,6 +2364,7 @@ document.addEventListener('visibilitychange', () => {
     });
   }
   if (socket && !socket.connected && (queued || matched || groupMode)) socket.connect();
+  else if (socket && socket.connected && queued && !matched) socket.emit('join_queue', payload());
   else if (socket && socket.connected && matched && session) {
     // 连接看似还在但后台可能已僵死，主动确认一次房间是否仍有效
     const connection = socket.id, previous = session;

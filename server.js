@@ -934,6 +934,7 @@ function tryMatch(socket) {
   let best = null, bestScore = -1;
   for (const [sid, other] of waiting) {
     if (sid === socket.id) continue;
+    if (!io.sockets.sockets.get(sid)) { waiting.delete(sid); continue; } // 幽灵排队（断线未清）直接剔除，别配给死连接
     if (other.anonId === me.anonId) continue;
     const ov = verifications[other.anonId];
     if (ov && ov.banned) { waiting.delete(sid); continue; }
@@ -1183,13 +1184,17 @@ io.on('connection', (socket) => {
 
   socket.on('join_queue', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
-    const v = record();
+    // 已配上在房内时忽略排队心跳的迟到包，别把刚配好的聊天拆掉（换人走 next_match）
+    if (socketToRoom.has(socket.id)) { if (ack) ack({ ok: true, matched: true }); return; }
     const topic = normPref(payload && payload.topic);
-    leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
-    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
+    // 同一身份旧标签页/旧连接的排队记录清掉，只留当前连接，避免幽灵占位
+    for (const [sid, w] of [...waiting]) if (sid !== socket.id && w.anonId === (anonId || socket.id)) waiting.delete(sid);
+    const prev = waiting.get(socket.id);
+    waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: prev ? prev.ts : Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
+    if (ack) ack({ ok: true, waiting: waiting.size });
     tryMatch(socket);
   });
 
@@ -1199,8 +1204,10 @@ io.on('connection', (socket) => {
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
     const topic = normPref(payload && payload.topic);
+    for (const [sid, w] of [...waiting]) if (sid !== socket.id && w.anonId === (anonId || socket.id)) waiting.delete(sid);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
+    if (ack) ack({ ok: true, waiting: waiting.size });
     tryMatch(socket);
   });
 
