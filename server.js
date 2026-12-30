@@ -88,15 +88,27 @@ function mergeInvites(cloud) {
     cur.uses = Math.max(cur.uses, cur.usedBy.length);
   }
 }
-async function refreshInvites() {
-  if (!persist.enabled()) return;
-  try { mergeInvites(await persist.loadStrict('zhimo:invites')); } catch (e) { console.error('[persist] refresh invites failed:', e.message); }
+const INVITES_HASH = 'zhimo:invites:hash'; // 每码一条记录；旧整表 zhimo:invites 只读合并迁移，不再整表写
+async function refreshInvitesStrict() {
+  if (!persist.enabled()) return false;
+  // 任一读取失败直接抛错：绝不能把失败当云端为空，随后整表覆盖（master3 漏了这条）
+  const [legacy, hash] = await Promise.all([persist.loadStrict('zhimo:invites'), persist.hgetall(INVITES_HASH)]);
+  mergeInvites(legacy);
+  mergeInvites(hash);
+  return true;
 }
-async function saveInvites() {
-  // 先与云端合并再写，避免部署交替时旧实例的空/旧数据覆盖新邀请码；等云端写完才返回
-  await refreshInvites();
+async function refreshInvites() {
+  try { return await refreshInvitesStrict(); } catch (e) { console.error('[persist] refresh invites failed:', e.message); return false; }
+}
+// changed: 本次改动的码（只写这几条到云端）；不传则全量补写（启动迁移用）
+async function saveInvites(changed) {
+  const cloud = await refreshInvitesStrict(); // 读失败抛错，调用方回滚并报错，不假装保存成功
   try { fs.writeFileSync(INVITES_FILE, JSON.stringify(invites, null, 2)); } catch {}
-  await persist.save('zhimo:invites', invites);
+  if (!cloud) return;
+  const codes = Array.isArray(changed) && changed.length ? changed : Object.keys(invites);
+  const fields = {};
+  for (const c of codes) if (invites[c]) fields[c] = invites[c];
+  await persist.hsetMany(INVITES_HASH, fields); // 写失败抛错
 }
 loadInvites();
 
@@ -108,13 +120,13 @@ async function syncFromCloud() {
   if (!persist.enabled()) return;
   // 读取失败绝不能当作云端为空去覆盖（曾导致邀请码更新后失效）
   const loadSafe = async (k) => { try { return { ok:true, v: await persist.loadStrict(k) }; } catch(e){ console.error('[persist] sync '+k+' failed:', e.message); return { ok:false, v:null }; } };
-  const [rv, ri, rb] = await Promise.all([loadSafe('zhimo:verifications'), loadSafe('zhimo:invites'), loadSafe('zhimo:bannedDevices')]);
-  const cv=rv.v, ci=ri.v, cb=rb.v;
+  const [rv, rb] = await Promise.all([loadSafe('zhimo:verifications'), loadSafe('zhimo:bannedDevices')]);
+  const cv=rv.v, cb=rb.v;
   if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {} };
   if (cv && typeof cv === 'object') verifications = cv;
   else if (rv.ok) persist.save('zhimo:verifications', verifications);
-  if (ci && typeof ci === 'object') { mergeInvites(ci); }
-  else if (ri.ok && Object.keys(invites).length) persist.save('zhimo:invites', invites);
+  // 邀请码：合并旧整表 + 每码记录，再全量补写到 hash 完成迁移；读失败不写任何东西
+  try { await saveInvites(); } catch (e) { console.error('[persist] sync invites failed, kept local only:', e.message); }
   console.log('[persist] Upstash enabled, verifications=' + Object.keys(verifications).length + ', invites=' + Object.keys(invites).length);
 }
 
@@ -432,7 +444,12 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
     if (!st.ok) return res.status(403).json({ ok: false, error: st.error });
     it.uses = Number(it.uses || 0) + 1;
     it.usedBy.push({ anonId: req.anonId, at: now });
-    await saveInvites();
+    try { await saveInvites([code]); } catch (e) {
+      it.uses = Math.max(0, Number(it.uses || 0) - 1);
+      it.usedBy = it.usedBy.filter((u) => u.anonId !== req.anonId);
+      console.error('[persist] invite use save failed:', e.message);
+      return res.status(500).json({ ok: false, error: '邀请码保存失败，请稍后重试' });
+    }
   }
   v.voice = true;
   v.hand = true;
@@ -472,6 +489,7 @@ function adminAuth(req, res, next) {
 // ==================== 邀请码管理（站长） ====================
 // 生成：count 数量(1~50)、maxUses 每码可用次数(0=不限)、ttlDays 有效天数(0=永久)、note 备注
 app.post('/api/admin/invites', adminAuth, async (req, res) => {
+  if (IS_PROD && !persist.enabled()) return res.status(500).json({ ok: false, error: '云端存储未配置，邀请码更新后会失效，已阻止生成' });
   await refreshInvites();
   const b = req.body || {};
   const count = Math.min(50, Math.max(1, Number(b.count) || 1));
@@ -489,8 +507,12 @@ app.post('/api/admin/invites', adminAuth, async (req, res) => {
     };
     codes.push(code);
   }
-  await saveInvites();
-  res.json({ ok: true, codes, maxUses, expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
+  try { await saveInvites(codes); } catch (e) {
+    for (const c of codes) delete invites[c];
+    console.error('[persist] invite create save failed:', e.message);
+    return res.status(500).json({ ok: false, error: '邀请码保存到云端失败，未生成，请重试' });
+  }
+  res.json({ ok: true, codes, maxUses, cloud: persist.enabled(), expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
 });
 
 app.get('/api/admin/persist', adminAuth, (req, res) => {
@@ -517,8 +539,12 @@ app.post('/api/admin/invites/revoke', adminAuth, async (req, res) => {
   await refreshInvites();
   const code = normalizeInviteCode(req.body && req.body.code);
   if (!invites[code]) return res.status(404).json({ ok: false, error: '邀请码不存在' });
+  const wasRevoked = !!invites[code].revoked;
   invites[code].revoked = true;
-  await saveInvites();
+  try { await saveInvites([code]); } catch (e) {
+    invites[code].revoked = wasRevoked;
+    return res.status(500).json({ ok: false, error: '吊销保存失败，请重试' });
+  }
   res.json({ ok: true });
 });
 

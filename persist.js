@@ -63,4 +63,42 @@ function saveEx(key, obj, ttlSec) {
   return p;
 }
 
-module.exports = { enabled, load, loadStrict, save, saveEx };
+// 严格写：失败抛错（调用方据此报错/回滚），不像 save 那样只记日志假装成功
+function saveStrict(key, obj) {
+  if (!ENABLED) return Promise.reject(new Error('persist disabled'));
+  const payload = JSON.stringify(obj);
+  const p = chain.then(() => cmd('SET', key, payload));
+  chain = p.catch(() => {});
+  return p;
+}
+
+// 每条记录一个 hash field：新旧实例交替时只写自己改的那条，
+// 不会像整表 SET 那样把对方刚生成的记录整表覆盖掉。失败抛错。
+function hsetMany(key, fields) {
+  if (!ENABLED) return Promise.reject(new Error('persist disabled'));
+  const args = ['HSET', key];
+  for (const [f, v] of Object.entries(fields)) args.push(f, JSON.stringify(v));
+  if (args.length === 2) return Promise.resolve(0);
+  const p = chain.then(() => cmd(...args));
+  chain = p.catch(() => {});
+  return p;
+}
+
+async function hgetall(key) {
+  if (!ENABLED) return null;
+  const r = await cmd('HGETALL', key);
+  if (!r) return null;
+  const out = {};
+  if (Array.isArray(r)) {
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      try { out[r[i]] = JSON.parse(r[i + 1]); } catch { out[r[i]] = r[i + 1]; }
+    }
+  } else if (typeof r === 'object') {
+    for (const [f, v] of Object.entries(r)) {
+      try { out[f] = typeof v === 'string' ? JSON.parse(v) : v; } catch { out[f] = v; }
+    }
+  }
+  return out;
+}
+
+module.exports = { enabled, load, loadStrict, save, saveEx, saveStrict, hsetMany, hgetall };
