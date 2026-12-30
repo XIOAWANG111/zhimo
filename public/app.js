@@ -940,6 +940,21 @@ function applyAdminPassed() {
   $('doneText').textContent = '管理员已免认证进入。';
   showStep('stepDone');
 }
+let adminLogoTaps = 0, adminLogoTimer = null;
+document.querySelectorAll('#gate .hero-logo').forEach((logo) => {
+  logo.addEventListener('click', () => {
+    adminLogoTaps += 1;
+    clearTimeout(adminLogoTimer);
+    adminLogoTimer = setTimeout(() => { adminLogoTaps = 0; }, 3000);
+    if (adminLogoTaps >= 5) {
+      adminLogoTaps = 0;
+      const toggle = $('adminToggle'), box = $('adminBox');
+      if (toggle) toggle.classList.remove('hidden');
+      if (box) { box.classList.remove('hidden'); box.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      if ($('adminPassword')) $('adminPassword').focus();
+    }
+  });
+});
 if ($('adminToggle')) $('adminToggle').onclick = () => {
   const box = $('adminBox');
   box.classList.toggle('hidden');
