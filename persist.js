@@ -24,6 +24,12 @@ async function cmd(...args) {
   return (first && 'result' in first) ? first.result : null;
 }
 
+async function loadStrict(key) {
+  if (!ENABLED) return null;
+  const raw = await cmd('GET', key);
+  return raw ? JSON.parse(raw) : null;
+}
+
 async function load(key) {
   if (!ENABLED) return null;
   try {
@@ -57,4 +63,4 @@ function saveEx(key, obj, ttlSec) {
   return p;
 }
 
-module.exports = { enabled, load, save, saveEx };
+module.exports = { enabled, load, loadStrict, save, saveEx };

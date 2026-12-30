@@ -75,9 +75,28 @@ let invites = {}; // code -> { createdAt, expiresAt, maxUses, uses, usedBy[], no
 function loadInvites() {
   try { invites = JSON.parse(fs.readFileSync(INVITES_FILE, 'utf8')) || {}; } catch {}
 }
-function saveInvites() {
+function mergeInvites(cloud) {
+  if (!cloud || typeof cloud !== 'object') return;
+  for (const [code, rec] of Object.entries(cloud)) {
+    if (!rec || typeof rec !== 'object') continue;
+    const cur = invites[code];
+    if (!cur) { invites[code] = rec; continue; }
+    cur.revoked = !!(cur.revoked || rec.revoked);
+    cur.uses = Math.max(Number(cur.uses||0), Number(rec.uses||0));
+    const seen = new Set((cur.usedBy||[]).map(u=>u.anonId));
+    cur.usedBy = [...(cur.usedBy||[]), ...((rec.usedBy||[]).filter(u=>u&&!seen.has(u.anonId)))];
+    cur.uses = Math.max(cur.uses, cur.usedBy.length);
+  }
+}
+async function refreshInvites() {
+  if (!persist.enabled()) return;
+  try { mergeInvites(await persist.loadStrict('zhimo:invites')); } catch (e) { console.error('[persist] refresh invites failed:', e.message); }
+}
+async function saveInvites() {
+  // 先与云端合并再写，避免部署交替时旧实例的空/旧数据覆盖新邀请码；等云端写完才返回
+  await refreshInvites();
   try { fs.writeFileSync(INVITES_FILE, JSON.stringify(invites, null, 2)); } catch {}
-  persist.save('zhimo:invites', invites);
+  await persist.save('zhimo:invites', invites);
 }
 loadInvites();
 
@@ -87,16 +106,15 @@ let bannedDevices = { fps: {}, ips: {} };
 function saveBannedDevices() { persist.save('zhimo:bannedDevices', bannedDevices); }
 async function syncFromCloud() {
   if (!persist.enabled()) return;
-  const [cv, ci, cb] = await Promise.all([
-    persist.load('zhimo:verifications'),
-    persist.load('zhimo:invites'),
-    persist.load('zhimo:bannedDevices'),
-  ]);
+  // 读取失败绝不能当作云端为空去覆盖（曾导致邀请码更新后失效）
+  const loadSafe = async (k) => { try { return { ok:true, v: await persist.loadStrict(k) }; } catch(e){ console.error('[persist] sync '+k+' failed:', e.message); return { ok:false, v:null }; } };
+  const [rv, ri, rb] = await Promise.all([loadSafe('zhimo:verifications'), loadSafe('zhimo:invites'), loadSafe('zhimo:bannedDevices')]);
+  const cv=rv.v, ci=ri.v, cb=rb.v;
   if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {} };
   if (cv && typeof cv === 'object') verifications = cv;
-  else persist.save('zhimo:verifications', verifications);
-  if (ci && typeof ci === 'object') invites = ci;
-  else persist.save('zhimo:invites', invites);
+  else if (rv.ok) persist.save('zhimo:verifications', verifications);
+  if (ci && typeof ci === 'object') { mergeInvites(ci); }
+  else if (ri.ok && Object.keys(invites).length) persist.save('zhimo:invites', invites);
   console.log('[persist] Upstash enabled, verifications=' + Object.keys(verifications).length + ', invites=' + Object.keys(invites).length);
 }
 
@@ -380,7 +398,8 @@ app.get('/api/verification/status', anonMiddleware, (req, res) => {
 });
 
 // 凭邀请码免语音验证：站长发放的码视为已授权，直接放行（信任级别 invite，低于语音严格验证 high）
-app.post('/api/verification/invite', anonMiddleware, (req, res) => {
+app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
+  await refreshInvites();
   const code = normalizeInviteCode(req.body && req.body.code);
   if (!code) return res.status(400).json({ ok: false, error: '请输入邀请码' });
   const now = Date.now();
@@ -413,7 +432,7 @@ app.post('/api/verification/invite', anonMiddleware, (req, res) => {
     if (!st.ok) return res.status(403).json({ ok: false, error: st.error });
     it.uses = Number(it.uses || 0) + 1;
     it.usedBy.push({ anonId: req.anonId, at: now });
-    saveInvites();
+    await saveInvites();
   }
   v.voice = true;
   v.hand = true;
@@ -452,7 +471,8 @@ function adminAuth(req, res, next) {
 
 // ==================== 邀请码管理（站长） ====================
 // 生成：count 数量(1~50)、maxUses 每码可用次数(0=不限)、ttlDays 有效天数(0=永久)、note 备注
-app.post('/api/admin/invites', adminAuth, (req, res) => {
+app.post('/api/admin/invites', adminAuth, async (req, res) => {
+  await refreshInvites();
   const b = req.body || {};
   const count = Math.min(50, Math.max(1, Number(b.count) || 1));
   const maxUses = Math.max(0, Number(b.maxUses === undefined ? 1 : b.maxUses) || 0);
@@ -469,7 +489,7 @@ app.post('/api/admin/invites', adminAuth, (req, res) => {
     };
     codes.push(code);
   }
-  saveInvites();
+  await saveInvites();
   res.json({ ok: true, codes, maxUses, expiresAt: ttlDays > 0 ? now + ttlDays * 86400000 : 0 });
 });
 
@@ -478,7 +498,8 @@ app.get('/api/admin/persist', adminAuth, (req, res) => {
     verifications: Object.keys(verifications).length, invites: Object.keys(invites).length });
 });
 
-app.get('/api/admin/invites', adminAuth, (req, res) => {
+app.get('/api/admin/invites', adminAuth, async (req, res) => {
+  await refreshInvites();
   const list = Object.entries(invites).map(([code, it]) => {
     const st = inviteState(code);
     return {
@@ -492,11 +513,12 @@ app.get('/api/admin/invites', adminAuth, (req, res) => {
   res.json({ ok: true, invites: list });
 });
 
-app.post('/api/admin/invites/revoke', adminAuth, (req, res) => {
+app.post('/api/admin/invites/revoke', adminAuth, async (req, res) => {
+  await refreshInvites();
   const code = normalizeInviteCode(req.body && req.body.code);
   if (!invites[code]) return res.status(404).json({ ok: false, error: '邀请码不存在' });
   invites[code].revoked = true;
-  saveInvites();
+  await saveInvites();
   res.json({ ok: true });
 });
 
