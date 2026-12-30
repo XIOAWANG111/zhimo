@@ -25,7 +25,7 @@ function pickEnv(key, fallback) {
   return (!v || v === '123456') ? fallback : v;
 }
 const ADMIN_PASSWORD = pickEnv('ADMIN_PASSWORD', 'change-me-123456');
-const REPORT_AUTOBAN = Number(process.env.REPORT_AUTOBAN || 3); // 被举报达到该次数自动暂停匹配
+const REPORT_AUTOBAN = (() => { const n = Number(process.env.REPORT_AUTOBAN); return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 3; })(); // 被举报达到该次数自动封禁（环境变量写错也不能让自动封禁失效）
 const ROOM_GRACE_MS = 90000; // 1v1 房间断线重连宽限期：切后台回来仍能续聊
 // 测试入口：仅开发/内网或显式 SKIP_VERIFY=true 时启用；生产（NODE_ENV=production）默认关闭。
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -125,6 +125,71 @@ loadInvites();
 // 云为空但本地有数据时反向推上去（首次迁移）。失败只记日志，退回本地文件模式。
 let bannedDevices = { fps: {}, ips: {} };
 function saveBannedDevices() { persist.save('zhimo:bannedDevices', bannedDevices); }
+const BANS_HASH = 'zhimo:bans:hash'; // 每条封禁一条云记录，整表写失败/被覆盖也不丢单条封禁
+// 立即把被封者踢出排队/一对一/群聊/语音房并断开连接（此前封禁只拦下一次匹配，房内照样能聊）
+function kickBanned(anonId) {
+  let kicked = 0;
+  for (const [sid, w] of [...waiting]) if (w.anonId === anonId) waiting.delete(sid);
+  for (const [topic, g] of groups) {
+    let changed = false;
+    for (const [sid, m] of [...g.members]) if (m.anonId === anonId) { g.members.delete(sid); socketToGroup.delete(sid); changed = true; }
+    clearTimeout(g.graceTimers.get(anonId)); g.graceTimers.delete(anonId);
+    if (changed) broadcastGroupCount(topic);
+  }
+  for (const [room, members] of voiceRooms) {
+    let changed = false;
+    for (const [sid, m] of [...members]) if (m.anonId === anonId) { members.delete(sid); socketToVoiceRoom.delete(sid); changed = true; }
+    if (changed) broadcastVoiceRoom(room);
+  }
+  for (const [rid, room] of [...rooms]) {
+    if (room.aAnon === anonId) leaveRoom(room.a, true);
+    else if (room.bAnon === anonId) leaveRoom(room.b, true);
+  }
+  for (const sock of onlineSockets(anonId)) {
+    kicked++;
+    waiting.delete(sock.id); leaveVoiceRoom(sock.id); leaveGroup(sock.id); leaveRoom(sock.id, true);
+    try { sock.emit('error_message', { message: '你已被封禁，无法继续使用。', code: 'banned' }); } catch (_) {}
+    setTimeout(() => { try { sock.disconnect(true); } catch (_) {} }, 300);
+  }
+  return kicked;
+}
+// 统一封禁：身份 + 设备指纹 + IP 一起封（自动封禁此前只封身份，换个身份就回来；
+// 后台封禁此前取 voiceSession.ip，而实际存的是 voiceSession.device.ip，IP 从没封上）
+async function applyBan(anonId, reason) {
+  const v = getOrCreate(anonId);
+  v.banned = true; v.bannedReason = reason || '违反社区规则'; v.bannedAt = Date.now(); v.unbannedAt = null;
+  const fps = new Set(), ips = new Set();
+  const dev = (v.voiceSession && v.voiceSession.device) || {};
+  if (dev.fp) fps.add(String(dev.fp).slice(0, 64));
+  if (v.lastFp) fps.add(v.lastFp);
+  if (dev.ip) ips.add(dev.ip);
+  if (v.voiceSession && v.voiceSession.ip) ips.add(v.voiceSession.ip);
+  if (v.lastIp) ips.add(v.lastIp);
+  for (const sock of onlineSockets(anonId)) { const ip = socketIpOf(sock); if (ip) ips.add(ip); }
+  for (const fp of fps) bannedDevices.fps[fp] = anonId;
+  for (const ip of ips) bannedDevices.ips[ip] = anonId;
+  const kicked = kickBanned(anonId);
+  saveBannedDevices(); saveState();
+  let persisted = false, persistError = null;
+  if (persist.enabled()) {
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: true, reason: v.bannedReason, bannedAt: v.bannedAt, fps: [...fps], ips: [...ips] } }); persisted = true; }
+    catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
+  }
+  return { banned: true, deviceBanned: fps.size > 0, ipBanned: ips.size > 0, kicked, persisted, persistError };
+}
+async function applyUnban(anonId) {
+  const v = getOrCreate(anonId);
+  v.banned = false; v.bannedReason = null; v.unbannedAt = Date.now();
+  for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === anonId) delete bannedDevices.fps[k];
+  for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === anonId) delete bannedDevices.ips[k];
+  saveBannedDevices(); saveState();
+  let persisted = false, persistError = null;
+  if (persist.enabled()) {
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: false, unbannedAt: v.unbannedAt, fps: [], ips: [] } }); persisted = true; }
+    catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
+  }
+  return { banned: false, persisted, persistError };
+}
 async function syncFromCloud() {
   if (!persist.enabled()) return;
   // 读取失败绝不能当作云端为空去覆盖（曾导致邀请码更新后失效）
@@ -134,6 +199,24 @@ async function syncFromCloud() {
   if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {} };
   if (cv && typeof cv === 'object') verifications = cv;
   else if (rv.ok) persist.save('zhimo:verifications', verifications);
+  // 合并单条封禁记录（墓碑解封不被旧整表复活）
+  try {
+    const bansHash = await persist.hgetall(BANS_HASH);
+    if (bansHash) for (const [id, rec] of Object.entries(bansHash)) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (rec.banned) {
+        const v = verifications[id] || (verifications[id] = { voice: false, hand: false, banned: false, reports: 0, reportsFrom: [] });
+        if (!v.unbannedAt || (rec.bannedAt || 0) >= v.unbannedAt) { v.banned = true; v.bannedReason = rec.reason || v.bannedReason || '违反社区规则'; v.bannedAt = rec.bannedAt || v.bannedAt || Date.now(); }
+        (rec.fps || []).forEach((fp) => { bannedDevices.fps[fp] = id; });
+        (rec.ips || []).forEach((ip) => { bannedDevices.ips[ip] = id; });
+      } else if (rec.unbannedAt) {
+        const v = verifications[id];
+        if (v && rec.unbannedAt >= (v.bannedAt || 0)) { v.banned = false; v.bannedReason = null; v.unbannedAt = rec.unbannedAt; }
+        for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === id) delete bannedDevices.fps[k];
+        for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === id) delete bannedDevices.ips[k];
+      }
+    }
+  } catch (e) { console.error('[persist] sync bans failed:', e.message); }
   // 邀请码：合并旧整表 + 每码记录，再全量补写到 hash 完成迁移；读失败不写任何东西
   try { await saveInvites(); } catch (e) { console.error('[persist] sync invites failed, kept local only:', e.message); }
   try { await cleanupOldData(false); } catch (e) { console.error('[cleanup] failed:', e.message); lastCleanup = { ok:false, error: String(e.message||e).slice(0,160) }; }
@@ -392,6 +475,9 @@ app.get('/api/friends', anonMiddleware, (req, res) => {
 function clientIp(req) {
   return String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '').trim();
 }
+function socketIpOf(socket) {
+  try { return String(((socket.handshake.headers['x-forwarded-for'] || '').split(',')[0]) || socket.handshake.address || '').trim(); } catch (_) { return ''; }
+}
 function isSecureReq(req) {
   const hostName = String(req.headers.host || '').toLowerCase().split(':')[0];
   const localhost = hostName === 'localhost' || hostName === '127.0.0.1' || hostName === '[::1]' || hostName === '::1' || hostName.endsWith('.localhost');
@@ -402,6 +488,9 @@ app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
     return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
   }
+  const vv0 = verifications[req.anonId];
+  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
+  if (vv0) { if (fp) vv0.lastFp = fp; vv0.lastIp = clientIp(req); }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
 });
@@ -410,6 +499,9 @@ app.post('/api/verification/voice/retry', anonMiddleware, (req, res) => {
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
     return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
   }
+  const vv0 = verifications[req.anonId];
+  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
+  if (vv0) { if (fp) vv0.lastFp = fp; vv0.lastIp = clientIp(req); }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
 });
@@ -469,6 +561,7 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
   rec.count++;
   const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0,64) : '';
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok:false, error:'该设备已被限制使用，邀请码不能绕过' });
+  { const vv1 = getOrCreate(req.anonId); if (fp) vv1.lastFp = fp; vv1.lastIp = clientIp(req); }
   const it = invites[code];
   if (!it) { // 分享专属码：不免验证、不绕封，只记邀请关系
     const entry = Object.entries(verifications).find(([,x])=>x&&x.shareCode===code);
@@ -721,30 +814,16 @@ app.post('/api/admin/review', adminAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// 封禁 / 解封
-app.post('/api/admin/ban', adminAuth, (req, res) => {
-  const { anonId, reason } = req.body;
+// 封禁 / 解封：按调用方给的明确目标状态执行。后台传 unban/banned 时绝不翻转——
+// 此前后台点「封禁」服务器却 toggle，已被自动封禁的人点封禁反而被解封。
+app.post('/api/admin/ban', adminAuth, async (req, res) => {
+  const { anonId, reason } = req.body || {};
+  if (!anonId) return res.status(400).json({ ok: false, error: '缺少用户' });
   const v = getOrCreate(anonId);
-  if (v.banned) {
-    v.banned = false;
-    v.bannedReason = null;
-    v.unbannedAt = Date.now();
-  } else {
-    v.banned = true;
-    v.bannedReason = reason || '违反社区规则';
-    v.bannedAt = Date.now();
-  }
-  const dev = (v.voiceSession && v.voiceSession.device) || {};
-  if (v.banned) {
-    if (dev.fp) bannedDevices.fps[dev.fp] = anonId;
-    if (v.voiceSession && v.voiceSession.ip) bannedDevices.ips[v.voiceSession.ip] = anonId;
-  } else {
-    if (dev.fp) delete bannedDevices.fps[dev.fp];
-    if (v.voiceSession && v.voiceSession.ip) delete bannedDevices.ips[v.voiceSession.ip];
-  }
-  saveBannedDevices();
-  saveState();
-  res.json({ ok: true, banned: v.banned });
+  const target = typeof req.body.banned === 'boolean' ? req.body.banned
+    : (typeof req.body.unban === 'boolean' ? !req.body.unban : !v.banned);
+  const out = target ? await applyBan(anonId, reason) : await applyUnban(anonId);
+  res.json({ ok: true, ...out });
 });
 
 // ==================== Socket.IO 聊天 ====================
@@ -823,11 +902,15 @@ function tryMatch(socket) {
   if (!socketToAnon.has(socket.id)) return;
   const me = waiting.get(socket.id);
   if (!me) return;
+  const myRec = verifications[me.anonId];
+  if (myRec && myRec.banned) { waiting.delete(socket.id); socket.emit('error_message', { message: myRec.bannedReason || '你已被封禁', code: 'banned' }); return; }
 
   let best = null, bestScore = -1;
   for (const [sid, other] of waiting) {
     if (sid === socket.id) continue;
     if (other.anonId === me.anonId) continue;
+    const ov = verifications[other.anonId];
+    if (ov && ov.banned) { waiting.delete(sid); continue; }
     if (!canMatch(me, other)) continue;
     const dist = Math.abs((PREF_ORDER[normPref(other.topic)] ?? 1) - (PREF_ORDER[normPref(me.topic)] ?? 1));
     const score = (other.priority?4:0) + (3-dist)*2 + Math.min(1,(Date.now()-other.ts)/60000); // 偏好越相近越优先，其次等得久/优先匹配
@@ -1036,6 +1119,8 @@ io.on('connection', (socket) => {
   if (anonId) socketToAnon.set(socket.id, anonId);
   broadcastOnline();
   if (anonId) { const r0 = getOrCreate(anonId); r0.lastSeenAt = Date.now();
+    const ip0 = socketIpOf(socket); if (ip0) r0.lastIp = ip0;
+    if (r0.banned || (ip0 && bannedDevices.ips[ip0])) socket.emit('error_message', { message: r0.bannedReason || '你已被封禁，无法继续使用。', code: 'banned' });
     (r0.friends||[]).forEach(f=>onlineSockets(f.anonId).forEach(s2=>s2.emit('friend_presence',{anonId,online:true}))); }
 
   function record() {
@@ -1049,12 +1134,25 @@ io.on('connection', (socket) => {
       if (ack) ack({ ok: false, gate: true });
       return false;
     }
-    if (v.banned) {
-      socket.emit('error_message', { message: v.bannedReason || '你已被限制使用匹配功能。', code: 'banned' });
+    if (v.banned || bannedDevices.ips[socketIpOf(socket)]) {
+      socket.emit('error_message', { message: v.bannedReason || '你已被封禁，无法继续使用。', code: 'banned' });
       if (ack) ack({ ok: false, banned: true });
       return false;
     }
     return true;
+  }
+
+  // 房内动作也查封禁：被封后不能靠已在房间/群/语音房里继续发消息上麦
+  function bannedGuard(ack) {
+    const v = record();
+    if ((v && v.banned) || bannedDevices.ips[socketIpOf(socket)]) {
+      socket.emit('error_message', { message: (v && v.bannedReason) || '你已被封禁，无法继续使用。', code: 'banned' });
+      if (ack) ack({ ok: false, banned: true, message: '你已被封禁' });
+      waiting.delete(socket.id); leaveVoiceRoom(socket.id); leaveGroup(socket.id); leaveRoom(socket.id, true);
+      setTimeout(() => { try { socket.disconnect(true); } catch (_) {} }, 300);
+      return true;
+    }
+    return false;
   }
 
   socket.on('join_queue', (payload, ack) => {
@@ -1081,6 +1179,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('chat_message', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     const text = String(data && data.text || '').slice(0, 1000);
@@ -1102,6 +1201,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('chat_photo', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     const img = data && data.data;
@@ -1117,6 +1217,7 @@ io.on('connection', (socket) => {
 
   // 限时视频消息（阅后即焚，仅内存转发不落盘；base64 走 socket，上限 12MB 字符）
   socket.on('chat_video', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     const vid = data && data.data;
@@ -1133,6 +1234,7 @@ io.on('connection', (socket) => {
 
   // 语音消息（所有房间开放）
   socket.on('chat_voice', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     const audio = data && data.data;
@@ -1149,6 +1251,7 @@ io.on('connection', (socket) => {
 
 
   socket.on('game_start', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '先匹配到人才能玩小游戏' });
     const type = GAME_DEFS[data && data.type] ? data.type : 'sync';
@@ -1165,6 +1268,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('game_answer', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room || !room.game || room.game.id !== (data && data.gameId)) return ack && ack({ ok: false, message: '这一题已经结束了' });
     const choice = Number(data && data.choice);
@@ -1208,6 +1312,7 @@ io.on('connection', (socket) => {
 
   // 加好友：聊满 10 句后解锁
   socket.on('add_friend', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id);
     if (!room) return ack && ack({ ok: false, message: '会话不存在' });
     if ((room.msgCount || 0) < 10) return ack && ack({ ok: false, message: '聊满 10 句才能加好友' });
@@ -1321,6 +1426,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('group_message', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const topic = socketToGroup.get(socket.id);
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
@@ -1333,6 +1439,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('group_photo', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const topic = socketToGroup.get(socket.id);
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
@@ -1345,6 +1452,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('group_video', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const topic = socketToGroup.get(socket.id);
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
@@ -1358,6 +1466,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('group_voice', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const topic = socketToGroup.get(socket.id);
     const g = groups.get(topic);
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
@@ -1400,6 +1509,7 @@ io.on('connection', (socket) => {
   });
   socket.on('leave_voice_room', () => leaveVoiceRoom(socket.id));
   socket.on('voice_mic', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = socketToVoiceRoom.get(socket.id);
     const members = room && voiceRooms.get(room);
     const me = members && members.get(socket.id);
@@ -1415,6 +1525,7 @@ io.on('connection', (socket) => {
     ack && ack({ ok: true, onMic: me.onMic, muted: me.muted });
   });
   socket.on('voice_signal', (data) => {
+    if (bannedGuard(null)) return;
     const room = socketToVoiceRoom.get(socket.id);
     if (!room || !data || !data.to) return;
     if (socketToVoiceRoom.get(data.to) !== room) return; // 只允许同房信令
@@ -1429,13 +1540,14 @@ io.on('connection', (socket) => {
     const v = getOrCreate(target.anonId);
     if (!v.reportsFrom) v.reportsFrom = [];
     const dup = v.reportsFrom.some((x) => x.by === anonId && Date.now() - x.at < 30 * 60 * 1000);
+    let autobanned = false;
     if (!dup) {
       v.reports = (v.reports || 0) + 1;
       v.reportsFrom.push({ by: anonId, at: Date.now(), reason: 'voice_room' });
-      if (v.reports >= REPORT_AUTOBAN && !v.banned) { v.banned = true; v.bannedReason = `被举报 ${v.reports} 次，系统暂停匹配`; v.bannedAt = Date.now(); }
+      if (v.reports >= REPORT_AUTOBAN) { autobanned = true; applyBan(target.anonId, '被举报 ' + v.reports + ' 次，系统封禁').catch(() => {}); }
       saveState();
     }
-    ack && ack({ ok: true, duplicate: dup });
+    ack && ack({ ok: true, duplicate: dup, banned: autobanned || !!v.banned, reports: v.reports || 0 });
   });
 
   socket.on('group_report', (data, ack) => {
@@ -1445,12 +1557,14 @@ io.on('connection', (socket) => {
     const reason = ['suspect_male','harassment','ads','other'].includes(data.reason) ? data.reason : 'other';
     const v = getOrCreate(target.anonId); if (!v.reportsFrom) v.reportsFrom=[];
     const dup = v.reportsFrom.some(x=>x.by===anonId && Date.now()-x.at<30*60*1000);
+    let autobanned = false;
     if (!dup) { v.reports=(v.reports||0)+1; v.reportsFrom.push({by:anonId,at:Date.now(),reason:'group_'+reason});
-      if (v.reports>=REPORT_AUTOBAN && !v.banned){ v.banned=true; v.bannedReason='被举报 '+v.reports+' 次，系统暂停匹配'; v.bannedAt=Date.now(); } saveState(); }
-    ack && ack({ ok:true, duplicate:dup });
+      if (v.reports>=REPORT_AUTOBAN){ autobanned=true; applyBan(target.anonId, '被举报 '+v.reports+' 次，系统封禁').catch(()=>{}); } saveState(); }
+    ack && ack({ ok:true, duplicate:dup, banned:autobanned || !!v.banned, reports:v.reports||0 });
   });
   // 操控模式：只在聊天房间内转发状态；链接只发给对方，不落盘
   socket.on('control_event', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const room = roomOf(socket.id); if (!room) return ack && ack({ok:false,message:'不在聊天中'});
     const me = record(); const unlocked = Number(me&&me.invitedCount||0)>=2 || (me&&me.isTest) || (me&&me.isAdmin);
     const type = data && data.type;
@@ -1491,10 +1605,8 @@ io.on('connection', (socket) => {
         : ((lastTranscriptByAnon.get(anonId) || {}).lines || null);
       if (tr) { v.reportTranscripts = (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000);
         v.reportTranscripts.push({ at: Date.now(), by: anonId, lines: tr.slice(-100) }); }
-      if (v.reports >= REPORT_AUTOBAN && !v.banned) {
-        v.banned = true;
-        v.bannedReason = `被举报 ${v.reports} 次，系统暂停匹配`;
-        v.bannedAt = Date.now();
+      if (v.reports >= REPORT_AUTOBAN) {
+        applyBan(targetAnon, '被举报 ' + v.reports + ' 次，系统封禁').catch(() => {});
       }
       saveState();
     }
@@ -1504,6 +1616,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('resume_chat', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const { roomId, token } = data || {};
     const room = rooms.get(roomId);
     if (!room || room.token !== token) return ack && ack({ ok: false });
@@ -1526,6 +1639,7 @@ io.on('connection', (socket) => {
 
   // 群聊重连恢复：按 anonId 认回成员槽位，重绑新 socket.id，取消宽限销毁
   socket.on('resume_group', (data, ack) => {
+    if (bannedGuard(ack)) return;
     const topic = data && data.topic;
     if (!GROUP_TOPICS[topic]) return ack && ack({ ok: false });
     const g = groups.get(topic);
