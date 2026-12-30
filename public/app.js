@@ -1071,7 +1071,7 @@ function finish(reason) {
   $('icebreaker').classList.remove('hidden');
   $('next').classList.remove('hidden'); $('end').classList.remove('hidden');
   $('report').classList.remove('hidden');
-  $('leaveGroup').classList.add('hidden');
+  $('leaveGroup').classList.add('hidden'); const gm2=$('groupMembers'); if(gm2) gm2.classList.add('hidden');
   $('gameBtn').classList.remove('hidden'); $('gameModal').classList.add('hidden'); currentGame = null;
   $('addFriend').classList.add('hidden'); showCtrlBar(false);
   stopWaitTimer();
@@ -1179,7 +1179,7 @@ function getSocket() {
     $('messages').replaceChildren(); $('message').value = '';
     addMessage('系统', data.friendRoom ? '好友私聊 · 聊天内容不保存' : data.scope, false, true);
     if (data.friendRoom) $('icebreaker').classList.add('hidden'); else showIcebreaker();
-    show('chat'); updatePresence(); watch(); showCtrlBar(true);
+    const gm=$('groupMembers'); if(gm) gm.classList.add('hidden'); show('chat'); updatePresence(); watch(); showCtrlBar(true);
   });
   socket.on('message', (data, ack) => {
     if (!matched || session.roomId !== data.roomId) return ack(false);
@@ -1233,7 +1233,7 @@ function getSocket() {
     currentGame = data; openGame(); renderGame(data, '选一个，等对方也选完一起揭晓');
     addMessage('系统', '🎮 ' + data.name + '：' + data.prompt, false, true);
   });
-  socket.on('game_waiting', (data) => { if (currentGame && data.gameId === currentGame.gameId) $('gameStatus').textContent = '已选好，等对方选完…'; });
+  socket.on('game_waiting', (data) => { if (currentGame && data.gameId === currentGame.gameId) $('gameStatus').textContent = '已提交，等对方…'; });
   socket.on('game_peer_answered', (data) => { if (currentGame && data.gameId === currentGame.gameId) $('gameStatus').textContent = '对方已经选好了，就差你啦'; });
   socket.on('game_result', (data) => {
     if (!matched || !session || session.roomId !== data.roomId) return;
@@ -1602,7 +1602,19 @@ $('gameBtn').onclick = () => {
   if (!matched || groupMode) { modal('小游戏', '小游戏在一对一聊天里玩，先匹配到人。'); return; }
   $('gameTypes').classList.remove('hidden'); $('gamePlay').classList.add('hidden'); openGame();
 };
-document.querySelectorAll('#gameTypes button[data-game]').forEach((b) => { b.onclick = () => startGame(b.dataset.game); });
+let pendingGame=null;
+document.querySelectorAll('#gameTypes button[data-game]').forEach((b) => { b.onclick = () => {
+  pendingGame=b.dataset.game;
+  let box=document.getElementById('gameConfirm');
+  if(!box){ box=document.createElement('div'); box.id='gameConfirm'; $('gameTypes').append(box); }
+  box.replaceChildren();
+  const t=document.createElement('div'); t.textContent='开局「'+b.textContent.trim()+'」？对方会同时收到题目。'; box.append(t);
+  const ok=document.createElement('button'); ok.className='primary'; ok.textContent='确认开局';
+  ok.onclick=()=>{ box.replaceChildren(); if(pendingGame) startGame(pendingGame); pendingGame=null; };
+  const no=document.createElement('button'); no.className='secondary'; no.textContent='取消';
+  no.onclick=()=>{ pendingGame=null; box.replaceChildren(); };
+  box.append(ok,no);
+}; });
 $('gameAgain').onclick = () => { if (currentGame) startGame(currentGame.type); };
 $('gameClose').onclick = () => $('gameModal').classList.add('hidden');
 
@@ -2181,7 +2193,6 @@ $('message').addEventListener('blur', () => {
 });
 
 $('end').onclick = () => {
-  if (!window.confirm('确定结束这次聊天吗？结束后将无法找回对方。')) return;
   if (aiMode) { finish('你已结束聊天。'); return; }
   if (socket && socket.connected && !reconnecting && session) socket.emit('end_chat', { roomId: session.roomId });
   else socket.disconnect();

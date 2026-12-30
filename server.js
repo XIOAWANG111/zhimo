@@ -683,7 +683,7 @@ function modeCounts() {
   const topics = { normal: 0, random: 0, adult: 0, ziwei: 0 };
   for (const w of waiting.values()) if (w.topic in topics) topics[w.topic] += 1;
   for (const rid of new Set(socketToRoom.values())) { const r = rooms.get(rid); if (r && !r.friendRoom && r.topic in topics) topics[r.topic] += 2; }
-  return { online: io.sockets.sockets.size, matching: waiting.size, chat, friendChat, topics,
+  const onlineAnon=new Set(); for(const [sid,aid] of socketToAnon){const v=verifications[aid]; if(v&&v.voice&&v.hand&&!v.banned) onlineAnon.add(aid);} return { online: onlineAnon.size, matching: waiting.size, chat, friendChat, topics,
     group, groupTotal, voiceRoom, voiceTotal, voiceMic };
 }
 function broadcastModeCounts() {
@@ -694,7 +694,7 @@ function broadcastModeCounts() {
     if (v && v.voice && v.hand && !v.banned) sock.emit('mode_counts', data);
   }
 }
-setInterval(broadcastModeCounts, 3000).unref?.();
+setInterval(broadcastModeCounts, 1000).unref?.();
 
 function onlineSockets(anonId) {
   const out = [];
@@ -708,11 +708,8 @@ function roomOf(socketId) {
 }
 
 function canMatch(a, b) {
-  if (a.topic === b.topic) return true;
-  const r = ['random'];
-  if (r.includes(a.topic) || r.includes(b.topic)) return true;
-  // 人少时话题分池会互相等不到：等超过 20 秒自动放宽到任意话题
-  return Date.now() - Math.min(a.ts, b.ts) > ((a.priority||b.priority) ? 5000 : 20000);
+  // 只配同一档，不跨档串扰
+  return a.topic === b.topic;
 }
 // 定期重试匹配：等待放宽后能自动配上，不用用户重新点
 setInterval(() => {
@@ -758,8 +755,8 @@ function tryMatch(socket) {
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
 
-  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, voiceEnabled });
-  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope, voiceEnabled });
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: me.topic, voiceEnabled });
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope, topic: other.topic, voiceEnabled });
 }
 
 // ==================== 群聊大厅 ====================
@@ -787,7 +784,7 @@ function groupCount(topic) {
   const g = groups.get(topic);
   return g ? [...g.members.values()].filter((m) => !m.offline).length : 0;
 }
-function broadcastGroupCount(topic) {
+function broadcastGroupCount(topic) { broadcastModeCounts();
   const g = groups.get(topic);
   if (!g) return;
   const count = groupCount(topic);
