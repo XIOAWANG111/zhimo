@@ -708,3 +708,22 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 #gate .voice-actions{margin-top:16px}
 #gate .voice-status:empty,#gate .voice-result:empty{display:none}
 #gate .invite-entry{margin-top:16px;text-align:center}
+
+/* master6 gate = master preview exactly: minimal, no big cards */
+#gate{max-width:430px;margin:0 auto;padding:56px 28px 48px;text-align:center}
+#gate .hero{padding:0}
+#gate .hero-logo{width:64px;height:64px;margin:0 auto;border-radius:20px}
+#gate .hero-logo .logo-mark{width:40px;height:40px}
+#gate .brand-h1{font-size:30px;margin-top:18px;letter-spacing:.35em;text-indent:.35em;font-weight:600}
+#gate .hero-sub{margin-top:8px;font-size:12px;letter-spacing:.55em;text-indent:.55em}
+#gate .declare{margin:34px auto 0;padding:0;background:none!important;border:0!important;box-shadow:none!important;max-width:none}
+#gate .declare b{font-size:19px;font-weight:600;letter-spacing:.08em;color:#fff7e8}
+#gate .declare span{margin-top:10px;font-size:13px;line-height:1.9;color:rgba(255,233,201,.75)}
+#gate #stepVoice{margin-top:44px;padding:0;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none}
+#gate .verify-title{font-size:26px;font-weight:600;letter-spacing:.06em;text-align:center;margin:0}
+#gate .verify-sub{font-size:13px;margin-top:10px;color:rgba(255,247,232,.65)!important;text-align:center}
+#gate .voice-script{margin-top:28px;padding:26px 10px;background:none!important;border:0!important;border-top:1px solid rgba(233,201,110,.45)!important;border-bottom:1px solid rgba(233,201,110,.45)!important;border-radius:0;box-shadow:none!important;color:#fff7e8!important;font-size:19px;font-weight:500;line-height:1.8;font-family:"STSong","Songti SC",serif}
+#gate .voice-actions{margin-top:32px}
+#gate #voiceStart{height:54px;font-size:17px}
+#gate .invite-entry{margin-top:26px}
+#gate .test-toggle{font-size:13px;opacity:.85}
