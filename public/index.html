@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master6">
+<link rel="stylesheet" href="/style.css?v=master7">
 </head>
 <body>
 
@@ -84,29 +84,30 @@
     <h2 class="page-title serif">今晚，想遇见怎样的她？</h2>
     <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnline">她在线 · … 人</span></p>
     <p class="whisper">拉拉专属 · 成年女性匿名聊天</p>
+    <p class="whisper pool-hint">选个氛围偏好就行 · 四档同一个池，先配到真人，偏好相近优先</p>
     <fieldset class="topics">
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="normal" checked>
         <span class="topic-tag">慢慢靠近</span>
-        <span class="topic-title"><b class="serif">浅浅闲聊</b><span class="topic-count" id="cntTopicNormal">她在线 · …</span></span>
+        <span class="topic-title"><b class="serif">浅浅闲聊</b><span class="topic-count">氛围偏好</span></span>
         <small class="topic-desc">先坐在她身边，慢慢说</small>
       </label>
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="random">
         <span class="topic-tag">心跳加速</span>
-        <span class="topic-title"><b class="serif">暧昧拉扯</b><span class="topic-count" id="cntTopicRandom">她在线 · …</span></span>
+        <span class="topic-title"><b class="serif">暧昧拉扯</b><span class="topic-count">氛围偏好</span></span>
         <small class="topic-desc">她说一句，你靠近一点</small>
       </label>
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="adult">
         <span class="topic-tag">别装矜持</span>
-        <span class="topic-title"><b class="serif">直接聊骚</b><span class="topic-count" id="cntTopicAdult">她在线 · …</span></span>
+        <span class="topic-title"><b class="serif">直接聊骚</b><span class="topic-count">氛围偏好</span></span>
         <small class="topic-desc">想要什么，贴着耳朵说</small>
       </label>
       <label class="topic-card ziwei">
         <input type="radio" autocomplete="off" name="topic" value="ziwei">
         <span class="topic-tag">等不及了</span>
-        <span class="topic-title"><b class="serif">紫薇着急版</b><span class="topic-count" id="cntTopicZiwei">她在线 · …</span></span>
+        <span class="topic-title"><b class="serif">紫薇着急版</b><span class="topic-count">氛围偏好</span></span>
         <small class="topic-desc">帘子后面，有人陪你</small>
       </label>
     </fieldset>
@@ -130,7 +131,7 @@
     <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnlineWait">她在线 · … 人</span></p>
     <div class="status"><strong id="statusText">正在寻找在线用户…</strong></div>
     <p class="wait-meta"><span id="waitTime">已等待 0 秒</span><span class="wait-sep">·</span><span id="waitCount">等待匹配中 · … 人</span></p>
-    <p class="wait-hint" id="matchHint">请保持页面打开，匹配成功后会自动进入匿名夜话。等太久可以先去群聊热闹一下。</p>
+    <p class="wait-hint" id="matchHint">四档同一个池，正在优先找偏好相近的她；人少时先配到真人。不合拍进聊天后点「换一个」。</p>
     <div class="wait-actions">
       <button class="wait-btn" id="waitGroupBtn"><span class="wait-btn-top"><b>👥 先去深夜群聊大厅</b><em class="wait-cnt" id="waitGroupCnt">… 人</em></span><small>不用干等，一群人一起聊</small></button>
       <button class="wait-btn" id="waitVoiceBtn"><span class="wait-btn-top"><b>🎙 先去语音房听听</b><em class="wait-cnt" id="waitVoiceCnt">… 人</em></span><small>不用干等，进房先旁听</small></button>
@@ -301,6 +302,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master6"></script>
+<script src="/app.js?v=master7"></script>
 </body>
 </html>

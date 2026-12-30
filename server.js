@@ -707,9 +707,12 @@ function roomOf(socketId) {
   return rid ? rooms.get(rid) : null;
 }
 
+const PREF_ORDER = { normal: 0, random: 1, adult: 2, ziwei: 3 };
+const PREF_NAMES = { normal: '浅浅闲聊', random: '暧昧拉扯', adult: '直接聊骚', ziwei: '紫薇着急版' };
+function normPref(topic) { return PREF_ORDER[topic] !== undefined ? topic : 'random'; }
 function canMatch(a, b) {
-  // 只配同一档，不跨档串扰
-  return a.topic === b.topic;
+  // 合并池：四档只是氛围偏好，所有人同一个池，先配到真人
+  return true;
 }
 // 定期重试匹配：等待放宽后能自动配上，不用用户重新点
 setInterval(() => {
@@ -729,7 +732,8 @@ function tryMatch(socket) {
     if (sid === socket.id) continue;
     if (other.anonId === me.anonId) continue;
     if (!canMatch(me, other)) continue;
-    const score = (other.priority?4:0) + (other.topic===me.topic?2:0) + Math.min(1,(Date.now()-other.ts)/60000);
+    const dist = Math.abs((PREF_ORDER[normPref(other.topic)] ?? 1) - (PREF_ORDER[normPref(me.topic)] ?? 1));
+    const score = (other.priority?4:0) + (3-dist)*2 + Math.min(1,(Date.now()-other.ts)/60000); // 偏好越相近越优先，其次等得久/优先匹配
     if (score > bestScore) { bestScore = score; best = sid; }
   }
   if (!best) return;
@@ -745,18 +749,20 @@ function tryMatch(socket) {
   const token = crypto.randomBytes(16).toString('hex');
   const aNick = randomNickname();
   const bNick = randomNickname();
-  const scope = { normal: '浅浅闲聊', random: '暧昧拉扯', adult: '直接聊骚', ziwei: '紫薇着急版' }[me.topic] || '匿名夜话';
+  const myPref = normPref(me.topic), peerPref = normPref(other.topic);
+  const scope = myPref === peerPref ? PREF_NAMES[myPref] : ('你偏好' + PREF_NAMES[myPref] + ' · 她偏好' + PREF_NAMES[peerPref]);
+  const peerScope = myPref === peerPref ? scope : ('你偏好' + PREF_NAMES[peerPref] + ' · 她偏好' + PREF_NAMES[myPref]);
 
   // 语音消息对所有房间开放
   const voiceEnabled = true;
   const room = { a: socket.id, b: best, aAnon: me.anonId, bAnon: other.anonId,
-    topic: me.topic, aNick, bNick, token, voiceEnabled, createdAt: Date.now(), msgCount: 0 };
+    topic: myPref, aTopic: myPref, bTopic: peerPref, aNick, bNick, token, voiceEnabled, createdAt: Date.now(), msgCount: 0 };
   rooms.set(roomId, room);
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
 
-  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: me.topic, voiceEnabled });
-  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope, topic: other.topic, voiceEnabled });
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: myPref, peerTopic: peerPref, voiceEnabled });
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope: peerScope, topic: peerPref, peerTopic: myPref, voiceEnabled });
 }
 
 // ==================== 群聊大厅 ====================
@@ -957,7 +963,7 @@ io.on('connection', (socket) => {
   socket.on('join_queue', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
     const v = record();
-    const topic = payload && payload.topic ? payload.topic : 'random';
+    const topic = normPref(payload && payload.topic);
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
@@ -971,7 +977,7 @@ io.on('connection', (socket) => {
     leaveRoom(socket.id, true);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
-    const topic = payload && payload.topic ? payload.topic : 'random';
+    const topic = normPref(payload && payload.topic);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
     tryMatch(socket);

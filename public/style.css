@@ -727,3 +727,7 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 #gate #voiceStart{height:54px;font-size:17px}
 #gate .invite-entry{margin-top:26px}
 #gate .test-toggle{font-size:13px;opacity:.85}
+
+/* master7 合并池 */
+.pool-hint{margin:-18px 0 22px!important;font-size:13px!important;opacity:.92}
+.topic-count::before{display:none!important}
