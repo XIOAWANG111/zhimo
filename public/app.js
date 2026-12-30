@@ -814,8 +814,8 @@ function offerCaptureFallback(round) {
   btn.hidden = false;
 }
 
-$('voiceStart').onclick = startVoiceV2;
-$('voiceRetry').onclick = () => {
+if ($('voiceStart')) $('voiceStart').onclick = startVoiceV2;
+if ($('voiceRetry')) $('voiceRetry').onclick = () => {
   if (voiceV2Busy || voiceVerifyStarting) return;
   // 第二轮重试：只重录验证码、刷新有效期，不回承诺句；第一轮才从头重新获取
   if (voiceSession && voiceSession.round === 2) {
@@ -846,6 +846,97 @@ $('enterBtn').onclick = () => {
   if (!s.connected) s.connect();
   window.scrollTo({ top: 0 });
 };
+
+
+// ==================== 打字验证（master14 替代语音） ====================
+const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
+let typingBusy = false, typingStartedAt = 0;
+function typingRender() {
+  const input = $('typingInput'); if (!input) return;
+  const val = input.value;
+  let correct = 0;
+  while (correct < val.length && correct < TYPING_SENTENCE.length && val[correct] === TYPING_SENTENCE[correct]) correct++;
+  const script = $('typingScript');
+  if (script) {
+    script.innerHTML = [...TYPING_SENTENCE].map((ch, i) => {
+      const cls = i < correct ? 'ty-ok' : (i < val.length ? 'ty-bad' : '');
+      return '<span class="' + cls + '">' + ch + '</span>';
+    }).join('');
+  }
+  const bar = $('typingBar'); if (bar) bar.style.width = Math.round(correct / TYPING_SENTENCE.length * 100) + '%';
+  const cnt = $('typingCount'); if (cnt) cnt.textContent = val.length + ' / ' + TYPING_SENTENCE.length + ' 字（含标点）' + (val.length > correct ? ' · 有字或标点不对' : '');
+  const btn = $('typingSubmit'); if (btn) btn.disabled = typingBusy || val !== TYPING_SENTENCE;
+}
+function fireworks() {
+  const cv = document.createElement('canvas'); cv.className = 'fireworks';
+  cv.width = innerWidth; cv.height = innerHeight; document.body.appendChild(cv);
+  const ctx = cv.getContext('2d'); const parts = [];
+  const colors = ['#e9c96e', '#ff5c8a', '#7fd1b4', '#fff7e8', '#c2184f'];
+  for (let b = 0; b < 7; b++) {
+    const x = innerWidth * (0.15 + Math.random() * 0.7), y = innerHeight * (0.15 + Math.random() * 0.4);
+    for (let i = 0; i < 70; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 1.5 + Math.random() * 4.5;
+      parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 55 + Math.random() * 35, c: colors[b % colors.length] });
+    }
+  }
+  (function tick() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    let alive = false;
+    for (const p of parts) {
+      if (p.life <= 0) continue; alive = true;
+      p.x += p.vx; p.y += p.vy; p.vy += 0.045; p.vx *= 0.985; p.life--;
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / 45));
+      ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    if (alive) requestAnimationFrame(tick); else cv.remove();
+  })();
+}
+async function submitTyping() {
+  if (typingBusy) return;
+  const input = $('typingInput'), msg = $('typingStatus');
+  if (!input || input.value !== TYPING_SENTENCE) { if (msg) msg.textContent = '有字或标点不对，一个都不能少。'; return; }
+  typingBusy = true; typingRender();
+  if (msg) msg.textContent = '正在核验…';
+  try {
+    const res = await fetch('/api/verification/typing', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: input.value, deviceFp: deviceFingerprint() }),
+    });
+    const d = await res.json().catch(() => null);
+    if (!res.ok || !d || !d.ok) { if (msg) msg.textContent = (d && d.error) || '核验失败，请重试。'; return; }
+    voicePassed = true;
+    fireworks();
+    $('doneText').textContent = '打字验证已通过，进入匹配后请遵守社区规则。';
+    setTimeout(() => showStep('stepDone'), 900);
+  } catch { if (msg) msg.textContent = '网络错误，请重试。'; }
+  finally { typingBusy = false; typingRender(); }
+}
+function initTypingEntry() {
+  const input = $('typingInput'); if (!input) return;
+  const block = (e) => { e.preventDefault(); const m = $('typingStatus'); if (m) m.textContent = '不能复制粘贴，自己一个字一个字打。'; };
+  ['paste', 'copy', 'cut', 'drop'].forEach((ev) => input.addEventListener(ev, block));
+  input.addEventListener('contextmenu', block);
+  input.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && /^[cvx]$/i.test(e.key)) block(e);
+  });
+  input.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') block(e);
+    else if (e.data && e.data.length > 4) block(e);
+  });
+  const script = $('typingScript');
+  if (script) { script.addEventListener('copy', block); script.addEventListener('contextmenu', block); }
+  input.addEventListener('input', () => { if (!typingStartedAt) typingStartedAt = Date.now(); typingRender(); });
+  if ($('typingSubmit')) $('typingSubmit').onclick = submitTyping;
+  typingRender();
+  // 已打字验证过的身份刷新免重打
+  fetch('/api/verification/status').then((r) => r.json()).then((st) => {
+    if (st && st.voiceVerified && st.method === 'typing' && !voicePassed) {
+      voicePassed = true;
+      $('doneText').textContent = '打字验证已通过，进入匹配后请遵守社区规则。';
+      showStep('stepDone');
+    }
+  }).catch(() => {});
+}
 
 // ==================== 测试入口 ====================
 async function initTestEntry() {
@@ -878,9 +969,7 @@ $('testActivate').onclick = async () => {
 let inviteBusy = false;
 function applyInvitePassed() {
   voicePassed = true;
-  $('voiceStart').hidden = true;
-  $('voiceRetry').hidden = true;
-  $('doneText').textContent = '邀请码已核验，免语音验证通过。进入匹配后请遵守社区规则。';
+  $('doneText').textContent = '邀请码已核验，免打字验证通过。进入匹配后请遵守社区规则。';
   showStep('stepDone');
 }
 $('inviteToggle').onclick = () => {
@@ -910,7 +999,7 @@ async function submitInvite() {
       return;
     }
     if (d.share) { msg.textContent = d.message || '已记下邀请，请完成语音验证。'; msg.classList.add('ok'); return; }
-    msg.textContent = '邀请码有效，已免语音验证。';
+    msg.textContent = '邀请码有效，已免打字验证。';
     msg.classList.add('ok');
     applyInvitePassed();
   } catch {
@@ -935,8 +1024,6 @@ async function initInviteEntry() {
 let adminBusy = false;
 function applyAdminPassed() {
   voicePassed = true;
-  $('voiceStart').hidden = true;
-  $('voiceRetry').hidden = true;
   $('doneText').textContent = '管理员已免认证进入。';
   showStep('stepDone');
 }
@@ -993,7 +1080,7 @@ initTestEntry();
 initInviteEntry();
 initAdminEntry();
 loadFriends();
-initVoiceSessionV2();
+initTypingEntry();
 
 // ==================== 聊天 ====================
 let socket = null, matched = false, queued = false, waitTimer = null, waitStartedAt = 0, aiMode = false, aiHistory = [];
@@ -1302,8 +1389,7 @@ function getSocket() {
       $('gate').classList.remove('hidden');
       $('main').classList.add('hidden');
       voicePassed = false;
-      $('voiceStart').hidden = false;
-      $('voiceRetry').hidden = true;
+      showStep('stepVoice');
       initTestEntry();
       modal('需要重新验证', data.message);
     } else {

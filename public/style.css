@@ -731,3 +731,16 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 /* master7 合并池 */
 .pool-hint{margin:-18px 0 22px!important;font-size:13px!important;opacity:.92}
 .topic-count::before{display:none!important}
+
+/* master14 打字验证 */
+#gate .typing-script{user-select:none;-webkit-user-select:none}
+#gate .typing-script .ty-ok{color:#e9c96e}
+#gate .typing-script .ty-bad{color:#ff5c8a;text-decoration:underline wavy #ff5c8a}
+#gate .typing-input{width:100%;box-sizing:border-box;margin-top:22px;padding:16px;border-radius:18px;border:1px solid rgba(233,201,110,.4);background:rgba(255,247,232,.06);color:#fff7e8;font-size:17px;line-height:1.7;resize:none;outline:none;font-family:inherit}
+#gate .typing-input:focus{border-color:#e9c96e}
+#gate .typing-input::placeholder{color:rgba(255,247,232,.4)}
+#gate .typing-progress{height:4px;border-radius:99px;background:rgba(255,247,232,.15);margin-top:14px;overflow:hidden}
+#gate .typing-progress span{display:block;height:100%;width:0;background:linear-gradient(90deg,#e9c96e,#ff5c8a);transition:width .15s}
+#gate .typing-count{margin-top:8px;color:rgba(255,247,232,.6)}
+#gate #typingSubmit{height:54px;font-size:17px;width:100%}
+.fireworks{position:fixed;inset:0;pointer-events:none;z-index:9999}

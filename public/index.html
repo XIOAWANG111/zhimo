@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master13">
+<link rel="stylesheet" href="/style.css?v=master14">
 </head>
 <body>
 
@@ -24,21 +24,20 @@
 
 
 
-  <!-- 语音验证 -->
+  <!-- 打字验证 -->
   <section class="card step-card" id="stepVoice">
-    <h2 class="verify-title">先听听你的声音</h2>
-    <p class="hint verify-sub">慢一点，逐字清晰。</p>
-    <div class="voice-script" id="voiceScript">正在获取验证内容…</div>
-    <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请慢一点读出）</div>
+    <h2 class="verify-title">先打下这句话</h2>
+    <p class="hint verify-sub">自己一个字一个字打 · 标点一个都不能少 · 不能复制粘贴</p>
+    <div class="voice-script typing-script" id="typingScript" aria-label="需要打出的整句">如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。</div>
+    <textarea class="typing-input" id="typingInput" rows="3" placeholder="在这里打字，打对整句才能进入" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <div class="typing-progress"><span id="typingBar"></span></div>
+    <p class="tiny typing-count" id="typingCount">0 / 44 字（含标点）</p>
     <div class="voice-actions">
-      <button class="primary" id="voiceStart">开始朗读</button>
-      <button class="secondary" id="voiceRetry" hidden>重新录制</button>
+      <button class="primary" id="typingSubmit" disabled>进入指茉</button>
     </div>
-    <p class="voice-status" id="voiceStatus" role="status"></p>
-    <div class="voice-result" id="voiceResult"></div>
-    <p class="tiny hidden" id="voiceModeTip"></p><p class="tiny hidden" id="voiceFallbackHint"></p>
+    <p class="voice-status" id="typingStatus" role="status"></p>
     <div class="invite-entry">
-      <button class="test-toggle" id="inviteToggle" type="button">我有邀请码 · 免语音验证</button>
+      <button class="test-toggle" id="inviteToggle" type="button">我有邀请码 · 免打字验证</button>
       <div class="test-box hidden" id="inviteBox">
         <div class="test-row">
           <input class="control" id="inviteCode" placeholder="邀请码，如 ZM-XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="24">
@@ -60,7 +59,7 @@
   <!-- 完成提示 -->
   <section class="card step-card hidden" id="stepDone">
     <div class="step"><div class="num">✓</div><h2>验证完成</h2></div>
-    <p class="hint" id="doneText">声纹验证已通过，进入匹配后请遵守社区规则。</p>
+    <p class="hint" id="doneText">验证已通过，进入匹配后请遵守社区规则。</p>
     <button class="primary" id="enterBtn">进入夜话</button>
   </section>
 
@@ -68,7 +67,7 @@
   <section class="test-entry hidden" id="testEntry">
     <button class="test-toggle" id="testToggle">测试入口 · 跳过验证</button>
     <div class="test-box hidden" id="testBox">
-      <p class="tiny">输入测试口令后跳过语音验证（仅开发/内网环境可见）。开两个窗口/无痕模式各输一次，即可互相匹配测试聊天。</p>
+      <p class="tiny">输入测试口令后跳过打字验证（仅开发/内网环境可见）。开两个窗口/无痕模式各输一次，即可互相匹配测试聊天。</p>
       <div class="test-row">
         <input class="control" id="testCode" placeholder="测试口令" autocomplete="off">
         <button class="secondary" id="testActivate">激活</button>
@@ -310,6 +309,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master13"></script>
+<script src="/app.js?v=master14"></script>
 </body>
 </html>

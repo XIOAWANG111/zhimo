@@ -276,7 +276,7 @@ function inviteState(code) {
 // 分享邀请：专属码不免验证，只记录邀请关系；被邀者通过语音验证后才计奖励
 function shareInfo(v){ const c=Number(v&&v.invitedCount||0); return {code:v&&v.shareCode||null,count:c,priority:c>=1,controlUnlocked:c>=2}; }
 function ensureShareCode(anonId){ const v=getOrCreate(anonId); if(!v.shareCode){ let code; do{ code='ZM-S'+genInviteCode().slice(3); }while(Object.values(verifications).some(x=>x&&x.shareCode===code)||invites[code]); v.shareCode=code; saveState(); } return v; }
-function creditShareInvite(anonId){ try{ const v=verifications[anonId]; if(!v||v.inviteCredited||!v.invitedBy||v.invitedBy===anonId) return; if(v.trust_level!=='high') return; const inv=verifications[v.invitedBy]; if(!inv||inv.banned) return; v.inviteCredited=true; inv.invitedCount=Number(inv.invitedCount||0)+1; saveState(); }catch(_){} }
+function creditShareInvite(anonId){ try{ const v=verifications[anonId]; if(!v||v.inviteCredited||!v.invitedBy||v.invitedBy===anonId) return; if(v.trust_level!=='high'&&v.trust_level!=='typing') return; const inv=verifications[v.invitedBy]; if(!inv||inv.banned) return; v.inviteCredited=true; inv.invitedCount=Number(inv.invitedCount||0)+1; saveState(); }catch(_){} }
 // 防暴力猜码：同一匿名身份 1 小时内最多 10 次尝试
 const inviteTries = new Map();
 const INVITE_TRY_LIMIT = 10;
@@ -456,7 +456,7 @@ app.get('/api/verify/status', anonMiddleware, (req, res) => {
   });
 });
 
-app.get('/api/share', anonMiddleware, (req,res)=>{ const v=verifications[req.anonId]; if(!v||!v.voice||!v.hand||v.banned) return res.status(403).json({ok:false,error:'通过语音验证后才能邀请姐妹'}); const vv=ensureShareCode(req.anonId); res.json({ok:true,...shareInfo(vv)}); });
+app.get('/api/share', anonMiddleware, (req,res)=>{ const v=verifications[req.anonId]; if(!v||!v.voice||!v.hand||v.banned) return res.status(403).json({ok:false,error:'通过验证后才能邀请姐妹'}); const vv=ensureShareCode(req.anonId); res.json({ok:true,...shareInfo(vv)}); });
 // 查询当前匿名身份的好友列表
 app.get('/api/friends', anonMiddleware, (req, res) => {
   const v = verifications[req.anonId];
@@ -543,8 +543,34 @@ app.post('/api/verification/voice/refresh', anonMiddleware, (req, res) => {
 app.get('/api/verification/status', anonMiddleware, (req, res) => {
   const st = voiceVerify.status(req.anonId) || {};
   const v = verifications[req.anonId];
-  if (v && v.isAdmin && v.voice && v.hand && !v.banned) { st.voiceVerified = true; st.method = 'admin'; }
+  if (v && v.voice && v.hand && !v.banned && ['admin','typing','invite_code'].includes(v.voice_verified_method)) {
+    st.voiceVerified = true; st.method = v.voice_verified_method;
+  }
   res.json(st);
+});
+
+// 打字验证（master14 起替代语音）：整句一字不差、标点不能少；查封禁设备/IP，限频防脚本
+const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
+const typingTries = new Map();
+app.post('/api/verification/typing', anonMiddleware, (req, res) => {
+  const now = Date.now();
+  let rec = typingTries.get(req.anonId);
+  if (!rec || now > rec.resetAt) { rec = { count: 0, resetAt: now + 3600000 }; typingTries.set(req.anonId, rec); }
+  if (rec.count >= 30) return res.status(429).json({ ok: false, error: '尝试过于频繁，请稍后再试' });
+  const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+  const v = getOrCreate(req.anonId);
+  if (v.banned) return res.status(403).json({ ok: false, error: v.bannedReason || '你已被封禁' });
+  if (fp) v.lastFp = fp; v.lastIp = clientIp(req);
+  const text = String((req.body && req.body.text) || '');
+  if (text !== TYPING_SENTENCE) { rec.count++; return res.status(400).json({ ok: false, error: '有字或标点不对，一个都不能少，请对照整句重打' }); }
+  v.voice = true; v.hand = true; v.decision = 'approved';
+  v.trust_level = 'typing'; v.voiceMethod = 'typing'; v.voice_verified_method = 'typing';
+  v.voiceAt = v.handAt = v.voice_verified_at = now;
+  v.voiceReviewPending = false; v.voiceReviewReason = null; v.voiceAttempts = 0;
+  saveState();
+  creditShareInvite(req.anonId);
+  res.json({ ok: true, trustLevel: 'typing', method: 'typing' });
 });
 
 // 凭邀请码免语音验证：站长发放的码视为已授权，直接放行（信任级别 invite，低于语音严格验证 high）
@@ -571,7 +597,7 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
     if (inviterId === req.anonId) return res.status(400).json({ ok:false, error:'不能邀请自己' });
     if (inviter.banned) return res.status(403).json({ ok:false, error:'邀请码无效' });
     if (!v0.inviteCredited && !v0.invitedBy) { v0.invitedBy = inviterId; v0.invitedAt = now; saveState(); }
-    return res.json({ ok:true, share:true, needVoice:true, message:'已记下姐妹邀请，请完成语音验证，验证照常进行' });
+    return res.json({ ok:true, share:true, needVoice:true, message:'已记下姐妹邀请，请完成打字验证，验证照常进行' });
   }
   const v = getOrCreate(req.anonId);
   if (v.banned) return res.status(403).json({ ok: false, error: '该身份已被暂停匹配，无法使用邀请码' });
