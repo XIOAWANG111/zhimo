@@ -679,3 +679,15 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 .card{background:rgba(16,32,26,.55)!important;border:1px solid rgba(255,243,223,.2)!important;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 #chat,#voiceRoom{backdrop-filter:none}
 @media(max-width:520px){#setup .page-title{font-size:25px}.vr-member .ava{width:58px;height:58px}}
+
+/* master2 flower-fingerprint logo + optimization, original ink-green/rose */
+.logo-mark svg{filter:drop-shadow(0 6px 18px rgba(194,24,79,.45))}
+.hero{padding-top:10px}.declare{margin:10px auto}.netnotice{font-size:11px;line-height:1.5;opacity:.75;padding:6px 10px}
+.verify-title{font-size:28px}.step-card{padding:18px}
+.chat-actions button{height:30px;padding:0 11px;font-size:12px;border-radius:999px}
+.composer,.chat-input,.input-row{border-radius:999px!important}
+#messages{min-height:46vh}
+.vr-note{font-size:11px;opacity:.75}
+.bottom-nav button,.tabbar button{font-size:12px}
+.bottom-nav button.active,.tabbar button.active{color:#e9c96e;position:relative}
+.bottom-nav button.active::after,.tabbar button.active::after{content:"";position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2px;border-radius:50%;background:#e9c96e}
