@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
-<link rel="stylesheet" href="/style.css?v=p21">
+<link rel="stylesheet" href="/style.css?v=verify2">
 </head>
 <body>
 
 <!-- ============ 验证门 ============ -->
 <main class="wrap" id="gate">
+  <i class="gate-petal" style="left:8%;animation-duration:11s"></i><i class="gate-petal" style="left:24%;animation-duration:14s;animation-delay:-6s"></i><i class="gate-petal" style="left:68%;animation-duration:12s;animation-delay:-3s"></i><i class="gate-petal" style="left:86%;animation-duration:15s;animation-delay:-9s"></i><i class="gate-petal" style="left:48%;animation-duration:13s;animation-delay:-11s"></i>
   <header class="top"><button class="share-btn" title="分享给姐妹" aria-label="分享给姐妹">💌</button></header>
 
 
@@ -18,7 +19,7 @@
     <div class="hero-logo"><span class="logo-mark"><svg viewBox="0 0 100 100" aria-hidden="true"><g fill="#faf5e9"><ellipse cx="50" cy="27" rx="12" ry="23"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(72 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(144 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(216 50 50)"/><ellipse cx="50" cy="27" rx="12" ry="23" transform="rotate(288 50 50)"/></g><circle cx="50" cy="50" r="7" fill="#e9c96e"/></svg></span></div>
     <h1 class="brand-h1">指茉</h1>
     <p class="hero-sub">门 后 有 人</p>
-    <p>夜色很轻，只说给同频的她 · 一句语音验证，守住只属于成年女性的安静角落。</p>
+    <p class="declare"><b>这扇门，只为她开。</b><span>拉拉专属 · 成年女性匿名聊天<br>男生止步，姐姐请进。</span></p>
   </section>
 
   <nav class="steps" id="gateSteps">
@@ -31,8 +32,8 @@
 
   <!-- 第 1 步：语音验证严格模式（两轮动态挑战 + 流式上传 + 本地 ASR + 声学/反合成/设备融合判定） -->
   <section class="card step-card" id="stepVoice">
-    <div class="step"><div class="num">01</div><h2>语音验证 · 严格模式</h2></div>
-    <p class="hint">点击下方按钮，<b>用你自己的声音</b>完成两轮挑战：先读随机承诺句，通过后<b>立即弹出一个随机验证码</b>慢一点读出。<b>请读慢一点、逐字清晰，别快读</b>，识别更准。录音用于实时转写验证（境外第三方），并保存3天供人工复核、到期自动删除，不公开。</p>
+    <h2 class="verify-title">先听听你的声音</h2>
+    <p class="hint verify-sub">读出下面这句话，门就开了。慢一点，逐字清晰。之后还有一串随机验证码，同样慢一点读出。</p>
     <div class="voice-script" id="voiceScript">正在获取验证内容…</div>
     <div class="challenge-hint hidden" id="challengeHint">验证码 <b id="voiceCode">----</b>（请慢一点读出）</div>
     <div class="voice-actions">
@@ -308,6 +309,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=p21"></script>
+<script src="/app.js?v=verify2"></script>
 </body>
 </html>
