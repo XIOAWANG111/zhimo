@@ -123,7 +123,7 @@ loadInvites();
 
 // 启动同步：若配置了云持久化，先从云拉取覆盖本地内存，再开始监听端口；
 // 云为空但本地有数据时反向推上去（首次迁移）。失败只记日志，退回本地文件模式。
-let bannedDevices = { fps: {}, ips: {} };
+let bannedDevices = { fps: {}, ips: {}, xIds: {} };
 function saveBannedDevices() { persist.save('zhimo:bannedDevices', bannedDevices); }
 const BANS_HASH = 'zhimo:bans:hash'; // 每条封禁一条云记录，整表写失败/被覆盖也不丢单条封禁
 // 立即把被封者踢出排队/一对一/群聊/语音房并断开连接（此前封禁只拦下一次匹配，房内照样能聊）
@@ -168,24 +168,30 @@ async function applyBan(anonId, reason) {
   for (const sock of onlineSockets(anonId)) { const ip = socketIpOf(sock); if (ip) ips.add(ip); }
   for (const fp of fps) bannedDevices.fps[fp] = anonId;
   for (const ip of ips) bannedDevices.ips[ip] = anonId;
+  const xIds = new Set();
+  if (v.xUserId) xIds.add(String(v.xUserId));
+  if (!bannedDevices.xIds) bannedDevices.xIds = {};
+  for (const xid of xIds) bannedDevices.xIds[xid] = anonId;
   const kicked = kickBanned(anonId);
   saveBannedDevices(); saveState();
   let persisted = false, persistError = null;
   if (persist.enabled()) {
-    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: true, reason: v.bannedReason, bannedAt: v.bannedAt, fps: [...fps], ips: [...ips] } }); persisted = true; }
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: true, reason: v.bannedReason, bannedAt: v.bannedAt, fps: [...fps], ips: [...ips], xIds: [...xIds] } }); persisted = true; }
     catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
   }
-  return { banned: true, deviceBanned: fps.size > 0, ipBanned: ips.size > 0, kicked, persisted, persistError };
+  return { banned: true, deviceBanned: fps.size > 0, ipBanned: ips.size > 0, xBanned: xIds.size > 0, kicked, persisted, persistError };
 }
 async function applyUnban(anonId) {
   const v = getOrCreate(anonId);
   v.banned = false; v.bannedReason = null; v.unbannedAt = Date.now();
   for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === anonId) delete bannedDevices.fps[k];
   for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === anonId) delete bannedDevices.ips[k];
+  if (!bannedDevices.xIds) bannedDevices.xIds = {};
+  for (const k of Object.keys(bannedDevices.xIds)) if (bannedDevices.xIds[k] === anonId) delete bannedDevices.xIds[k];
   saveBannedDevices(); saveState();
   let persisted = false, persistError = null;
   if (persist.enabled()) {
-    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: false, unbannedAt: v.unbannedAt, fps: [], ips: [] } }); persisted = true; }
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: false, unbannedAt: v.unbannedAt, fps: [], ips: [], xIds: [] } }); persisted = true; }
     catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
   }
   return { banned: false, persisted, persistError };
@@ -196,7 +202,7 @@ async function syncFromCloud() {
   const loadSafe = async (k) => { try { return { ok:true, v: await persist.loadStrict(k) }; } catch(e){ console.error('[persist] sync '+k+' failed:', e.message); return { ok:false, v:null }; } };
   const [rv, rb] = await Promise.all([loadSafe('zhimo:verifications'), loadSafe('zhimo:bannedDevices')]);
   const cv=rv.v, cb=rb.v;
-  if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {} };
+  if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {}, xIds: cb.xIds || {} };
   if (cv && typeof cv === 'object') verifications = cv;
   else if (rv.ok) persist.save('zhimo:verifications', verifications);
   // 合并单条封禁记录（墓碑解封不被旧整表复活）
@@ -209,11 +215,16 @@ async function syncFromCloud() {
         if (!v.unbannedAt || (rec.bannedAt || 0) >= v.unbannedAt) { v.banned = true; v.bannedReason = rec.reason || v.bannedReason || '违反社区规则'; v.bannedAt = rec.bannedAt || v.bannedAt || Date.now(); }
         (rec.fps || []).forEach((fp) => { bannedDevices.fps[fp] = id; });
         (rec.ips || []).forEach((ip) => { bannedDevices.ips[ip] = id; });
+        if (!bannedDevices.xIds) bannedDevices.xIds = {};
+        (rec.xIds || []).forEach((xid) => { bannedDevices.xIds[String(xid)] = id; });
+        if (v.banned && v.xUserId) bannedDevices.xIds[String(v.xUserId)] = id;
       } else if (rec.unbannedAt) {
         const v = verifications[id];
         if (v && rec.unbannedAt >= (v.bannedAt || 0)) { v.banned = false; v.bannedReason = null; v.unbannedAt = rec.unbannedAt; }
         for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === id) delete bannedDevices.fps[k];
         for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === id) delete bannedDevices.ips[k];
+        if (!bannedDevices.xIds) bannedDevices.xIds = {};
+        for (const k of Object.keys(bannedDevices.xIds)) if (bannedDevices.xIds[k] === id) delete bannedDevices.xIds[k];
       }
     }
   } catch (e) { console.error('[persist] sync bans failed:', e.message); }
@@ -593,7 +604,7 @@ app.get('/api/auth/x/callback', anonMiddleware, async (req, res) => {
   if (!xConfigured()) return res.redirect('/?x=not_configured');
   const state = String(req.query.state || ''), code = String(req.query.code || '');
   const rec = xAuthStates.get(state); xAuthStates.delete(state);
-  if (!code || !rec || rec.expiresAt < Date.now() || rec.anonId !== req.anonId) return fail('state');
+  if (!code || !rec || rec.expiresAt < Date.now()) return fail('state'); // 内置浏览器 cookie 可能对不上，以随机 state 记录的身份为准
   try {
     const basic = Buffer.from(process.env.X_CLIENT_ID + ':' + process.env.X_CLIENT_SECRET).toString('base64');
     const tr = await fetch('https://api.x.com/2/oauth2/token', { method: 'POST',
@@ -604,6 +615,7 @@ app.get('/api/auth/x/callback', anonMiddleware, async (req, res) => {
     const me = await xFetch('https://api.x.com/2/users/me', tok.access_token);
     const meId = me && me.data && me.data.id, meName = (me && me.data && me.data.username) || '';
     if (!meId) return fail('me');
+    if (bannedDevices.xIds && bannedDevices.xIds[String(meId)]) return res.redirect('/?x=banned');
     let following = meName.toLowerCase() === X_TARGET_USERNAME.toLowerCase();
     if (!following) {
       const targetId = await xTargetId(tok.access_token);
@@ -616,10 +628,12 @@ app.get('/api/auth/x/callback', anonMiddleware, async (req, res) => {
         if (!pageToken) break;
       }
     }
-    const v = getOrCreate(req.anonId);
-    if (v.banned) return res.redirect('/?x=banned');
-    v.xUserId = String(meId); v.xUsername = meName; v.xFollowing = !!following; v.xCheckedAt = Date.now();
+    const v = getOrCreate(rec.anonId);
+    const vCur = req.anonId !== rec.anonId ? getOrCreate(req.anonId) : v;
+    if (v.banned || vCur.banned) return res.redirect('/?x=banned');
+    for (const vv of [v, vCur]) { vv.xUserId = String(meId); vv.xUsername = meName; vv.xFollowing = !!following; vv.xCheckedAt = Date.now(); }
     saveState();
+    if (req.anonId !== rec.anonId) res.cookie('zhimo_anon', rec.anonId, { maxAge: 365 * 24 * 3600 * 1000, httpOnly: true, sameSite: 'lax', secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
     return res.redirect(following ? '/?x=ok' : '/?x=not_following');
   } catch (e) {
     console.error('[x-auth]', e.status || '', e.message);
