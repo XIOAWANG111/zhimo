@@ -851,32 +851,52 @@ $('enterBtn').onclick = () => {
 // ==================== 打字验证（master14 替代语音） ====================
 const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
 let typingBusy = false, typingStartedAt = 0;
-// master16: 关注 @Nothneo8 后才能打字（网页只能检测点了关注并回来，无法验证真关注）
-let followUnlocked = false, followPending = false;
-try { followUnlocked = localStorage.getItem('zhimo_follow_x') === '1'; } catch {}
+// master17: X 登录查关注（服务端验证真关注；未配置密钥时降级为点关注解锁）
+let followUnlocked = false, followPending = false, xConfigured = null;
 function followRender() {
   const input = $('typingInput'), btn = $('followX'), txt = $('followXText'), hint = $('followXHint');
   if (input) {
     input.disabled = !followUnlocked;
-    input.placeholder = followUnlocked ? '在这里打字，打对整句才能进入' : '先关注 @Nothneo8，回来才能打字';
+    input.placeholder = followUnlocked ? '在这里打字，打对整句才能进入' : '先用推特登录并关注 @Nothneo8，才能打字';
   }
   if (btn) btn.classList.toggle('done', followUnlocked);
-  if (txt) txt.textContent = followUnlocked ? '已解锁 · @Nothneo8' : '关注 @Nothneo8 后才能打字';
-  if (hint) hint.textContent = followUnlocked ? '打字框已解锁，开始打下面这句话' : '点上面关注，回来打字框自动解锁';
+  if (txt) txt.textContent = followUnlocked ? '已关注 @Nothneo8 · 已解锁' : '用推特登录并关注 @Nothneo8';
+  if (hint && !hint.dataset.xmsg) hint.textContent = followUnlocked ? '打字框已解锁，开始打下面这句话' : '登录后自动检查是否关注，关注了才能打字；取关后下次进不来';
 }
-function followUnlock() {
-  if (!followPending && !followUnlocked) return;
+function followUnlock() { // 仅未配置 X 密钥时的降级路径
+  if (xConfigured !== false || (!followPending && !followUnlocked)) return;
   followPending = false; followUnlocked = true;
   try { localStorage.setItem('zhimo_follow_x', '1'); } catch {}
   followRender();
-  const m = $('typingStatus'); if (m) m.textContent = '已解锁，开始打字吧。';
 }
 function initFollowGate() {
-  const btn = $('followX'); if (!btn) return;
-  btn.addEventListener('click', () => { if (!followUnlocked) followPending = true; });
+  const btn = $('followX'), hint = $('followXHint'), msg = $('typingStatus');
+  const q = new URLSearchParams(location.search), x = q.get('x');
+  if (x && hint) {
+    hint.dataset.xmsg = '1';
+    if (x === 'ok') hint.textContent = '已确认关注 @Nothneo8，打字框已解锁';
+    else if (x === 'not_following') hint.innerHTML = '还没关注 @Nothneo8。<a href="https://x.com/Nothneo8" target="_blank" rel="noopener">点这里去关注</a>，关注后回来再点上面登录重试';
+    else if (x === 'not_configured') hint.textContent = '推特登录还没配置好，先点上面关注、回来解锁打字';
+    else if (x === 'banned') hint.textContent = '该身份已被限制使用';
+    else hint.textContent = (q.get('reason') === 'quota')
+      ? '推特接口额度不足或被限制（403），暂时查不了关注，请稍后再试；邀请码和管理员入口不受影响'
+      : '推特登录没成功，请重试；邀请码和管理员入口不受影响';
+    history.replaceState(null, '', location.pathname);
+  }
+  if (btn) btn.addEventListener('click', (e) => {
+    if (xConfigured === false && !followUnlocked) { // 降级：旧版点关注回来解锁
+      e.preventDefault(); followPending = true;
+      window.open('https://x.com/Nothneo8', '_blank', 'noopener');
+    }
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) followUnlock(); });
   window.addEventListener('focus', followUnlock);
-  window.addEventListener('pageshow', followUnlock);
+  fetch('/api/verification/status').then((r) => r.json()).then((st) => {
+    xConfigured = !!(st && st.xConfigured);
+    if (st && st.xFollowing) followUnlocked = true;
+    else if (!xConfigured) { try { followUnlocked = localStorage.getItem('zhimo_follow_x') === '1'; } catch {} }
+    followRender();
+  }).catch(() => followRender());
   followRender();
 }
 function typingRender() {
@@ -921,7 +941,7 @@ function fireworks() {
 }
 async function submitTyping() {
   if (typingBusy) return;
-  if (!followUnlocked) { const m = $('typingStatus'); if (m) m.textContent = '先关注 @Nothneo8，回来才能打字。'; return; }
+  if (!followUnlocked) { const m = $('typingStatus'); if (m) m.textContent = '先用推特登录并关注 @Nothneo8，才能打字。'; return; }
   const input = $('typingInput'), msg = $('typingStatus');
   if (!input || input.value !== TYPING_SENTENCE) { if (msg) msg.textContent = '有字或标点不对，一个都不能少。'; return; }
   typingBusy = true; typingRender();

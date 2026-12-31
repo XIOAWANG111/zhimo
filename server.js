@@ -543,10 +543,88 @@ app.post('/api/verification/voice/refresh', anonMiddleware, (req, res) => {
 app.get('/api/verification/status', anonMiddleware, (req, res) => {
   const st = voiceVerify.status(req.anonId) || {};
   const v = verifications[req.anonId];
+  st.xConfigured = xConfigured();
+  st.xFollowing = !!(v && v.xFollowing);
+  st.xUsername = (v && v.xUsername) || null;
   if (v && v.voice && v.hand && !v.banned && ['admin','typing','invite_code'].includes(v.voice_verified_method)) {
     st.voiceVerified = true; st.method = v.voice_verified_method;
   }
   res.json(st);
+});
+
+
+// ==================== X 推特登录查关注（OAuth2 PKCE） ====================
+// 环境变量：X_CLIENT_ID / X_CLIENT_SECRET / X_BEARER_TOKEN（在 Railway 填，不要写死）
+// 未配置时降级为 master16 的点关注解锁，不假装已验证真关注；配置后打字必须先查到关注。
+const X_TARGET_USERNAME = 'Nothneo8';
+const X_REDIRECT_URI = process.env.X_REDIRECT_URI || 'https://zhimo.dpdns.org/api/auth/x/callback';
+function xConfigured() { return !!(process.env.X_CLIENT_ID && process.env.X_CLIENT_SECRET); }
+const xAuthStates = new Map(); // state -> {anonId, verifier, expiresAt}
+let xTargetIdCache = null;
+async function xFetch(url, token) {
+  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) { const e = new Error('X API ' + r.status); e.status = r.status; e.body = body; throw e; }
+  return body;
+}
+async function xTargetId(userToken) {
+  if (xTargetIdCache) return xTargetIdCache;
+  const token = process.env.X_BEARER_TOKEN || userToken;
+  const d = await xFetch('https://api.x.com/2/users/by/username/' + X_TARGET_USERNAME, token);
+  xTargetIdCache = d && d.data && d.data.id;
+  if (!xTargetIdCache) throw new Error('X target not found');
+  return xTargetIdCache;
+}
+app.get('/api/auth/x/start', anonMiddleware, (req, res) => {
+  if (!xConfigured()) return res.redirect('/?x=not_configured');
+  const v = verifications[req.anonId];
+  if (v && v.banned) return res.redirect('/?x=banned');
+  const state = crypto.randomBytes(24).toString('hex');
+  const verifier = crypto.randomBytes(48).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  xAuthStates.set(state, { anonId: req.anonId, verifier, expiresAt: Date.now() + 10 * 60000 });
+  const q = new URLSearchParams({ response_type: 'code', client_id: process.env.X_CLIENT_ID,
+    redirect_uri: X_REDIRECT_URI, scope: 'tweet.read users.read follows.read',
+    state, code_challenge: challenge, code_challenge_method: 'S256' });
+  res.redirect('https://twitter.com/i/oauth2/authorize?' + q.toString());
+});
+app.get('/api/auth/x/callback', anonMiddleware, async (req, res) => {
+  const fail = (reason) => res.redirect('/?x=error&reason=' + encodeURIComponent(reason));
+  if (!xConfigured()) return res.redirect('/?x=not_configured');
+  const state = String(req.query.state || ''), code = String(req.query.code || '');
+  const rec = xAuthStates.get(state); xAuthStates.delete(state);
+  if (!code || !rec || rec.expiresAt < Date.now() || rec.anonId !== req.anonId) return fail('state');
+  try {
+    const basic = Buffer.from(process.env.X_CLIENT_ID + ':' + process.env.X_CLIENT_SECRET).toString('base64');
+    const tr = await fetch('https://api.x.com/2/oauth2/token', { method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + basic },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: X_REDIRECT_URI, code_verifier: rec.verifier }) });
+    const tok = await tr.json().catch(() => null);
+    if (!tr.ok || !tok || !tok.access_token) { console.error('[x-auth] token', tr.status); return fail(tr.status === 403 || tr.status === 429 ? 'quota' : 'token'); }
+    const me = await xFetch('https://api.x.com/2/users/me', tok.access_token);
+    const meId = me && me.data && me.data.id, meName = (me && me.data && me.data.username) || '';
+    if (!meId) return fail('me');
+    let following = meName.toLowerCase() === X_TARGET_USERNAME.toLowerCase();
+    if (!following) {
+      const targetId = await xTargetId(tok.access_token);
+      let pageToken = '';
+      for (let page = 0; page < 10 && !following; page++) {
+        const url = 'https://api.x.com/2/users/' + meId + '/following?max_results=1000' + (pageToken ? '&pagination_token=' + encodeURIComponent(pageToken) : '');
+        const d = await xFetch(url, tok.access_token);
+        following = Array.isArray(d.data) && d.data.some((u) => String(u.id) === String(targetId));
+        pageToken = d.meta && d.meta.next_token;
+        if (!pageToken) break;
+      }
+    }
+    const v = getOrCreate(req.anonId);
+    if (v.banned) return res.redirect('/?x=banned');
+    v.xUserId = String(meId); v.xUsername = meName; v.xFollowing = !!following; v.xCheckedAt = Date.now();
+    saveState();
+    return res.redirect(following ? '/?x=ok' : '/?x=not_following');
+  } catch (e) {
+    console.error('[x-auth]', e.status || '', e.message);
+    return fail(e.status === 403 || e.status === 429 ? 'quota' : 'api');
+  }
 });
 
 // 打字验证（master14 起替代语音）：整句一字不差、标点不能少；查封禁设备/IP，限频防脚本
@@ -561,6 +639,7 @@ app.post('/api/verification/typing', anonMiddleware, (req, res) => {
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
   const v = getOrCreate(req.anonId);
   if (v.banned) return res.status(403).json({ ok: false, error: v.bannedReason || '你已被封禁' });
+  if (xConfigured() && !v.xFollowing) return res.status(403).json({ ok: false, error: '先用推特登录并关注 @Nothneo8，关注后才能打字' });
   if (fp) v.lastFp = fp; v.lastIp = clientIp(req);
   const text = String((req.body && req.body.text) || '');
   if (text !== TYPING_SENTENCE) { rec.count++; return res.status(400).json({ ok: false, error: '有字或标点不对，一个都不能少，请对照整句重打' }); }
