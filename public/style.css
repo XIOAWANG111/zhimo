@@ -800,3 +800,5 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 .ny-hero{background:transparent}
 #setup:before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(45,10,55,.38),transparent 34%,transparent 52%,rgba(42,7,38,.78) 82%);pointer-events:none}
 #setup>*{position:relative;z-index:2}
+
+.ny-count{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;background:rgba(20,8,32,.45);border:1px solid rgba(255,233,201,.4);backdrop-filter:blur(8px);font-weight:700}

@@ -200,9 +200,10 @@ async function load() {
   const voiceLabel = (r) => isPending(r) ? '待复核（未放行 · ' + pendingReason(r) + '）' : (r.voice ? '已通过' : '未通过');
   const bannedUsers = d.list.filter((r) => r.banned);
   const bEl = document.createElement('div'); bEl.className = 'rec';
-  bEl.innerHTML = '<div class="rec-head"><div class="id">已封禁用户（' + bannedUsers.length + ' 人）</div></div>' +
-    (bannedUsers.length ? bannedUsers.map((r) => '<div class="meta">用户 ' + r.anonId + (r.bannedReason ? ' · ' + r.bannedReason : '') + ' <button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button></div>').join('') : '<div class="meta">暂无封禁用户</div>');
+  bEl.innerHTML = '<div class="rec-head"><div class="id">已封禁用户（' + bannedUsers.length + ' 人）</div></div><div class="meta"><input id="appealInput" placeholder="输入申诉码 ZM-AP-XXXX-XXXX" style="padding:8px;border-radius:8px;width:min(320px,70%)"> <button class="secondary" id="appealUnbanBtn">搜码解封</button> <span id="appealMsg"></span></div>' +
+    (bannedUsers.length ? bannedUsers.map((r) => '<div class="meta">用户 ' + r.anonId + (r.appealCode ? ' · 申诉码 <b>' + r.appealCode + '</b>' : '') + (r.bannedReason ? ' · ' + r.bannedReason : '') + ' <button class="secondary" data-act="unban" data-id="' + r.anonId + '">解除封禁</button></div>').join('') : '<div class="meta">暂无封禁用户</div>');
   $('bannedList').innerHTML=''; $('bannedList').appendChild(bEl);
+  const ab=$('appealUnbanBtn'); if(ab) ab.onclick=async()=>{const code=$('appealInput').value.trim(); if(!code){$('appealMsg').textContent='先输入申诉码';return;} const d=await api('/api/admin/unban-by-appeal',{method:'POST',body:JSON.stringify({appealCode:code})}); $('appealMsg').textContent=d&&d.ok?('已解封'+(d.persisted===false?'（云端保存失败，重启后可能恢复封禁：'+(d.persistError||'')+'）':'')):('解封失败：'+((d&&d.error)||'未知错误')); if(d&&d.ok) load(); };
   const reported = d.list.filter((r) => r.reports > 0).sort((a, b) => Math.max(...(b.reportsFrom||[{at:0}]).map(x=>x.at||0)) - Math.max(...(a.reportsFrom||[{at:0}]).map(x=>x.at||0)));
   const repEl = document.createElement('div'); repEl.className = 'rec';
   repEl.innerHTML = '<div class="rec-head"><div class="id">举报列表（' + reported.length + ' 人被举报）</div></div>' +

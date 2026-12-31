@@ -25,7 +25,7 @@ function pickEnv(key, fallback) {
   return (!v || v === '123456') ? fallback : v;
 }
 const ADMIN_PASSWORD = pickEnv('ADMIN_PASSWORD', 'change-me-123456');
-const REPORT_AUTOBAN = (() => { const n = Number(process.env.REPORT_AUTOBAN); return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 3; })(); // 被举报达到该次数自动封禁（环境变量写错也不能让自动封禁失效）
+const REPORT_AUTOBAN = (() => { const n = Number(process.env.REPORT_AUTOBAN); return Number.isFinite(n) && n >= 1 ? Math.min(2, Math.floor(n)) : 2; })(); // 被举报达到该次数自动封禁（环境变量写错也不能让自动封禁失效）
 const ROOM_GRACE_MS = 90000; // 1v1 房间断线重连宽限期：切后台回来仍能续聊
 // 测试入口：仅开发/内网或显式 SKIP_VERIFY=true 时启用；生产（NODE_ENV=production）默认关闭。
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -45,31 +45,41 @@ let verifications = {}; // anonId -> { voice, hand, video, decision, banned, rep
 function loadState() {
   try { verifications = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) || {}; } catch {}
 }
-let merging=false;
-let cloudSaveTimer=null, cloudSavePending=false;
-async function saveState() {
-  try { fs.writeFileSync(STATE_FILE, JSON.stringify(verifications, null, 2)); } catch {}
-  if (!persist.enabled()) return;
-  if (cloudSaveTimer) { cloudSavePending=true; return; }
-  cloudSaveTimer=setTimeout(()=>{ cloudSaveTimer=null; if (cloudSavePending){ cloudSavePending=false; saveState(); } }, 10000);
-  if (!merging) {
-    merging=true;
-    try {
-      const cv = await persist.load('zhimo:verifications');
-      if (cv && typeof cv==='object') {
-        for (const [id,rec] of Object.entries(cv)) {
-          const cur = verifications[id];
-          if (!cur) { verifications[id]=rec; continue; }
-          const seen=new Set((cur.photos||[]).map(x=>x.file));
-          cur.photos=[...(cur.photos||[]), ...((rec.photos||[]).filter(x=>!seen.has(x.file)))];
-          const rt=Math.max(rec.bannedAt||0,rec.unbannedAt||0), ct=Math.max(cur.bannedAt||0,cur.unbannedAt||0); if (rt>ct) { cur.banned=!!rec.banned; cur.bannedReason=rec.bannedReason||null; cur.bannedAt=rec.bannedAt||null; cur.unbannedAt=rec.unbannedAt||null; }
-          if ((rec.reports||0)>(cur.reports||0)) cur.reports=rec.reports;
-        }
-      }
-    } catch {}
-    merging=false;
-  }
-  persist.save('zhimo:verifications', verifications);
+let persistHealth={ok:!persist.enabled(),degraded:false,lastError:null,lastOkAt:null,lastFailAt:null};
+function notePersistOk(){persistHealth={ok:true,degraded:false,lastError:null,lastOkAt:Date.now(),lastFailAt:persistHealth.lastFailAt};}
+function notePersistFail(e){persistHealth={ok:false,degraded:true,lastError:String(e&&e.message||e).slice(0,200),lastOkAt:persistHealth.lastOkAt,lastFailAt:Date.now()};console.error('[persist] degraded:',persistHealth.lastError);}
+function mergeRecord(cur,rec){
+  if(!cur)return rec; if(!rec||typeof rec!=='object')return cur;
+  const union=(a,b,key)=>{const seen=new Set((a||[]).map(key));return [...(a||[]),...((b||[]).filter(x=>x&&!seen.has(key(x))))];};
+  cur.photos=union(cur.photos,rec.photos,x=>x.file);
+  cur.reportsFrom=union(cur.reportsFrom,rec.reportsFrom,x=>(x.anonId||'')+'@'+(x.at||0));
+  cur.reportTranscripts=union(cur.reportTranscripts,rec.reportTranscripts,x=>x.at);
+  cur.friends=union(cur.friends,rec.friends,x=>x.anonId);
+  cur.reports=Math.max(cur.reports||0,rec.reports||0,cur.reportsFrom.length);
+  cur.invitedCount=Math.max(cur.invitedCount||0,rec.invitedCount||0);
+  cur.voice=!!(cur.voice||rec.voice); cur.hand=!!(cur.hand||rec.hand);
+  if(!cur.xUserId&&rec.xUserId){cur.xUserId=rec.xUserId;cur.xUsername=rec.xUsername||cur.xUsername;}
+  if(!cur.appealCode&&rec.appealCode)cur.appealCode=rec.appealCode;
+  cur.lastSeenAt=Math.max(cur.lastSeenAt||0,rec.lastSeenAt||0)||cur.lastSeenAt;
+  const rt=Math.max(rec.bannedAt||0,rec.unbannedAt||0),ct=Math.max(cur.bannedAt||0,cur.unbannedAt||0);
+  if(rt>ct){cur.banned=!!rec.banned;cur.bannedReason=rec.bannedReason||null;cur.bannedAt=rec.bannedAt||null;cur.unbannedAt=rec.unbannedAt||null;if(rec.appealCode)cur.appealCode=rec.appealCode;if(!cur.banned)cur.appealCode=null;}
+  return cur;
+}
+function mergeVerifications(cloud){if(!cloud||typeof cloud!=='object')return;for(const[id,rec]of Object.entries(cloud))verifications[id]=mergeRecord(verifications[id],rec);}
+let cloudSaveTimer=null,cloudSavePending=false,cloudSaving=false;
+async function saveState(){
+  try{fs.writeFileSync(STATE_FILE,JSON.stringify(verifications,null,2));}catch{}
+  if(!persist.enabled())return{persisted:false,local:true};
+  if(cloudSaveTimer||cloudSaving){cloudSavePending=true;return{persisted:false,queued:true};}
+  cloudSaveTimer=setTimeout(()=>{cloudSaveTimer=null;if(cloudSavePending){cloudSavePending=false;saveState();}},10000);
+  cloudSaving=true;
+  try{
+    const cv=await persist.loadStrict('zhimo:verifications'); // 读失败抛错：绝不把失败当空表覆盖云端
+    mergeVerifications(cv);
+    await persist.saveStrict('zhimo:verifications',verifications);
+    notePersistOk(); return{persisted:true};
+  }catch(e){notePersistFail(e);cloudSavePending=true;return{persisted:false,error:persistHealth.lastError};}
+  finally{cloudSaving=false;}
 }
 loadState();
 
@@ -124,7 +134,7 @@ loadInvites();
 // 启动同步：若配置了云持久化，先从云拉取覆盖本地内存，再开始监听端口；
 // 云为空但本地有数据时反向推上去（首次迁移）。失败只记日志，退回本地文件模式。
 let bannedDevices = { fps: {}, ips: {}, xIds: {} };
-function saveBannedDevices() { persist.save('zhimo:bannedDevices', bannedDevices); }
+function saveBannedDevices() { /* 不再整表写 bannedDevices：旧实例会覆盖新封禁；单条封禁只写 BANS_HASH */ }
 const BANS_HASH = 'zhimo:bans:hash'; // 每条封禁一条云记录，整表写失败/被覆盖也不丢单条封禁
 // 立即把被封者踢出排队/一对一/群聊/语音房并断开连接（此前封禁只拦下一次匹配，房内照样能聊）
 function kickBanned(anonId) {
@@ -148,16 +158,20 @@ function kickBanned(anonId) {
   for (const sock of onlineSockets(anonId)) {
     kicked++;
     waiting.delete(sock.id); leaveVoiceRoom(sock.id); leaveGroup(sock.id); leaveRoom(sock.id, true);
-    try { sock.emit('error_message', { message: '你已被封禁，无法继续使用。', code: 'banned' }); } catch (_) {}
+    try { sock.emit('error_message', { message: '你已被封禁，无法继续使用。申诉码：' + ensureAppealCode(anonId), code: 'banned', appealCode: ensureAppealCode(anonId) }); } catch (_) {}
     setTimeout(() => { try { sock.disconnect(true); } catch (_) {} }, 300);
   }
   return kicked;
 }
 // 统一封禁：身份 + 设备指纹 + IP 一起封（自动封禁此前只封身份，换个身份就回来；
 // 后台封禁此前取 voiceSession.ip，而实际存的是 voiceSession.device.ip，IP 从没封上）
+function genAppealCode(){const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';const p=n=>Array.from(crypto.randomBytes(n)).map(b=>A[b%A.length]).join('');let c;do{c='ZM-AP-'+p(4)+'-'+p(4);}while(Object.values(verifications).some(v=>v&&v.appealCode===c));return c;}
+function ensureAppealCode(anonId){const v=getOrCreate(anonId);if(!v.appealCode)v.appealCode=genAppealCode();return v.appealCode;}
+function bannedAnonFor(anonId,fp,ip,xId){if(anonId&&verifications[anonId]&&verifications[anonId].banned)return anonId;if(fp&&bannedDevices.fps[fp])return bannedDevices.fps[fp];if(ip&&bannedDevices.ips[ip])return bannedDevices.ips[ip];if(xId&&bannedDevices.xIds&&bannedDevices.xIds[String(xId)])return bannedDevices.xIds[String(xId)];return null;}
+function appealFor(anonId,fp,ip,xId){const id=bannedAnonFor(anonId,fp,ip,xId);return id?ensureAppealCode(id):null;}
 async function applyBan(anonId, reason) {
   const v = getOrCreate(anonId);
-  v.banned = true; v.bannedReason = reason || '违反社区规则'; v.bannedAt = Date.now(); v.unbannedAt = null;
+  v.banned = true; v.bannedReason = reason || '违反社区规则'; v.bannedAt = Date.now(); v.unbannedAt = null; v.appealCode = genAppealCode();
   const fps = new Set(), ips = new Set();
   const dev = (v.voiceSession && v.voiceSession.device) || {};
   if (dev.fp) fps.add(String(dev.fp).slice(0, 64));
@@ -176,14 +190,14 @@ async function applyBan(anonId, reason) {
   saveBannedDevices(); saveState();
   let persisted = false, persistError = null;
   if (persist.enabled()) {
-    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: true, reason: v.bannedReason, bannedAt: v.bannedAt, fps: [...fps], ips: [...ips], xIds: [...xIds] } }); persisted = true; }
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: true, reason: v.bannedReason, bannedAt: v.bannedAt, appealCode: v.appealCode, fps: [...fps], ips: [...ips], xIds: [...xIds] } }); persisted = true; }
     catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
   }
-  return { banned: true, deviceBanned: fps.size > 0, ipBanned: ips.size > 0, xBanned: xIds.size > 0, kicked, persisted, persistError };
+  return { banned: true, appealCode: v.appealCode, deviceBanned: fps.size > 0, ipBanned: ips.size > 0, xBanned: xIds.size > 0, kicked, persisted, persistError };
 }
 async function applyUnban(anonId) {
   const v = getOrCreate(anonId);
-  v.banned = false; v.bannedReason = null; v.unbannedAt = Date.now();
+  v.banned = false; v.bannedReason = null; v.unbannedAt = Date.now(); v.lastAppealCode = v.appealCode || v.lastAppealCode || null; v.appealCode = null; v.reports = 0; v.reportsFrom = [];
   for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === anonId) delete bannedDevices.fps[k];
   for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === anonId) delete bannedDevices.ips[k];
   if (!bannedDevices.xIds) bannedDevices.xIds = {};
@@ -191,7 +205,7 @@ async function applyUnban(anonId) {
   saveBannedDevices(); saveState();
   let persisted = false, persistError = null;
   if (persist.enabled()) {
-    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: false, unbannedAt: v.unbannedAt, fps: [], ips: [], xIds: [] } }); persisted = true; }
+    try { await persist.hsetMany(BANS_HASH, { [anonId]: { banned: false, unbannedAt: v.unbannedAt, appealCode: null, fps: [], ips: [], xIds: [] } }); persisted = true; }
     catch (e) { persistError = e.message; console.error('[ban] persist failed:', e.message); }
   }
   return { banned: false, persisted, persistError };
@@ -202,9 +216,8 @@ async function syncFromCloud() {
   const loadSafe = async (k) => { try { return { ok:true, v: await persist.loadStrict(k) }; } catch(e){ console.error('[persist] sync '+k+' failed:', e.message); return { ok:false, v:null }; } };
   const [rv, rb] = await Promise.all([loadSafe('zhimo:verifications'), loadSafe('zhimo:bannedDevices')]);
   const cv=rv.v, cb=rb.v;
-  if (cb && typeof cb === 'object') bannedDevices = { fps: cb.fps || {}, ips: cb.ips || {}, xIds: cb.xIds || {} };
-  if (cv && typeof cv === 'object') verifications = cv;
-  else if (rv.ok) persist.save('zhimo:verifications', verifications);
+  if (cb && typeof cb === 'object') { Object.assign(bannedDevices.fps, cb.fps||{}); Object.assign(bannedDevices.ips, cb.ips||{}); Object.assign(bannedDevices.xIds, cb.xIds||{}); }
+  if (cv && typeof cv === 'object') mergeVerifications(cv); else if (!rv.ok) notePersistFail(new Error('sync verifications read failed')); if(!rb.ok) notePersistFail(new Error('sync bannedDevices read failed'));
   // 合并单条封禁记录（墓碑解封不被旧整表复活）
   try {
     const bansHash = await persist.hgetall(BANS_HASH);
@@ -212,7 +225,7 @@ async function syncFromCloud() {
       if (!rec || typeof rec !== 'object') continue;
       if (rec.banned) {
         const v = verifications[id] || (verifications[id] = { voice: false, hand: false, banned: false, reports: 0, reportsFrom: [] });
-        if (!v.unbannedAt || (rec.bannedAt || 0) >= v.unbannedAt) { v.banned = true; v.bannedReason = rec.reason || v.bannedReason || '违反社区规则'; v.bannedAt = rec.bannedAt || v.bannedAt || Date.now(); }
+        if (!v.unbannedAt || (rec.bannedAt || 0) >= v.unbannedAt) { v.banned = true; v.bannedReason = rec.reason || v.bannedReason || '违反社区规则'; v.bannedAt = rec.bannedAt || v.bannedAt || Date.now(); if(rec.appealCode) v.appealCode=rec.appealCode; }
         (rec.fps || []).forEach((fp) => { bannedDevices.fps[fp] = id; });
         (rec.ips || []).forEach((ip) => { bannedDevices.ips[ip] = id; });
         if (!bannedDevices.xIds) bannedDevices.xIds = {};
@@ -220,7 +233,7 @@ async function syncFromCloud() {
         if (v.banned && v.xUserId) bannedDevices.xIds[String(v.xUserId)] = id;
       } else if (rec.unbannedAt) {
         const v = verifications[id];
-        if (v && rec.unbannedAt >= (v.bannedAt || 0)) { v.banned = false; v.bannedReason = null; v.unbannedAt = rec.unbannedAt; }
+        if (v && rec.unbannedAt >= (v.bannedAt || 0)) { v.banned = false; v.bannedReason = null; v.unbannedAt = rec.unbannedAt; v.appealCode = null; }
         for (const k of Object.keys(bannedDevices.fps)) if (bannedDevices.fps[k] === id) delete bannedDevices.fps[k];
         for (const k of Object.keys(bannedDevices.ips)) if (bannedDevices.ips[k] === id) delete bannedDevices.ips[k];
         if (!bannedDevices.xIds) bannedDevices.xIds = {};
@@ -241,7 +254,7 @@ let lastCleanup = null;
 async function cleanupOldData(force) {
   if (!persist.enabled()) return { ok:false, error:'persist disabled' };
   if (!force) {
-    const marker = await persist.loadStrict('zhimo:purge:master10').catch(()=>null);
+    let marker; try{marker=await persist.loadStrict('zhimo:purge:master10');}catch(e){notePersistFail(e);lastCleanup={skipped:true,error:'marker read failed, cleanup skipped: '+e.message};return lastCleanup;}
     if (marker) { lastCleanup = { skipped:true, at: marker.at || null }; return lastCleanup; }
   }
   const before = Object.keys(verifications).length;
@@ -461,6 +474,7 @@ app.get('/api/verify/status', anonMiddleware, (req, res) => {
     hand: !!v.hand,
     banned: !!v.banned,
     bannedReason: v.bannedReason || null,
+    appealCode: v.banned ? ensureAppealCode(req.anonId) : null,
     reports: v.reports || 0,
     decision: v.decision || null,
     isTest: !!v.isTest,
@@ -497,7 +511,7 @@ function isSecureReq(req) {
 app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
   const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
-    return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+    return res.status(403).json({ ok: false, error: '该设备已被限制使用', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   }
   const vv0 = verifications[req.anonId];
   if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
@@ -508,7 +522,7 @@ app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
 app.post('/api/verification/voice/retry', anonMiddleware, (req, res) => {
   const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
   if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) {
-    return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+    return res.status(403).json({ ok: false, error: '该设备已被限制使用', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   }
   const vv0 = verifications[req.anonId];
   if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
@@ -580,7 +594,7 @@ async function xFetch(url, token) {
 app.get('/api/auth/x/start', anonMiddleware, (req, res) => {
   if (!xConfigured()) return res.redirect('/?x=not_configured');
   const v = verifications[req.anonId];
-  if (v && v.banned) return res.redirect('/?x=banned');
+  if (v && v.banned) return res.redirect('/?x=banned&appeal=' + encodeURIComponent(appealFor(req.anonId,null,clientIp(req),typeof meId!=='undefined'?meId:null) || ''));
   const state = crypto.randomBytes(24).toString('hex');
   const verifier = crypto.randomBytes(48).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
@@ -606,10 +620,10 @@ app.get('/api/auth/x/callback', anonMiddleware, async (req, res) => {
     const me = await xFetch('https://api.x.com/2/users/me', tok.access_token);
     const meId = me && me.data && me.data.id, meName = (me && me.data && me.data.username) || '';
     if (!meId) return fail('me');
-    if (bannedDevices.xIds && bannedDevices.xIds[String(meId)]) return res.redirect('/?x=banned');
+    if (bannedDevices.xIds && bannedDevices.xIds[String(meId)]) return res.redirect('/?x=banned&appeal=' + encodeURIComponent(appealFor(req.anonId,null,clientIp(req),typeof meId!=='undefined'?meId:null) || ''));
     const v = getOrCreate(rec.anonId);
     const vCur = req.anonId !== rec.anonId ? getOrCreate(req.anonId) : v;
-    if (v.banned || vCur.banned) return res.redirect('/?x=banned');
+    if (v.banned || vCur.banned) return res.redirect('/?x=banned&appeal=' + encodeURIComponent(appealFor(req.anonId,null,clientIp(req),typeof meId!=='undefined'?meId:null) || ''));
     for (const vv of [v, vCur]) { vv.xUserId = String(meId); vv.xUsername = meName; vv.xFollowing = true; vv.xLoggedIn = true; vv.xCheckedAt = Date.now(); }
     saveState();
     if (req.anonId !== rec.anonId) res.cookie('zhimo_anon', rec.anonId, { maxAge: 365 * 24 * 3600 * 1000, httpOnly: true, sameSite: 'lax', secure: req.secure || req.headers['x-forwarded-proto'] === 'https' });
@@ -629,9 +643,9 @@ app.post('/api/verification/typing', anonMiddleware, (req, res) => {
   if (!rec || now > rec.resetAt) { rec = { count: 0, resetAt: now + 3600000 }; typingTries.set(req.anonId, rec); }
   if (rec.count >= 30) return res.status(429).json({ ok: false, error: '尝试过于频繁，请稍后再试' });
   const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0, 64) : '';
-  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok: false, error: '该设备已被限制使用' });
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok: false, error: '该设备已被限制使用', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   const v = getOrCreate(req.anonId);
-  if (v.banned) return res.status(403).json({ ok: false, error: v.bannedReason || '你已被封禁' });
+  if (v.banned) return res.status(403).json({ ok: false, error: v.bannedReason || '你已被封禁', appealCode: ensureAppealCode(req.anonId) });
   if (xConfigured() && !(v.xFollowing || v.xLoggedIn)) return res.status(403).json({ ok: false, error: '先用推特登录，登录后才能打字' });
   if (fp) v.lastFp = fp; v.lastIp = clientIp(req);
   const text = String((req.body && req.body.text) || '');
@@ -658,7 +672,7 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
   }
   rec.count++;
   const fp = req.body && typeof req.body.deviceFp === 'string' ? req.body.deviceFp.slice(0,64) : '';
-  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok:false, error:'该设备已被限制使用，邀请码不能绕过' });
+  if ((fp && bannedDevices.fps[fp]) || bannedDevices.ips[clientIp(req)]) return res.status(403).json({ ok:false, error:'该设备已被限制使用，邀请码不能绕过', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   { const vv1 = getOrCreate(req.anonId); if (fp) vv1.lastFp = fp; vv1.lastIp = clientIp(req); }
   const it = invites[code];
   if (!it) { // 分享专属码：不免验证、不绕封，只记邀请关系
@@ -775,7 +789,7 @@ app.post('/api/admin/invites', adminAuth, async (req, res) => {
 
 app.get('/api/admin/persist', adminAuth, (req, res) => {
   res.json({ ok: true, cloud: persist.enabled(), backend: persist.enabled() ? 'upstash-redis' : 'local-file',
-    verifications: Object.keys(verifications).length, invites: Object.keys(invites).length, lastCleanup });
+    verifications: Object.keys(verifications).length, invites: Object.keys(invites).length, lastCleanup, persistHealth, reportAutoban: REPORT_AUTOBAN });
 });
 app.post('/api/admin/cleanup-old', adminAuth, async (req, res) => {
   try { res.json(await cleanupOldData(true)); }
@@ -838,6 +852,7 @@ app.get('/api/admin/records', adminAuth, (req, res) => {
     videoAt: v.videoAt || null,
     banned: !!v.banned,
     bannedReason: v.bannedReason || null,
+    appealCode: v.banned ? ensureAppealCode(anonId) : null,
     reports: v.reports || 0,
     reportsFrom: v.reportsFrom || [],
     reportTranscripts: (v.reportTranscripts || []).filter((x) => Date.now() - x.at < 7 * 24 * 3600 * 1000),
@@ -924,6 +939,14 @@ app.post('/api/admin/ban', adminAuth, async (req, res) => {
   res.json({ ok: true, ...out });
 });
 
+app.post('/api/admin/unban-by-appeal', adminAuth, async (req, res) => {
+  const code = String((req.body||{}).appealCode||'').trim().toUpperCase().replace(/\s+/g,'');
+  if (!code) return res.status(400).json({ ok:false, error:'缺少申诉码' });
+  const entry = Object.entries(verifications).find(([,v])=>v&&v.banned&&String(v.appealCode||'').toUpperCase()===code);
+  if (!entry) return res.status(404).json({ ok:false, error:'申诉码不存在或已解封' });
+  const out = await applyUnban(entry[0]);
+  res.json({ ok:true, anonId: entry[0], ...out });
+});
 // ==================== Socket.IO 聊天 ====================
 const waiting = new Map(); // socketId -> { anonId, topic, ts }
 const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, createdAt }

@@ -876,7 +876,7 @@ function initFollowGate() {
     hint.dataset.xmsg = '1';
     if (x === 'ok') hint.textContent = '推特登录成功，打字框已解锁';
     else if (x === 'not_configured') hint.textContent = '推特登录还没配置好，先点上面关注、回来解锁打字';
-    else if (x === 'banned') hint.textContent = '该身份已被限制使用';
+    else if (x === 'banned') { const ap=new URLSearchParams(location.search).get('appeal'); hint.textContent = '该身份已被限制使用' + (ap ? '，申诉码：' + ap + '（发给管理员可申请解封）' : ''); }
     else hint.textContent = (q.get('reason') === 'quota')
       ? '推特接口额度不足或被限制（403），暂时登录不了，请稍后再试；邀请码和管理员入口不受影响'
       : '推特登录没成功，请重试；邀请码和管理员入口不受影响';
@@ -1346,7 +1346,7 @@ function getSocket() {
   socket.on('online_count', (data) => {
     if (!data || typeof data.online !== 'number') return;
     const el = $('onlineCount'); if (el) el.textContent = data.online;
-    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人';
+    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人'; const st=$('sheOnlineTop'); if(st) st.textContent='她在线 · '+data.online+' 人';
     const sw = $('sheOnlineWait'); if (sw) sw.textContent = '她在线 · ' + data.online + ' 人';
   });
   socket.on('mode_counts', (d) => {
@@ -1362,7 +1362,7 @@ function getSocket() {
     set('mcFriend', d.friendChat || 0);
     const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
     // 四档已合并为一个匹配池，卡片只显示氛围偏好，不再分档显示人数
-    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
+    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; const st=$('sheOnlineTop'); if(st)st.textContent='她在线 · '+d.online+' 人'; const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
     const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
     const wg=$('waitGroupCnt'); if(wg)wg.textContent=(g.random||0)+' 人';
     const wv=$('waitVoiceCnt'); if(wv)wv.textContent=(d.voiceTotal||0)+' 人';
@@ -2718,7 +2718,7 @@ function onControlEvent(d){ if(!d) return;
   else if(d.type==='auth'){ addMessage('系统',d.authorized?'🎛️ 对方已授权操控，上限 '+(d.maxLevel||5)+' 档。':'对方已关闭操控授权。',false,true); }
 }
 
-// master22 跨年：大卡走原匹配、倒计时、雪花
+// master23 跨年：大卡走原匹配、倒计时、雪花
 (function(){
   var ny=document.getElementById('nyStart'), st=document.getElementById('start');
   if(ny&&st) ny.addEventListener('click',function(){st.click();});
