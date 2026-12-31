@@ -851,7 +851,7 @@ $('enterBtn').onclick = () => {
 // ==================== 打字验证（master14 替代语音） ====================
 const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
 let typingBusy = false, typingStartedAt = 0;
-// master19: X 登录只借身份不查关注（未配置密钥时降级为点关注解锁）
+// master20: X 登录只借身份不查关注（未配置密钥时降级为点关注解锁）
 let followUnlocked = false, followPending = false, xConfigured = null;
 function followRender() {
   const input = $('typingInput'), btn = $('followX'), txt = $('followXText'), hint = $('followXHint');
@@ -861,7 +861,7 @@ function followRender() {
   }
   if (btn) btn.classList.toggle('done', followUnlocked);
   if (txt) txt.textContent = followUnlocked ? '已用推特登录 · 已解锁' : '用推特登录';
-  if (hint && !hint.dataset.xmsg) hint.textContent = followUnlocked ? '打字框已解锁，开始打下面这句话' : '借一下你的推特头像和名字认人，登录成功就能打字';
+  if (hint && !hint.dataset.xmsg) hint.textContent = followUnlocked ? '打字框已解锁，开始打下面这句话' : '先关注 @Nothneo8，回来用推特登录就能打字';
 }
 function followUnlock() { // 仅未配置 X 密钥时的降级路径
   if (xConfigured !== false || (!followPending && !followUnlocked)) return;
