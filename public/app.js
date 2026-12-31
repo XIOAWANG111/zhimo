@@ -851,6 +851,34 @@ $('enterBtn').onclick = () => {
 // ==================== 打字验证（master14 替代语音） ====================
 const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
 let typingBusy = false, typingStartedAt = 0;
+// master16: 关注 @Nothneo8 后才能打字（网页只能检测点了关注并回来，无法验证真关注）
+let followUnlocked = false, followPending = false;
+try { followUnlocked = localStorage.getItem('zhimo_follow_x') === '1'; } catch {}
+function followRender() {
+  const input = $('typingInput'), btn = $('followX'), txt = $('followXText'), hint = $('followXHint');
+  if (input) {
+    input.disabled = !followUnlocked;
+    input.placeholder = followUnlocked ? '在这里打字，打对整句才能进入' : '先关注 @Nothneo8，回来才能打字';
+  }
+  if (btn) btn.classList.toggle('done', followUnlocked);
+  if (txt) txt.textContent = followUnlocked ? '已解锁 · @Nothneo8' : '关注 @Nothneo8 后才能打字';
+  if (hint) hint.textContent = followUnlocked ? '打字框已解锁，开始打下面这句话' : '点上面关注，回来打字框自动解锁';
+}
+function followUnlock() {
+  if (!followPending && !followUnlocked) return;
+  followPending = false; followUnlocked = true;
+  try { localStorage.setItem('zhimo_follow_x', '1'); } catch {}
+  followRender();
+  const m = $('typingStatus'); if (m) m.textContent = '已解锁，开始打字吧。';
+}
+function initFollowGate() {
+  const btn = $('followX'); if (!btn) return;
+  btn.addEventListener('click', () => { if (!followUnlocked) followPending = true; });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) followUnlock(); });
+  window.addEventListener('focus', followUnlock);
+  window.addEventListener('pageshow', followUnlock);
+  followRender();
+}
 function typingRender() {
   const input = $('typingInput'); if (!input) return;
   const val = input.value;
@@ -893,6 +921,7 @@ function fireworks() {
 }
 async function submitTyping() {
   if (typingBusy) return;
+  if (!followUnlocked) { const m = $('typingStatus'); if (m) m.textContent = '先关注 @Nothneo8，回来才能打字。'; return; }
   const input = $('typingInput'), msg = $('typingStatus');
   if (!input || input.value !== TYPING_SENTENCE) { if (msg) msg.textContent = '有字或标点不对，一个都不能少。'; return; }
   typingBusy = true; typingRender();
@@ -912,6 +941,7 @@ async function submitTyping() {
   finally { typingBusy = false; typingRender(); }
 }
 function initTypingEntry() {
+  initFollowGate();
   const input = $('typingInput'); if (!input) return;
   const block = (e) => { e.preventDefault(); const m = $('typingStatus'); if (m) m.textContent = '不能复制粘贴，自己一个字一个字打。'; };
   ['paste', 'copy', 'cut', 'drop'].forEach((ev) => input.addEventListener(ev, block));

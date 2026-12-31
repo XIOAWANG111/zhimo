@@ -744,3 +744,11 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opa
 #gate .typing-count{margin-top:8px;color:rgba(255,247,232,.6)}
 #gate #typingSubmit{height:54px;font-size:17px;width:100%}
 .fireworks{position:fixed;inset:0;pointer-events:none;z-index:9999}
+
+/* master16 关注推特解锁打字 */
+#gate .follow-x{display:flex;align-items:center;justify-content:center;gap:10px;max-width:360px;margin:22px auto 0;padding:15px 20px;border-radius:99px;background:#000;color:#fff!important;text-decoration:none;font-size:16px;font-weight:600;letter-spacing:.02em;border:1px solid rgba(255,247,232,.35);box-shadow:0 12px 28px rgba(0,0,0,.35);-webkit-tap-highlight-color:transparent}
+#gate .follow-x:active{transform:scale(.98)}
+#gate .follow-x-logo{font-size:19px;line-height:1}
+#gate .follow-x.done{background:rgba(255,247,232,.1);color:#e9c96e!important;border-color:rgba(233,201,110,.55);box-shadow:none}
+#gate .follow-x-hint{margin:10px auto 0;font-size:13px;color:rgba(255,233,201,.65)}
+#gate .typing-input:disabled{opacity:.45}

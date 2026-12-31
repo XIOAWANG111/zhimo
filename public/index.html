@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master15">
+<link rel="stylesheet" href="/style.css?v=master16">
 </head>
 <body>
 
@@ -20,6 +20,8 @@
     <h1 class="brand-h1">指茉</h1>
     <p class="hero-sub">门 后 有 人</p>
     <p class="declare"><b>这扇门，只为她开。</b><span>拉拉专属 · 成年女性匿名聊天<br>男生止步，姐姐请进。</span></p>
+    <a class="follow-x" id="followX" href="https://x.com/Nothneo8" target="_blank" rel="noopener"><span class="follow-x-logo">𝕏</span><span id="followXText">关注 @Nothneo8 后才能打字</span></a>
+    <p class="follow-x-hint" id="followXHint">点上面关注，回来打字框自动解锁</p>
   </section>
 
 
@@ -29,7 +31,7 @@
     <h2 class="verify-title">先打下这句话</h2>
     <p class="hint verify-sub">自己一个字一个字打 · 标点一个都不能少 · 不能复制粘贴</p>
     <div class="voice-script typing-script" id="typingScript" aria-label="需要打出的整句">如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。</div>
-    <textarea class="typing-input" id="typingInput" rows="3" placeholder="在这里打字，打对整句才能进入" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <textarea class="typing-input" id="typingInput" rows="3" placeholder="先关注 @Nothneo8，回来才能打字" disabled autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
     <div class="typing-progress"><span id="typingBar"></span></div>
     <p class="tiny typing-count" id="typingCount">0 / 44 字（含标点）</p>
     <div class="voice-actions">
@@ -309,6 +311,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master15"></script>
+<script src="/app.js?v=master16"></script>
 </body>
 </html>
