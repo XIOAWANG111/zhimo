@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master20">
+<link rel="stylesheet" href="/style.css?v=master21">
 </head>
 <body>
 
@@ -91,6 +91,13 @@
   </section>
 
   <section id="setup">
+    <div class="ny-hero" aria-hidden="true">
+      <div class="ny-top"><span>深夜了</span><span class="ny-badge">✦ 跨年 · 羊年</span></div>
+      <div class="ny-hello">快到了吗？<br>……再等她一下。</div>
+      <div class="ny-vert">等她开门</div>
+      <div class="ny-year">2026 — ✦ — 2027</div>
+      <div class="ny-snow" id="nySnow"></div>
+    </div>
     <h2 class="page-title serif">今晚，想遇见怎样的她？</h2>
     <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnline">她在线 · … 人</span></p>
     <p class="whisper">拉拉专属 · 成年女性匿名聊天</p>
@@ -121,7 +128,9 @@
         <small class="topic-desc">帘子后面，有人陪你</small>
       </label>
     </fieldset>
-    <button class="go serif" id="start">推门进去</button>
+    <button class="ny-big" id="nyStart" type="button"><span class="ny-go">→</span><b class="serif">联机匹配</b><span>配一个也没睡的她，一起等零点<br>羊年跨年 · 小茉羊陪你</span></button>
+    <p class="ny-cd" id="nyCd">今晚，和她一起跨年</p>
+    <button class="go serif hidden" id="start">推门进去</button>
     <div class="mode-counts playing-now" id="modeCounts">
       <h3 class="serif">现在大家都在玩什么</h3>
       <div class="mode-chips nums">
@@ -312,6 +321,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master20"></script>
+<script src="/app.js?v=master21"></script>
 </body>
 </html>

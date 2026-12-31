@@ -2717,3 +2717,18 @@ function onControlEvent(d){ if(!d) return;
   else if(d.type==='stop'){ ctrl.level=0; ctrl.stopped=false; addMessage('系统','■ 已立刻停止，档位归零，可重新点档位。',false,true); renderCtrl(); }
   else if(d.type==='auth'){ addMessage('系统',d.authorized?'🎛️ 对方已授权操控，上限 '+(d.maxLevel||5)+' 档。':'对方已关闭操控授权。',false,true); }
 }
+
+// master21 跨年：大卡走原匹配、倒计时、雪花
+(function(){
+  var ny=document.getElementById('nyStart'), st=document.getElementById('start');
+  if(ny&&st) ny.addEventListener('click',function(){st.click();});
+  var snow=document.getElementById('nySnow');
+  if(snow){for(var i=0;i<34;i++){var n=document.createElement('i');var z=2+Math.random()*3;n.style.cssText='left:'+(Math.random()*100)+'%;width:'+z+'px;height:'+z+'px;opacity:'+(.35+Math.random()*.55)+';animation-duration:'+(6+Math.random()*6)+'s;animation-delay:'+(-Math.random()*8)+'s';snow.appendChild(n);}}
+  var cd=document.getElementById('nyCd');
+  function tick(){if(!cd)return;var now=new Date(),end=new Date(now.getFullYear()+1,0,1),diff=end-now;
+    if(diff<=0){cd.innerHTML='<b>新年快乐</b> · 姐姐，今年也一起';return;}
+    var h=Math.floor(diff/3600000),m=Math.floor(diff%3600000/60000),sec=Math.floor(diff%60000/1000);
+    function p(x){return (x<10?'0':'')+x;}
+    cd.innerHTML='距 2027 还有 <b>'+p(h)+':'+p(m)+':'+p(sec)+'</b> · 和她一起等零点';}
+  tick();setInterval(tick,1000);
+})();
