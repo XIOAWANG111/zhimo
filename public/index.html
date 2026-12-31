@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d3b2e">
 <title>指茉 · 深夜遇见同频的她</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Cg fill=%27%23faf5e9%27%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(72 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(144 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(216 50 50)%27/%3E%3Cellipse cx=%2750%27 cy=%2727%27 rx=%2712%27 ry=%2723%27 transform=%27rotate(288 50 50)%27/%3E%3C/g%3E%3Ccircle cx=%2750%27 cy=%2750%27 r=%2713%27 fill=%27%23c2184f%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/style.css?v=master21">
+<link rel="stylesheet" href="/style.css?v=master22">
 </head>
 <body>
 
@@ -92,7 +92,7 @@
 
   <section id="setup">
     <div class="ny-hero" aria-hidden="true">
-      <div class="ny-top"><span>深夜了</span><span class="ny-badge">✦ 跨年 · 羊年</span></div>
+      <div class="ny-top"><span>深夜了</span><span><span class="ny-dot">●</span> 她在线 · 一起等零点</span></div>
       <div class="ny-hello">快到了吗？<br>……再等她一下。</div>
       <div class="ny-vert">等她开门</div>
       <div class="ny-year">2026 — ✦ — 2027</div>
@@ -102,33 +102,34 @@
     <p class="online-total"><span class="online-dot" aria-hidden="true"></span><span id="sheOnline">她在线 · … 人</span></p>
     <p class="whisper">拉拉专属 · 成年女性匿名聊天</p>
     <p class="whisper pool-hint">选个氛围偏好就行 · 四档同一个池，先配到真人，偏好相近优先</p>
+    <p class="ny-play">今 晚 ， 想 怎 么 玩</p>
+    <button class="ny-big" id="nyStart" type="button"><span class="ny-go">→</span><b class="serif">联机匹配</b><span>配一个也没睡的她，一起等零点<br>羊年跨年 · 小茉羊陪你</span></button>
     <fieldset class="topics">
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="normal" checked>
         <span class="topic-tag">慢慢靠近</span>
         <span class="topic-title"><b class="serif">浅浅闲聊</b><span class="topic-count">氛围偏好</span></span>
-        <small class="topic-desc">先坐在她身边，慢慢说</small>
+        <small class="topic-desc">慢慢聊，陪你等零点</small>
       </label>
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="random">
         <span class="topic-tag">心跳加速</span>
         <span class="topic-title"><b class="serif">暧昧拉扯</b><span class="topic-count">氛围偏好</span></span>
-        <small class="topic-desc">她说一句，你靠近一点</small>
+        <small class="topic-desc">心跳快一点</small>
       </label>
       <label class="topic-card">
         <input type="radio" autocomplete="off" name="topic" value="adult">
         <span class="topic-tag">别装矜持</span>
         <span class="topic-title"><b class="serif">直接聊骚</b><span class="topic-count">氛围偏好</span></span>
-        <small class="topic-desc">想要什么，贴着耳朵说</small>
+        <small class="topic-desc">不用绕弯子</small>
       </label>
       <label class="topic-card ziwei">
         <input type="radio" autocomplete="off" name="topic" value="ziwei">
         <span class="topic-tag">等不及了</span>
         <span class="topic-title"><b class="serif">紫薇着急版</b><span class="topic-count">氛围偏好</span></span>
-        <small class="topic-desc">帘子后面，有人陪你</small>
+        <small class="topic-desc">现在就要她</small>
       </label>
     </fieldset>
-    <button class="ny-big" id="nyStart" type="button"><span class="ny-go">→</span><b class="serif">联机匹配</b><span>配一个也没睡的她，一起等零点<br>羊年跨年 · 小茉羊陪你</span></button>
     <p class="ny-cd" id="nyCd">今晚，和她一起跨年</p>
     <button class="go serif hidden" id="start">推门进去</button>
     <div class="mode-counts playing-now" id="modeCounts">
@@ -321,6 +322,6 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
-<script src="/app.js?v=master21"></script>
+<script src="/app.js?v=master22"></script>
 </body>
 </html>

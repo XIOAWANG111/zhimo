@@ -2718,7 +2718,7 @@ function onControlEvent(d){ if(!d) return;
   else if(d.type==='auth'){ addMessage('系统',d.authorized?'🎛️ 对方已授权操控，上限 '+(d.maxLevel||5)+' 档。':'对方已关闭操控授权。',false,true); }
 }
 
-// master21 跨年：大卡走原匹配、倒计时、雪花
+// master22 跨年：大卡走原匹配、倒计时、雪花
 (function(){
   var ny=document.getElementById('nyStart'), st=document.getElementById('start');
   if(ny&&st) ny.addEventListener('click',function(){st.click();});
