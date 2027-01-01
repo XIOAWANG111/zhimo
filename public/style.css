@@ -773,3 +773,14 @@ body{background:radial-gradient(300px 240px at 50% 8%,rgba(255,183,120,.20),tran
 #gameConfirm button{padding:16px;border-radius:99px;font-size:16px;font-weight:800}
 .game-options button{min-height:60px;font-size:16px;border-radius:16px;width:100%;margin:6px 0}
 #gameClose{width:100%;padding:16px;border-radius:99px;font-size:16px;font-weight:700;margin-top:10px}
+
+/* master30 申诉码大卡 */
+.appeal-overlay{position:fixed;inset:0;z-index:200;background:rgba(6,10,8,.72);display:grid;place-items:center;padding:18px;backdrop-filter:blur(5px)}
+.appeal-overlay.hidden{display:none}
+.appeal-box{background:#fff8ec;color:#2a1218;border-radius:24px;padding:24px 20px;max-width:420px;width:100%;text-align:center;box-shadow:0 18px 44px rgba(0,0,0,.45)}
+.appeal-box h2{margin:0 0 6px;font-size:22px}
+.appeal-why{color:#8a5a66;font-size:13px;margin:0 0 14px;line-height:1.6}
+.appeal-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:30px;font-weight:800;letter-spacing:2px;background:#fdeef2;border:2px dashed #c2184f;border-radius:16px;padding:16px 6px;color:#a30f42;word-break:break-all;user-select:all;-webkit-user-select:all}
+.appeal-copy{width:100%;margin-top:14px;background:#c2184f;color:#fff;border:0;border-radius:999px;padding:15px;font-size:17px;font-weight:700;cursor:pointer}
+.appeal-tip{font-size:14px;line-height:1.8;color:#5b3540;margin:14px 2px 0;text-align:left}
+.appeal-tip b{color:#a30f42}

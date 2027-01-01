@@ -516,7 +516,7 @@ app.post('/api/verification/voice/init', anonMiddleware, (req, res) => {
     return res.status(403).json({ ok: false, error: '该设备已被限制使用', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   }
   const vv0 = verifications[req.anonId];
-  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
+  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁', appealCode: ensureAppealCode(req.anonId) });
   if (vv0) { if (fp) vv0.lastFp = fp; vv0.lastIp = clientIp(req); }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
@@ -527,7 +527,7 @@ app.post('/api/verification/voice/retry', anonMiddleware, (req, res) => {
     return res.status(403).json({ ok: false, error: '该设备已被限制使用', appealCode: appealFor(req.anonId, fp, clientIp(req), null) });
   }
   const vv0 = verifications[req.anonId];
-  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁' });
+  if (vv0 && vv0.banned) return res.status(403).json({ ok: false, error: vv0.bannedReason || '你已被封禁', appealCode: ensureAppealCode(req.anonId) });
   if (vv0) { if (fp) vv0.lastFp = fp; vv0.lastIp = clientIp(req); }
   const out = voiceVerify.init(req.anonId, req.body || {}, { ip: clientIp(req), ua: req.headers['user-agent'] || '', ...isSecureReq(req) });
   res.status(out.status).json(out.body);
@@ -577,6 +577,10 @@ app.get('/api/verification/status', anonMiddleware, (req, res) => {
   if (v && v.voice && v.hand && !v.banned && ['admin','typing','invite_code'].includes(v.voice_verified_method)) {
     st.voiceVerified = true; st.method = v.voice_verified_method;
   }
+  // master30: 刷新也要能找回申诉码——身份/设备/IP 任一被封都下发
+  st.appealCode = appealFor(req.anonId, null, clientIp(req), null);
+  st.banned = !!st.appealCode;
+  st.bannedReason = st.banned ? ((v && v.bannedReason) || '违反社区规则') : null;
   res.json(st);
 });
 
@@ -681,14 +685,14 @@ app.post('/api/verification/invite', anonMiddleware, async (req, res) => {
     const entry = Object.entries(verifications).find(([,x])=>x&&x.shareCode===code);
     if (!entry) return res.status(403).json({ ok: false, error: '邀请码不存在' });
     const [inviterId, inviter] = entry; const v0 = getOrCreate(req.anonId);
-    if (v0.banned) return res.status(403).json({ ok:false, error:'该身份已被暂停，邀请码不能绕过' });
+    if (v0.banned) return res.status(403).json({ ok:false, error:'该身份已被暂停，邀请码不能绕过', appealCode: ensureAppealCode(req.anonId) });
     if (inviterId === req.anonId) return res.status(400).json({ ok:false, error:'不能邀请自己' });
     if (inviter.banned) return res.status(403).json({ ok:false, error:'邀请码无效' });
     if (!v0.inviteCredited && !v0.invitedBy) { v0.invitedBy = inviterId; v0.invitedAt = now; saveState(); }
     return res.json({ ok:true, share:true, needVoice:true, message:'已记下姐妹邀请，请完成打字验证，验证照常进行' });
   }
   const v = getOrCreate(req.anonId);
-  if (v.banned) return res.status(403).json({ ok: false, error: '该身份已被暂停匹配，无法使用邀请码' });
+  if (v.banned) return res.status(403).json({ ok: false, error: '该身份已被暂停匹配，无法使用邀请码', appealCode: ensureAppealCode(req.anonId) });
   if (!Array.isArray(it.usedBy)) it.usedBy = [];
   // 幂等优先：本身份已凭此码通过过，直接恢复免验证（不重复计次，也不受此后用尽/过期/吊销影响）
   const already = it.usedBy.some((u) => u.anonId === req.anonId);

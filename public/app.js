@@ -848,6 +848,52 @@ $('enterBtn').onclick = () => {
 };
 
 
+
+// ==================== 申诉码大卡（master30：被封任何入口都醒目显示，刷新还在） ====================
+function showAppeal(code, reason) {
+  code = String(code || '').trim().toUpperCase();
+  if (!code) return false;
+  try { localStorage.setItem('zhimo_appeal_code', code); } catch {}
+  let el = document.getElementById('appealCard');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'appealCard'; el.className = 'appeal-overlay';
+    el.innerHTML = '<div class="appeal-box" role="alertdialog" aria-label="账号已被封禁">'
+      + '<h2>这个账号已被封禁</h2><p class="appeal-why"></p>'
+      + '<div class="appeal-code"></div>'
+      + '<button type="button" class="appeal-copy">一键复制申诉码</button>'
+      + '<p class="appeal-tip">1. 点上面按钮复制（也可以截图保存）<br>2. 把申诉码<b>发给管理员</b>，说明情况<br>3. 管理员核对后解封，解封后刷新即可进入<br>申诉码刷新页面也还在，别弄丢。</p></div>';
+    document.body.appendChild(el);
+    el.querySelector('.appeal-copy').addEventListener('click', async (e) => {
+      const c = el.querySelector('.appeal-code').textContent.trim();
+      try { await navigator.clipboard.writeText(c); e.target.textContent = '已复制 ✓ 发给管理员吧'; }
+      catch (_) {
+        const ta = document.createElement('textarea'); ta.value = c; document.body.appendChild(ta);
+        ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {}
+        ta.remove(); e.target.textContent = ok ? '已复制 ✓ 发给管理员吧' : '长按上面大字复制';
+      }
+    });
+  }
+  el.querySelector('.appeal-code').textContent = code;
+  el.querySelector('.appeal-why').textContent = reason ? ('原因：' + reason + '。如认为误封，把下面申诉码发给管理员') : '如认为误封，把下面申诉码发给管理员';
+  el.classList.remove('hidden');
+  return true;
+}
+function clearAppeal() {
+  try { localStorage.removeItem('zhimo_appeal_code'); } catch {}
+  const el = document.getElementById('appealCard'); if (el) el.classList.add('hidden');
+}
+// 页面一打开就找回：URL 带码（推特回来）或本机存过，先亮卡；服务端状态再校准
+(function restoreAppeal() {
+  try {
+    const q = new URLSearchParams(location.search);
+    const fromUrl = q.get('appeal');
+    const saved = localStorage.getItem('zhimo_appeal_code');
+    if (fromUrl) showAppeal(fromUrl);
+    else if (saved) showAppeal(saved);
+  } catch {}
+})();
+
 // ==================== 打字验证（master14 替代语音） ====================
 const TYPING_SENTENCE = '如果我是男的，断子绝孙，全家死绝，永世不得超生，天打雷劈，不得好死。以此为誓，绝无戏言。';
 let typingBusy = false, typingStartedAt = 0;
@@ -876,7 +922,7 @@ function initFollowGate() {
     hint.dataset.xmsg = '1';
     if (x === 'ok') hint.textContent = '推特登录成功，打字框已解锁';
     else if (x === 'not_configured') hint.textContent = '推特登录还没配置好，先点上面关注、回来解锁打字';
-    else if (x === 'banned') { const ap=new URLSearchParams(location.search).get('appeal'); hint.textContent = '该身份已被限制使用' + (ap ? '，申诉码：' + ap + '（发给管理员可申请解封）' : ''); }
+    else if (x === 'banned') { const ap=new URLSearchParams(location.search).get('appeal'); hint.textContent = '该身份已被限制使用'; if (ap) showAppeal(ap); }
     else hint.textContent = (q.get('reason') === 'quota')
       ? '推特接口额度不足或被限制（403），暂时登录不了，请稍后再试；邀请码和管理员入口不受影响'
       : '推特登录没成功，请重试；邀请码和管理员入口不受影响';
@@ -891,6 +937,8 @@ function initFollowGate() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) followUnlock(); });
   window.addEventListener('focus', followUnlock);
   fetch('/api/verification/status').then((r) => r.json()).then((st) => {
+    if (st && st.banned && st.appealCode) showAppeal(st.appealCode, st.bannedReason);
+    else if (st && !st.banned) clearAppeal();
     xConfigured = !!(st && st.xConfigured);
     if (st && (st.xFollowing || st.xLoggedIn)) followUnlocked = true;
     else if (!xConfigured) { try { followUnlocked = localStorage.getItem('zhimo_follow_x') === '1'; } catch {} }
@@ -951,7 +999,7 @@ async function submitTyping() {
       body: JSON.stringify({ text: input.value, deviceFp: deviceFingerprint() }),
     });
     const d = await res.json().catch(() => null);
-    if (!res.ok || !d || !d.ok) { if (msg) msg.textContent = (d && d.error) || '核验失败，请重试。'; return; }
+    if (!res.ok || !d || !d.ok) { if (msg) msg.textContent = (d && d.error) || '核验失败，请重试。'; if (d && d.appealCode) showAppeal(d.appealCode, d.error); return; }
     voicePassed = true;
     fireworks();
     $('doneText').textContent = '打字验证已通过，进入匹配后请遵守社区规则。';
@@ -1004,7 +1052,7 @@ $('testActivate').onclick = async () => {
     const res = await fetch('/api/test/activate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, deviceFp: (typeof deviceFingerprint==='function'?deviceFingerprint():'') }),
     });
     const d = await res.json();
     if (!res.ok || !d.ok) { msg.textContent = d.error || '激活失败。'; return; }
@@ -1039,10 +1087,11 @@ async function submitInvite() {
     const res = await fetch('/api/verification/invite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, deviceFp: (typeof deviceFingerprint==='function'?deviceFingerprint():'') }),
     });
     const d = await res.json().catch(() => null);
     if (!res.ok || !d || !d.ok) {
+      if (d && d.appealCode) showAppeal(d.appealCode, d.error);
       msg.textContent = (d && d.error) || '邀请码核验失败，请重试。';
       msg.classList.add('bad');
       return;
@@ -1469,6 +1518,10 @@ function getSocket() {
   });
   socket.on('error_message', (data) => {
     finish();
+    if (data && data.code === 'banned') {
+      $('gate').classList.remove('hidden'); $('main').classList.add('hidden'); voicePassed = false;
+      showAppeal(data.appealCode, data.message); return;
+    }
     if (data && data.code === 'gate') {
       // 服务端验证记录失效（如 Render 重启清空数据）：回到验证门，给用户验证入口/测试入口
       $('gate').classList.remove('hidden');
