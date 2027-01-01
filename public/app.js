@@ -1312,10 +1312,10 @@ function healConnection() {
 function getSocket() {
   if (socket) return socket;
   // 显式重连策略：无限次重连 + 快速退避，配合服务端 90s 心跳容忍，切后台回前台能自动恢复
-  socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'],
+  window.__zmSocket=null; socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'],
     timeout: 10000, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 800,
     reconnectionDelayMax: 3000 });
-  socket.on('connect', () => {
+  window.__zmSocket=socket; socket.on('connect', () => {
     if (matched && session) {
       const previous = session, connection = socket.id;
       socket.timeout(10000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
@@ -1346,7 +1346,7 @@ function getSocket() {
   socket.on('online_count', (data) => {
     if (!data || typeof data.online !== 'number') return;
     const el = $('onlineCount'); if (el) el.textContent = data.online;
-    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人'; document.querySelectorAll('.topic-count').forEach(e=>e.textContent='她在线 · '+data.online);
+    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人'; 
     const sw = $('sheOnlineWait'); if (sw) sw.textContent = '她在线 · ' + data.online + ' 人';
   });
   socket.on('mode_counts', (d) => {
@@ -1362,7 +1362,7 @@ function getSocket() {
     set('mcFriend', d.friendChat || 0);
     const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
     // 四档已合并为一个匹配池，卡片只显示氛围偏好，不再分档显示人数
-    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; document.querySelectorAll('.topic-count').forEach(e=>e.textContent='她在线 · '+d.online); const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
+    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人';  const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
     const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
     const wg=$('waitGroupCnt'); if(wg)wg.textContent=(g.random||0)+' 人';
     const wv=$('waitVoiceCnt'); if(wv)wv.textContent=(d.voiceTotal||0)+' 人';

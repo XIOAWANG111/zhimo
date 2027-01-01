@@ -52,7 +52,7 @@ section[id]{scroll-margin-top:64px}
 
   <div id="panel" hidden>
     <h1>后台审核<small>邀请码在最上面 · 待复核优先 · 操作实时生效</small></h1>
-    <nav class="admin-nav"><a href="#inviteCard">邀请码</a><a href="#voiceList">语音复核</a><a href="#reports">举报</a><a href="#photoList">聊天照片</a><a href="#bannedList">已封禁</a><a href="#list">全部用户</a></nav>
+    <nav class="admin-nav"><a href="#inviteCard">邀请码</a><a href="#voiceList">语音复核</a><a href="#reports">举报</a><a href="#photoList">聊天照片</a><a href="#bannedList">已封禁</a><a href="#m26Card">认证/动态</a><a href="#list">全部用户</a></nav>
     <p style="color:var(--muted)"><span id="pendingCount"></span> 条待复核 · <button class="secondary" id="refresh" style="padding:5px 10px">刷新</button> · <button class="secondary" id="logout" style="padding:5px 10px">退出</button></p>
     <div class="card" id="inviteCard">
       <h2 class="iv-title">邀请码 · 免语音验证</h2>
@@ -68,6 +68,7 @@ section[id]{scroll-margin-top:64px}
       <div id="ivNew"></div>
       <div id="ivList"></div>
     </div>
+    <div class="card" id="m26Card"><h2 class="iv-title">已验证女生 / 主播认证 / 动态帖子</h2><p class="meta" id="m26Msg">加载中…</p><div id="m26List"></div><h3>动态帖子（举报优先）</h3><div id="m26Posts"></div></div>
     <section id="voiceList"></section>
     <section id="reports"></section>
     <section id="photoList"></section>
@@ -329,6 +330,18 @@ $('list').addEventListener('click', async (e) => {
 });
 
 if (token) showPanel();
+</script>
+<script>
+async function loadM26(){ if(!token)return; const d=await api('/api/admin/m26'); const box=document.getElementById('m26List'),pb=document.getElementById('m26Posts'),msg=document.getElementById('m26Msg'); if(!d||!d.ok){msg.textContent='加载失败：'+((d&&d.error)||'');return;}
+ msg.textContent='云保存：'+(d.persisted?'正常':'可能失败/本地模式，操作结果会明示');
+ const rows=d.applications||[]; box.innerHTML=rows.length?rows.map(r=>'<div class="iv-row"><div><b>'+esc(r.type==='streamer'?'主播蓝牌':'已验证女生粉牌')+'</b> <span class="badge">'+esc(r.status)+'</span><div class="meta">'+esc(r.anonId)+(r.xUsername?' · @'+esc(r.xUsername):'')+(r.link?' · '+esc(r.link):'')+'</div></div><div class="actions"><button class="good" data-m26-review="'+esc(r.anonId)+'|'+esc(r.type)+'|1">通过发牌</button><button class="danger" data-m26-review="'+esc(r.anonId)+'|'+esc(r.type)+'|0">拒绝</button></div></div>').join(''):'<p class="meta">暂无认证申请</p>';
+ const posts=d.posts||[]; pb.innerHTML=posts.length?posts.map(x=>'<div class="iv-row"><div>'+esc(x.text)+'<div class="meta">'+esc(x.nick||'')+' · 举报 '+(x.reports||0)+' · 点赞 '+(x.likes||0)+'</div></div><button class="danger" data-m26-del="'+esc(x.id)+'">删帖</button></div>').join(''):'<p class="meta">暂无动态</p>';}
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.m26Review){const [anonId,type,ap]=b.dataset.m26Review.split('|');const d=await api('/api/admin/m26/review',{method:'POST',body:JSON.stringify({anonId,type,approve:ap==='1'})});document.getElementById('m26Msg').textContent=d&&d.ok?('已处理，云保存：'+(d.persisted?'成功':'失败/未持久化 '+(d.persistError||''))):('失败：'+((d&&d.error)||''));loadM26();}
+ if(b.dataset.m26Del){const d=await api('/api/admin/m26/post-delete',{method:'POST',body:JSON.stringify({id:b.dataset.m26Del})});document.getElementById('m26Msg').textContent=d&&d.ok?'已删帖':'删帖失败';loadM26();}});
+const _showPanel=showPanel; showPanel=function(){_showPanel();loadM26();};
+document.getElementById('refresh').addEventListener('click',loadM26);
+if(token)loadM26();
 </script>
 </body>
 </html>

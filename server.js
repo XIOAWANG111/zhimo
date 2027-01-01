@@ -60,6 +60,7 @@ function mergeRecord(cur,rec){
   cur.voice=!!(cur.voice||rec.voice); cur.hand=!!(cur.hand||rec.hand);
   if(!cur.xUserId&&rec.xUserId){cur.xUserId=rec.xUserId;cur.xUsername=rec.xUsername||cur.xUsername;}
   if(!cur.appealCode&&rec.appealCode)cur.appealCode=rec.appealCode;
+  if(rec.m26&&!cur.m26)cur.m26=rec.m26; else if(rec.m26&&cur.m26){for(const k of ['verifiedGirl','streamer'])if(rec.m26[k]&&rec.m26[k].status==='approved')cur.m26[k]=rec.m26[k]; if(!cur.m26.recoveryHash&&rec.m26.recoveryHash)cur.m26.recoveryHash=rec.m26.recoveryHash;}
   cur.lastSeenAt=Math.max(cur.lastSeenAt||0,rec.lastSeenAt||0)||cur.lastSeenAt;
   const rt=Math.max(rec.bannedAt||0,rec.unbannedAt||0),ct=Math.max(cur.bannedAt||0,cur.unbannedAt||0);
   if(rt>ct){cur.banned=!!rec.banned;cur.bannedReason=rec.bannedReason||null;cur.bannedAt=rec.bannedAt||null;cur.unbannedAt=rec.unbannedAt||null;if(rec.appealCode)cur.appealCode=rec.appealCode;if(!cur.banned)cur.appealCode=null;}
@@ -957,10 +958,7 @@ const lastTranscriptByAnon = new Map();
 const pendingFriendInvites = new Map(); // inviteId -> {fromAnon,toAnon,fromSocketId,at} // anonId -> {lines, at} 被举报时供复核 // anonId -> {peerAnon, at} 聊天结束后也能举报
 
 // 在线人数：真实在线 socket
-function broadcastOnline() {
-  io.emit('online_count', { online: io.sockets.sockets.size, real: io.sockets.sockets.size });
-  broadcastModeCounts();
-}
+function broadcastOnline() { broadcastModeCounts(); } // master26: 只发已验证去重人数，验证前不展示
 // 各模式实时人数（只发给验证通过的连接，验证前不展示）
 function modeCounts() {
   let chat = 0, friendChat = 0;
@@ -1063,8 +1061,8 @@ function tryMatch(socket) {
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
 
-  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: myPref, peerTopic: peerPref, voiceEnabled });
-  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope: peerScope, topic: peerPref, peerTopic: myPref, voiceEnabled });
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: myPref, peerTopic: peerPref, voiceEnabled, peerBadges: features26?features26.badgeOf(other.anonId):undefined, peerAgreement: (verifications[other.anonId]||{}).m26?.agreement||null }); if(features26&&features26.recordEncounter)features26.recordEncounter(me.anonId,other.anonId,aNick,bNick);
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope: peerScope, topic: peerPref, peerTopic: myPref, voiceEnabled, peerBadges: features26?features26.badgeOf(me.anonId):undefined, peerAgreement: (verifications[me.anonId]||{}).m26?.agreement||null });
 }
 
 // ==================== 群聊大厅 ====================
@@ -1151,7 +1149,7 @@ function leaveRoom(socketId, notify = true) {
   const roomId = socketToRoom.get(socketId);
   socketToRoom.delete(socketId);
   if (socketToRoom.get(peerId) === roomId) socketToRoom.delete(peerId);
-  rooms.delete(roomId);
+  rooms.delete(roomId); if(typeof features26!=='undefined'&&features26&&features26.closeSpectate)features26.closeSpectate(roomId,'ended');
   if (notify && peerId) {
     const peer = io.sockets.sockets.get(peerId);
     if (peer) peer.emit('ended', { roomId, reason: '对方已离开聊天' });
@@ -1214,16 +1212,19 @@ function gamePayload(room, forId) {
 // ==================== 语音房（WebRTC 点对点，服务端只做信令，语音不保存） ====================
 const VOICE_ROOMS = { night: '🌙 深夜语音房', sao: '🎙 语音骚话房', ziwei: '💦 紫薇互助语音房' };
 const VOICE_ROOM_MAX = 8, VOICE_MIC_MAX = 4;
-const voiceRooms = new Map(Object.keys(VOICE_ROOMS).map((k) => [k, new Map()])); // room -> Map<socketId,{anonId,nickname,onMic,muted}>
+const voiceRooms = new Map(Object.keys(VOICE_ROOMS).map((k) => [k, new Map()]));
+const voiceRoomMeta = new Map(Object.entries(VOICE_ROOMS).map(([k,name])=>[k,{room:k,name,ownerAnon:null,official:true,topic:'random',max:VOICE_ROOM_MAX,allowListen:true,requireApproval:false,approvedMic:new Set(),createdAt:Date.now()}]));
+function voiceRoomName(room){const m=voiceRoomMeta.get(room);return m?m.name:(VOICE_ROOMS[room]||'语音房');}
+function voiceRoomList(){return [...voiceRoomMeta.values()].map(m=>{const ms=voiceMembers(m.room);const owner=[...voiceRooms.get(m.room).entries()].find(([,x])=>x.anonId===m.ownerAnon);return{room:m.room,id:m.room,name:m.name,title:m.name,count:ms.length,micCount:ms.filter(x=>x.onMic).length,max:m.max||VOICE_ROOM_MAX,capacity:m.max||VOICE_ROOM_MAX,official:!!m.official,topic:m.topic,mood:m.topic,allowListen:m.allowListen!==false,requireApproval:!!m.requireApproval,needApprove:!!m.requireApproval,ownerAnon:m.ownerAnon,hostId:owner?owner[0]:null,hostNickname:owner?owner[1].nickname:'官方房',hostBadges:features26?features26.badgeOf(m.ownerAnon):undefined,members:ms};});}
 const socketToVoiceRoom = new Map();
 function voiceMembers(room) {
-  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => ({ id, nickname: m.nickname, onMic: !!m.onMic, muted: !!m.muted }));
+  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => ({ id, nickname: m.nickname, onMic: !!m.onMic, muted: !!m.muted, badges: (typeof features26!=='undefined'&&features26&&features26.badgeOf)?features26.badgeOf(m.anonId):undefined, isOwner: !!(voiceRoomMeta.get(room)&&voiceRoomMeta.get(room).ownerAnon===m.anonId) }));
 }
 function broadcastVoiceRoom(room) {
   const members = voiceMembers(room);
   for (const sid of (voiceRooms.get(room) || new Map()).keys()) {
     const s = io.sockets.sockets.get(sid);
-    if (s) s.emit('voice_room_members', { room, members });
+    if (s) { s.emit('voice_room_members', { room, members }); const meta=voiceRoomMeta.get(room); const owner=meta?[...(voiceRooms.get(room)||new Map()).entries()].find(([,x])=>x.anonId===meta.ownerAnon):null; s.emit('voice26_members',{roomId:room,members,room:{id:room,allowListen:meta?meta.allowListen!==false:true,hostId:owner?owner[0]:null}}); }
   }
 }
 function leaveVoiceRoom(socketId) {
@@ -1233,8 +1234,13 @@ function leaveVoiceRoom(socketId) {
   const m = voiceRooms.get(room);
   if (m) m.delete(socketId);
   broadcastVoiceRoom(room);
+  const meta=voiceRoomMeta.get(room);
+  if(meta&&!meta.official&&m&&m.size===0){voiceRooms.delete(room);voiceRoomMeta.delete(room);}
+  broadcastModeCounts();
 }
 
+let features26=null;
+try{features26=require('./features26').init({app,io,verifications,getOrCreate,saveState,persist,adminAuth,anonMiddleware,rooms,socketToRoom,socketToAnon,onlineSockets,randomNickname,broadcastModeCounts,voiceRoomMeta,voiceRooms});}catch(e){console.error('[features26] init failed',e);}
 io.on('connection', (socket) => {
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const anonId = cookies['zhimo_anon'] || null;
@@ -1277,6 +1283,7 @@ io.on('connection', (socket) => {
     return false;
   }
 
+  if(features26&&features26.handleVoiceSocket)features26.handleVoiceSocket(socket,{anonId,checkGate,bannedGuard,record});
   socket.on('join_queue', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
     // 已配上在房内时忽略排队心跳的迟到包，别把刚配好的聊天拆掉（换人走 next_match）
@@ -1318,7 +1325,7 @@ io.on('connection', (socket) => {
     room.transcript = room.transcript || [];
     room.transcript.push({ who: anonId, nick: nickname, text, at: Date.now() });
     if (room.transcript.length > 100) room.transcript = room.transcript.slice(-100);
-    if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' });
+    if (peer) peer.emit('message', { roomId: socketToRoom.get(socket.id), nickname, text, sourceLanguage: data.sourceLanguage || 'zh' }); if(features26&&features26.onChatMessage)features26.onChatMessage(room,socket,text,'text');
     room.msgCount = (room.msgCount || 0) + 1;
     if (!room.friendRoom && room.msgCount >= 10 && !room.friendUnlocked) {
       room.friendUnlocked = true;
@@ -1434,7 +1441,7 @@ io.on('connection', (socket) => {
       prompt: g.prompt, options: g.resultLabels ? g.resultLabels[forId] : g.options, mine: g.resultLabels ? 0 : my, peer: g.resultLabels ? 1 : th, agree, verdict: g.rpsVerdict ? g.rpsVerdict[forId] : verdict });
     socket.emit('game_result', mk(socket.id, mine, theirs));
     if (peer) peer.emit('game_result', mk(peerId, theirs, mine));
-    room.game = null;
+    if(features26&&features26.onChatMessage)features26.onChatMessage(room,socket,'🎮 '+GAME_DEFS[g.type].name+'：'+g.prompt,'game'); room.game = null;
     ack && ack({ ok: true });
   });
 
@@ -1610,19 +1617,78 @@ io.on('connection', (socket) => {
 
 
   // ---------- 语音房 ----------
-  socket.on('voice_room_list', (data, ack) => {
+  socket.on('voice_room_list', (data, ack) => { if (!checkGate(socket, ack)) return; ack && ack({ ok:true, rooms: voiceRoomList() }); });
+  socket.on('voice26_list', (data, ack) => { if (!checkGate(socket, ack)) return; ack && ack({ ok:true, rooms: voiceRoomList() }); });
+  socket.on('voice26_create', (data, ack) => {
     if (!checkGate(socket, ack)) return;
-    ack && ack({ ok: true, rooms: Object.entries(VOICE_ROOMS).map(([room, name]) => {
-      const ms = voiceMembers(room);
-      return { room, name, count: ms.length, micCount: ms.filter((m) => m.onMic).length, max: VOICE_ROOM_MAX };
-    }) });
+    const name=String(data&&(data.name||data.title)||'').trim().slice(0,24)||'姐妹的语音房';
+    const room='u'+crypto.randomBytes(5).toString('hex');
+    const meta={room,name,ownerAnon:anonId,official:false,topic:String(data&&(data.mood||data.topic)||'暧昧拉扯').slice(0,20),max:[2,4,8].includes(Number(data&&(data.max||data.capacity)))?Number(data.max||data.capacity):8,allowListen:!(data&&data.allowListen===false),requireApproval:!(data&&(data.requireApproval===false||data.needApprove===false)),approvedMic:new Set([anonId]),createdAt:Date.now()};
+    voiceRooms.set(room,new Map()); voiceRoomMeta.set(room,meta); leaveVoiceRoom(socket.id); voiceRooms.get(room).set(socket.id,{anonId:anonId||socket.id,nickname:randomNickname(),onMic:false,muted:false}); socketToVoiceRoom.set(socket.id,room); broadcastModeCounts();
+    ack && ack({ok:true,room:{id:room,roomId:room,name,title:name,mood:meta.topic,capacity:meta.max,allowListen:meta.allowListen,needApprove:meta.requireApproval,hostId:socket.id},roomId:room,myId:socket.id,members:voiceMembers(room),invite:'/?room26='+room});
+  });
+  socket.on('voice26_approve_mic', (data, ack) => {
+    const room=socketToVoiceRoom.get(socket.id); const meta=room&&voiceRoomMeta.get(room);
+    if(!meta||meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'只有房主能同意上麦'});
+    const target=io.sockets.sockets.get(data&&data.targetId); const tm=target&&voiceRooms.get(room).get(target.id);
+    if(!tm) return ack&&ack({ok:false,message:'她不在房里'});
+    if(data.approve){meta.approvedMic.add(tm.anonId); target.emit('voice26_mic_approved',{roomId:room}); const tm2=voiceRooms.get(room).get(target.id); if(tm2){tm2.onMic=true;tm2.muted=true;} broadcastVoiceRoom(room);} else target.emit('voice26_mic_rejected',{roomId:room});
+    ack&&ack({ok:true});
+  });
+  socket.on('voice26_kick', (data, ack) => {
+    const room=socketToVoiceRoom.get(socket.id); const meta=room&&voiceRoomMeta.get(room);
+    if(!meta||meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'只有房主能踢人'});
+    const target=io.sockets.sockets.get(data&&data.targetId); if(!target||socketToVoiceRoom.get(target.id)!==room) return ack&&ack({ok:false});
+    target.emit('voice26_kicked',{roomId:room,message:'房主请你离开了这间房'}); leaveVoiceRoom(target.id); ack&&ack({ok:true});
+  });
+  socket.on('voice26_toggle_listen', (data, ack) => {
+    const room=socketToVoiceRoom.get(socket.id); const meta=room&&voiceRoomMeta.get(room);
+    if(!meta||meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'只有房主能改旁听'});
+    meta.allowListen=!!(data&&(data.allow!==undefined?data.allow:data.allowListen)); broadcastVoiceRoom(room); ack&&ack({ok:true,allowListen:meta.allowListen});
+  });
+  socket.on('voice26_close', (data, ack) => {
+    const room=socketToVoiceRoom.get(socket.id); const meta=room&&voiceRoomMeta.get(room);
+    if(!meta||meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'只有房主能关房'});
+    for(const sid of [...voiceRooms.get(room).keys()]){const t=io.sockets.sockets.get(sid); if(t)t.emit('voice26_closed',{roomId:room,message:'房主关房了'}); leaveVoiceRoom(sid);}
+    voiceRooms.delete(room); voiceRoomMeta.delete(room); broadcastModeCounts(); ack&&ack({ok:true});
+  });
+  socket.on('voice26_join', (payload, ack) => {
+    if (!checkGate(socket, ack)) return;
+    const room=voiceRoomMeta.has(payload&&(payload.roomId||payload.id))?(payload.roomId||payload.id):null;
+    if(!room) return ack&&ack({ok:false,message:'房间不存在或已关闭'});
+    const meta=voiceRoomMeta.get(room), members=voiceRooms.get(room);
+    const already=socketToVoiceRoom.get(socket.id)===room;
+    if(!already&&members.size>=(meta.max||VOICE_ROOM_MAX)) return ack&&ack({ok:false,message:'房间满了'});
+    if(!already&&meta.allowListen===false&&meta.ownerAnon!==anonId&&!(payload&&payload.invite)) return ack&&ack({ok:false,message:'这间房没开放旁听，需要邀请链接'});
+    waiting.delete(socket.id); leaveRoom(socket.id,false); leaveGroup(socket.id);
+    if(!already){leaveVoiceRoom(socket.id);members.set(socket.id,{anonId:anonId||socket.id,nickname:randomNickname(),onMic:false,muted:false});socketToVoiceRoom.set(socket.id,room);}
+    const me=members.get(socket.id); const owner=[...members.entries()].find(([,x])=>x.anonId===meta.ownerAnon);
+    ack&&ack({ok:true,room:{id:room,roomId:room,name:meta.name,title:meta.name,mood:meta.topic,capacity:meta.max,allowListen:meta.allowListen!==false,needApprove:!!meta.requireApproval,hostId:owner?owner[0]:null},roomId:room,myId:socket.id,members:voiceMembers(room)});
+    broadcastVoiceRoom(room);
+  });
+  socket.on('voice26_leave', (data, ack) => { leaveVoiceRoom(socket.id); ack&&ack({ok:true}); });
+  socket.on('voice26_apply_mic', (data, ack) => {
+    if(bannedGuard(ack))return;
+    const room=socketToVoiceRoom.get(socket.id); const members=room&&voiceRooms.get(room); const me=members&&members.get(socket.id);
+    if(!me) return ack&&ack({ok:false,message:'先进入语音房'});
+    if(data&&data.on===false){me.onMic=false;me.muted=false;broadcastVoiceRoom(room);return ack&&ack({ok:true,onMic:false});}
+    if(data&&data.muted!==undefined&&me.onMic){me.muted=!!data.muted;broadcastVoiceRoom(room);return ack&&ack({ok:true,onMic:true,muted:me.muted});}
+    const meta=voiceRoomMeta.get(room);
+    if(meta&&meta.requireApproval&&meta.ownerAnon&&meta.ownerAnon!==anonId&&!meta.approvedMic.has(anonId)){
+      me.micPending=true;
+      for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice26_mic_request',{roomId:room,id:socket.id,nickname:me.nickname});
+      return ack&&ack({ok:true,pending:true,message:'已申请上麦，等房主同意'});
+    }
+    const micCount=[...members.values()].filter(m=>m.onMic).length;
+    if(!me.onMic&&micCount>=VOICE_MIC_MAX) return ack&&ack({ok:false,message:'麦上已经有4个人了'});
+    me.onMic=true;me.muted=true;broadcastVoiceRoom(room);ack&&ack({ok:true,onMic:true,muted:true});
   });
   socket.on('join_voice_room', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
-    const room = VOICE_ROOMS[payload && payload.room] ? payload.room : 'night';
+    const room = voiceRoomMeta.has(payload && payload.room) ? payload.room : 'night'; const meta=voiceRoomMeta.get(room);
     const members = voiceRooms.get(room);
     const already = socketToVoiceRoom.get(socket.id) === room;
-    if (!already && members.size >= VOICE_ROOM_MAX) return ack && ack({ ok: false, message: '这个语音房满了（最多8人），换一间试试。' });
+    if (!already && members.size >= (meta.max||VOICE_ROOM_MAX)) return ack && ack({ ok: false, message: '这个语音房满了，换一间试试。' }); if(!already&&meta.allowListen===false&&meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'这间房没开放旁听'});
     waiting.delete(socket.id);
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
@@ -1632,7 +1698,7 @@ io.on('connection', (socket) => {
       socketToVoiceRoom.set(socket.id, room);
     }
     const me = members.get(socket.id);
-    ack && ack({ ok: true, room, name: VOICE_ROOMS[room], nickname: me.nickname, myId: socket.id, members: voiceMembers(room) });
+    ack && ack({ ok: true, room, name: voiceRoomName(room), nickname: me.nickname, myId: socket.id, members: voiceMembers(room), isOwner: meta.ownerAnon===anonId, requireApproval: !!meta.requireApproval, allowListen: meta.allowListen!==false });
     broadcastVoiceRoom(room);
   });
   socket.on('leave_voice_room', () => leaveVoiceRoom(socket.id));
@@ -1643,6 +1709,13 @@ io.on('connection', (socket) => {
     const me = members && members.get(socket.id);
     if (!me) return ack && ack({ ok: false, message: '先进入语音房' });
     if (data && data.on) {
+      const meta=voiceRoomMeta.get(room);
+      if(meta&&meta.requireApproval&&meta.ownerAnon&&meta.ownerAnon!==anonId&&!meta.approvedMic.has(anonId)){
+        me.micPending=true;
+        for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice_mic_request',{room,targetId:socket.id,nickname:me.nickname});
+        broadcastVoiceRoom(room);
+        return ack&&ack({ok:false,pending:true,message:'已申请上麦，等房主同意'});
+      }
       const micCount = [...members.values()].filter((m) => m.onMic).length;
       if (!me.onMic && micCount >= VOICE_MIC_MAX) return ack && ack({ ok: false, message: '麦上已经有4个人了，先旁听一会儿。' });
       me.onMic = true; me.muted = false;

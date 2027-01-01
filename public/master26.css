@@ -1,0 +1,119 @@
+/* master26: 动态 / 别人怎么遇到我 / 旁观对局 / 玩家语音房 / 约定卡
+   墨绿玫红，全部类名 m26- 前缀，避免与 style.css 冲突。 */
+:root{
+  --m26-ink:#fff7e8; --m26-dim:#e8d9b8; --m26-rose:#c2185b; --m26-rose2:#ff7aa8;
+  --m26-green:#0e3a2d; --m26-panel:rgba(255,255,255,.08); --m26-line:rgba(255,243,223,.22);
+  --m26-blue:#1d9bf0; --m26-ok:#2ecc71; --m26-bad:#ff8f9d;
+}
+/* 底部导航 5 个不挤 */
+.bottom-nav{width:min(430px,calc(100% - 16px))!important;padding:6px!important}
+.bottom-nav button{flex:1 1 0;min-width:0;font-size:11px!important;padding:7px 0 6px!important;white-space:nowrap}
+.bottom-nav button span{font-size:18px!important;line-height:1.25}
+
+.m26-sec{margin:22px 0 8px;color:var(--m26-ink)}
+.m26-sec>h2{font-size:23px;margin:0 0 6px}
+.m26-sub{color:var(--m26-dim);font-size:13px;line-height:1.7;margin:4px 0 12px}
+.m26-box{background:var(--m26-panel);border:1px solid var(--m26-line);border-radius:24px;padding:18px;margin:14px 0;color:var(--m26-ink)}
+.m26-box h3{margin:0 0 8px;font-size:19px}
+.m26-small{font-size:13px;color:var(--m26-dim);line-height:1.7}
+.m26-err{display:none;background:rgba(143,29,44,.35);border:1px solid rgba(255,143,157,.6);color:#ffd9de;
+  border-radius:16px;padding:11px 14px;font-size:13.5px;line-height:1.6;margin:10px 0;word-break:break-word}
+.m26-err.on{display:block}
+.m26-btn{display:block;width:100%;border:0;border-radius:99px;padding:14px 20px;margin:8px 0;cursor:pointer;
+  background:linear-gradient(135deg,var(--m26-rose2),var(--m26-rose));color:#fff;font-size:16px;font-family:inherit}
+.m26-btn:disabled{opacity:.45;cursor:default}
+.m26-btn.ghost{background:rgba(255,255,255,.14);border:1px solid var(--m26-line)}
+.m26-btn.danger{background:#8f1d2c}
+.m26-btn.sm{display:inline-block;width:auto;padding:9px 16px;font-size:14px;margin:4px 4px 4px 0}
+.m26-row{display:flex;gap:10px;align-items:center;margin:8px 0}
+.m26-row>*{flex:1;min-width:0}
+.m26-row>.m26-switch,.m26-row>.m26-btn.sm{flex:none}
+.m26-input,.m26-textarea{width:100%;box-sizing:border-box;padding:13px 15px;border-radius:16px;margin:6px 0;
+  border:1px solid var(--m26-line);background:rgba(0,0,0,.35);color:var(--m26-ink);font-size:16px;font-family:inherit}
+.m26-textarea{resize:vertical;min-height:96px;line-height:1.6}
+.m26-input::placeholder,.m26-textarea::placeholder{color:rgba(232,217,184,.55)}
+.m26-tag{display:inline-block;background:rgba(255,255,255,.14);border-radius:99px;padding:4px 11px;font-size:12.5px;margin:3px 4px 3px 0;color:var(--m26-ink)}
+.m26-tag.pink{background:var(--m26-rose)} .m26-tag.green{background:#1e7a4d}
+.m26-tag.blue{background:#1d6fd1} .m26-tag.gray{background:#555} .m26-tag.purple{background:#6d3bd1}
+.m26-badge{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:2.5px 9px;color:#fff;vertical-align:1px;white-space:nowrap}
+.m26-badge.pink{background:linear-gradient(135deg,#ff5c9e,#e91e7a)}
+.m26-badge.blue{background:linear-gradient(135deg,#3db2ff,#1d7fd1)}
+.m26-badge.host{background:linear-gradient(135deg,#e9c96e,#b8860b);color:#3a2a05}
+.m26-chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.m26-chip{background:rgba(255,255,255,.12);color:var(--m26-ink);border:1px solid var(--m26-line);
+  border-radius:99px;padding:9px 15px;cursor:pointer;font-size:14.5px;font-family:inherit}
+.m26-chip.on{background:var(--m26-rose);border-color:var(--m26-rose2);color:#fff}
+.m26-switch{width:54px;height:30px;border-radius:99px;background:#555;position:relative;cursor:pointer;flex:none;border:0;padding:0}
+.m26-switch::after{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .2s}
+.m26-switch.on{background:#1e7a4d}.m26-switch.on::after{left:27px}
+.m26-switch:disabled{opacity:.5}
+.m26-seat{display:flex;align-items:center;gap:12px;background:rgba(0,0,0,.28);border-radius:18px;padding:12px;margin:10px 0;color:var(--m26-ink)}
+.m26-av{width:50px;height:50px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:23px;
+  background:linear-gradient(135deg,#ff9fc0,var(--m26-rose))}
+.m26-av.speaking{box-shadow:0 0 0 3px var(--m26-ok),0 0 18px var(--m26-ok)}
+.m26-av.off{filter:grayscale(.7);opacity:.75}
+.m26-dot{width:10px;height:10px;border-radius:50%;background:#888;display:inline-block}
+.m26-dot.g{background:var(--m26-ok)}
+.m26-grow{flex:1;min-width:0;overflow-wrap:anywhere}
+
+/* 动态页 */
+#pageFeed{color:var(--m26-ink)}
+.m26-post p{line-height:1.75;margin:8px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.m26-post h3{font-size:17px}
+.m26-like{background:none;border:0;color:#ffb3cc;font-size:15px;padding:6px 10px 6px 0;cursor:pointer;font-family:inherit}
+.m26-like.liked{color:#ff5c9e;font-weight:800}
+.m26-comments{border-top:1px solid var(--m26-line);margin-top:8px;padding-top:8px}
+.m26-comments p{margin:5px 0;font-size:14px}
+
+/* 旁观室 */
+.m26-danmu{background:rgba(0,0,0,.35);border-radius:16px;padding:12px 14px;margin:10px 0;line-height:1.85;
+  max-height:46dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overflow-wrap:anywhere;font-size:14.5px}
+.m26-danmu .who{color:#ffb3cc;font-weight:700}
+.m26-danmu .sys{color:var(--m26-dim);font-size:13px}
+.m26-cheerbar{display:flex;gap:8px}.m26-cheerbar>*{flex:1}
+
+/* 聊天页允许旁观开关条 */
+.m26-spectate-bar{display:flex;align-items:center;gap:10px;background:rgba(194,24,91,.16);
+  border:1px solid rgba(255,122,168,.4);border-radius:99px;padding:7px 8px 7px 16px;margin:0 0 10px;
+  color:var(--m26-ink);font-size:13.5px}
+.m26-spectate-bar .m26-grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 玩家语音房 */
+.m26-roomcard{cursor:pointer}
+.m26-roomcard:active{transform:scale(.99)}
+.m26-req{background:rgba(122,31,61,.45);border:1px solid rgba(255,122,168,.5);border-radius:18px;padding:13px;margin:10px 0;color:var(--m26-ink)}
+.m26-linkbox{background:rgba(0,0,0,.4);border:1px dashed rgba(255,255,255,.4);border-radius:16px;
+  padding:12px;word-break:break-all;font-size:13.5px;color:var(--m26-ink);margin:8px 0}
+
+/* 弹窗（手机竖滑） */
+.m26-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:120;
+  padding:18px 14px calc(18px + env(safe-area-inset-bottom));overflow-y:auto;-webkit-overflow-scrolling:touch}
+.m26-modal.on{display:block}
+.m26-sheet{max-width:400px;margin:26px auto;background:linear-gradient(165deg,#14352a,#0a2a20);
+  border:1px solid var(--m26-line);border-radius:26px;padding:22px;color:var(--m26-ink);
+  max-height:calc(100dvh - 70px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+.m26-sheet h3{margin:0 0 10px;font-size:21px}
+.m26-sheet .m26-q{margin:16px 0 2px;font-weight:700}
+.m26-privacy{line-height:1.85;font-size:14.5px;color:var(--m26-ink)}
+.m26-privacy b{color:#ffb3cc}
+
+.m26-toast{position:fixed;top:calc(16px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+  background:#fff7e8;color:#33241a;padding:11px 18px;border-radius:99px;z-index:200;display:none;
+  font-size:14px;max-width:92vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);line-height:1.5}
+.m26-toast.on{display:block}
+.m26-toast.bad{background:#ffd9de;color:#6d0f22}
+@media(max-width:380px){
+  .bottom-nav button{font-size:10.5px!important}
+  .m26-box{padding:15px}.m26-sheet{padding:18px}
+}
+/* master26 苹果式收尾：留白、毛玻璃胶囊、字清楚、少线条 */
+.m26-box,.m26-sec{border:0!important;box-shadow:0 10px 34px rgba(0,0,0,.18);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:24px}
+.m26-btn{border-radius:999px;min-height:44px;padding:11px 18px;font-weight:650;letter-spacing:.01em}
+.m26-btn:active{transform:scale(.98)}
+.m26-input,.m26-textarea{border:0!important;border-radius:16px;padding:13px 15px;font-size:16px}
+.m26-tag{border:0!important;border-radius:999px;padding:5px 11px}
+.m26-switch{width:52px;height:32px;border-radius:999px;transition:.25s}
+#bottomNav{backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:0!important;box-shadow:0 12px 36px rgba(0,0,0,.28)}
+#bottomNav button{min-height:52px;border-radius:999px}
+.topic-card{border:0!important;border-radius:28px;box-shadow:0 14px 36px rgba(0,0,0,.16)}
+.chat-actions button,.mode-chip{border:0!important;border-radius:999px;min-height:40px}
