@@ -267,7 +267,10 @@
       modalHtml('m26ProfileModal',
         '<h3>起个昵称，选个头像</h3><p class="m26-small">全站都显示这个名字：动态、好友、遇见过、群聊、语音房。不露推特号，想换随时换。跳过就用系统给你的名字。</p>' +
         '<div class="m26-err" id="m26ProfileErr"></div>' +
-        '<div id="m26ProfilePreview" style="text-align:center;font-size:20px;margin:10px"></div>' +
+        '<div id="m26ProfilePreview" title="点头像上传照片" style="text-align:center;font-size:20px;margin:10px;cursor:pointer"></div>' +
+        '<label for="m26AvatarFile" style="display:block;text-align:center;background:#e75480;color:#fff;font-weight:700;font-size:17px;padding:14px;border-radius:999px;margin:8px 0;cursor:pointer">📷 上传自己的照片做头像</label>' +
+        '<input type="file" id="m26AvatarFile" accept="image/*" style="display:none">' +
+        '<button type="button" class="m26-btn ghost" id="m26AvatarClear" style="margin:0 0 8px">不用照片，用图案头像</button>' +
         '<input class="m26-input" id="m26ProfileNick" maxlength="16" placeholder="昵称，比如：小茉莉">' +
         '<p class="m26-q">选个图案</p><div class="m26-chips" data-m26-chips="profileIcon" id="m26ProfileIcons">' +
         ['🌸','🌙','⭐','🐱','🐰','🦋','💗','🍑','🍓','🌊','🔥','🍀'].map(function(c){return '<button type="button" class="m26-chip m26-icon-chip" data-val="'+c+'" aria-label="头像图案">'+c+'</button>'}).join('') + '</div>' +
@@ -1558,6 +1561,7 @@
     $('m26ProfileNick').addEventListener('input', updateProfilePreview);
     $('m26ProfileColors').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
     $('m26ProfileIcons').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
+    var pv=$('m26ProfilePreview'); if(pv) pv.addEventListener('click', function(){ var f=$('m26AvatarFile'); if(f) f.click(); });
     var af=$('m26AvatarFile'); if(af) af.addEventListener('change', function(){ var file=af.files&&af.files[0]; if(!file)return; if(file.size>8*1024*1024){showErr('m26ProfileErr',new Error('照片太大了，选8MB以内的'));return;} var img=new Image(); img.onload=function(){ var c=document.createElement('canvas'); c.width=c.height=256; var x=c.getContext('2d'); var side=Math.min(img.width,img.height); x.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,256,256); pendingAvatarUrl=c.toDataURL('image/jpeg',0.82); URL.revokeObjectURL(img.src); updateProfilePreview(); }; img.onerror=function(){showErr('m26ProfileErr',new Error('这张照片打不开，换一张'))}; img.src=URL.createObjectURL(file); });
     var ac=$('m26AvatarClear'); if(ac) ac.addEventListener('click', function(){ pendingAvatarUrl=null; updateProfilePreview(); });
     $('m26ProfileGo').addEventListener('click', function () {
