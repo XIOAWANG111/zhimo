@@ -60,7 +60,7 @@ function mergeRecord(cur,rec){
   cur.voice=!!(cur.voice||rec.voice); cur.hand=!!(cur.hand||rec.hand);
   if(!cur.xUserId&&rec.xUserId){cur.xUserId=rec.xUserId;cur.xUsername=rec.xUsername||cur.xUsername;}
   if(!cur.appealCode&&rec.appealCode)cur.appealCode=rec.appealCode;
-  if(rec.m26&&!cur.m26)cur.m26=rec.m26; else if(rec.m26&&cur.m26){for(const k of ['verifiedGirl','streamer'])if(rec.m26[k]&&rec.m26[k].status==='approved')cur.m26[k]=rec.m26[k]; if(!cur.m26.recoveryHash&&rec.m26.recoveryHash)cur.m26.recoveryHash=rec.m26.recoveryHash;}
+  if(rec.m26&&!cur.m26)cur.m26=rec.m26; else if(rec.m26&&cur.m26){for(const k of ['verifiedGirl','streamer'])if(rec.m26[k]&&rec.m26[k].status==='approved')cur.m26[k]=rec.m26[k]; if(!cur.m26.recoveryHash&&rec.m26.recoveryHash)cur.m26.recoveryHash=rec.m26.recoveryHash; const cp=cur.m26.profile||{},rp=rec.m26.profile||{}; if(rp.nickname&&(!cp.nickname||(rp.updatedAt||0)>(cp.updatedAt||0)))cur.m26.profile=rp; if(cur.m26.profile&&cur.m26.profile.nickname)cur.m26.nick=cur.m26.profile.nickname;}
   cur.lastSeenAt=Math.max(cur.lastSeenAt||0,rec.lastSeenAt||0)||cur.lastSeenAt;
   const rt=Math.max(rec.bannedAt||0,rec.unbannedAt||0),ct=Math.max(cur.bannedAt||0,cur.unbannedAt||0);
   if(rt>ct){cur.banned=!!rec.banned;cur.bannedReason=rec.bannedReason||null;cur.bannedAt=rec.bannedAt||null;cur.unbannedAt=rec.unbannedAt||null;if(rec.appealCode)cur.appealCode=rec.appealCode;if(!cur.banned)cur.appealCode=null;}

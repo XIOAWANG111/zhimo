@@ -136,6 +136,7 @@ function init(ctx) {
     if(!p.avatarChar)p.avatarChar=[...nick][0]||'茉';
     if(!AV_COLORS.includes(p.avatarColor))p.avatarColor=AV_COLORS[seedOf('av:'+anonId)%AV_COLORS.length];
     if(typeof p.custom!=='boolean')p.custom=false;
+    if(!p.generatedAt){p.generatedAt=now();Promise.resolve().then(()=>saveState()).catch(()=>{});} // 系统昵称只生成一次并存下，之后固定不变
     return p;
   }
   function profileOf(anonId,fallbackNick){
