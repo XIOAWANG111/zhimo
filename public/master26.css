@@ -142,3 +142,7 @@ select.m26-input option{color:#222}
 #m26VrApply,#vrMic{min-height:54px;font-size:17px;line-height:1.3;white-space:normal;overflow-wrap:anywhere;text-align:center}
 #voiceRoom{padding-bottom:120px}
 #vrMic{height:auto!important;padding:16px 20px!important;box-sizing:border-box}
+
+.m26-dot{width:42px;height:42px;border-radius:50%!important;padding:0!important;border:3px solid transparent!important}
+.m26-dot.on{border-color:#fff!important;box-shadow:0 0 0 2px var(--m26-rose)}
+.m26-icon-chip{font-size:24px;width:52px;height:52px;border-radius:16px!important;padding:0!important}

@@ -124,6 +124,7 @@ function init(ctx) {
     };
   }
   const NICK_A=['小茉莉','蜜桃乌龙','雪梨汤','晚风信','星野梦','橘子汽水','薄荷糖','奶油卷','海盐芝士','云朵软','樱桃酒','青柠片','山茶花','月见草','花火夜','初雪融','雾岛听','白鸽信','青梅酒','铃兰开','柚子茶','浅川流','小鹿撞','猫咪爪','甜筒脆','玫瑰盐'];
+  const AV_ICONS=['🌸','🌙','⭐','🐱','🐰','🦋','💗','🍑','🍓','🌊','🔥','🍀'];
   const AV_COLORS=['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d','#8e6cc8','#c96f4a'];
   function seedOf(s){let h=2166136261;for(const c of String(s||'zhimo')){h^=c.codePointAt(0);h=Math.imul(h,16777619)}return h>>>0}
   function publicIdOf(anonId){return 1000+(seedOf('id:'+anonId)%9000)}
@@ -135,14 +136,15 @@ function init(ctx) {
     p.nickname=nick;m.nick=nick;
     if(!p.avatarChar)p.avatarChar=[...nick][0]||'茉';
     if(!AV_COLORS.includes(p.avatarColor))p.avatarColor=AV_COLORS[seedOf('av:'+anonId)%AV_COLORS.length];
+    if(!AV_ICONS.includes(p.avatarIcon))p.avatarIcon=AV_ICONS[seedOf('ic:'+anonId)%AV_ICONS.length];
     if(typeof p.custom!=='boolean')p.custom=false;
     if(!p.generatedAt){p.generatedAt=now();Promise.resolve().then(()=>saveState()).catch(()=>{});} // 系统昵称只生成一次并存下，之后固定不变
     return p;
   }
   function profileOf(anonId,fallbackNick){
-    if(!anonId){const nick=cleanNick(fallbackNick)||stableNick(fallbackNick||'guest');return{nickname:nick,nick,avatarChar:[...nick][0],avatarColor:AV_COLORS[seedOf(nick)%AV_COLORS.length],publicId:publicIdOf(nick),displayId:'#'+publicIdOf(nick),badges:{verifiedGirl:false,streamer:false}}}
+    if(!anonId){const nick=cleanNick(fallbackNick)||stableNick(fallbackNick||'guest');return{nickname:nick,nick,avatarChar:[...nick][0],avatarIcon:AV_ICONS[seedOf(nick)%AV_ICONS.length],avatarColor:AV_COLORS[seedOf(nick)%AV_COLORS.length],publicId:publicIdOf(nick),displayId:'#'+publicIdOf(nick),badges:{verifiedGirl:false,streamer:false}}}
     const p=ensureProfile(anonId,fallbackNick);const badges=badgeOf(anonId);
-    return{nickname:p.nickname,nick:p.nickname,avatarChar:p.avatarChar,avatarColor:p.avatarColor,avatar:{char:p.avatarChar,color:p.avatarColor},publicId:publicIdOf(anonId),displayId:'#'+publicIdOf(anonId),badges,custom:!!p.custom,streamer:!!badges.streamer,verifiedGirl:!!badges.verifiedGirl};
+    return{nickname:p.nickname,nick:p.nickname,avatarChar:p.avatarChar,avatarIcon:p.avatarIcon||null,avatarColor:p.avatarColor,avatar:{char:p.avatarChar,icon:p.avatarIcon||null,color:p.avatarColor},publicId:publicIdOf(anonId),displayId:'#'+publicIdOf(anonId),badges,custom:!!p.custom,streamer:!!badges.streamer,verifiedGirl:!!badges.verifiedGirl};
   }
   function ensureNick(anonId){return ensureProfile(anonId).nickname}
 
@@ -231,12 +233,12 @@ function init(ctx) {
     const prof = profileOf(p.anonId, p.nick);
     const badges = author && !author.banned ? prof.badges : { verifiedGirl: false, streamer: false };
     return {
-      id: p.id, nick: prof.nickname, nickname: prof.nickname, avatarChar: prof.avatarChar, avatarColor: prof.avatarColor,
+      id: p.id, nick: prof.nickname, nickname: prof.nickname, avatarChar: prof.avatarChar, avatarColor: prof.avatarColor, avatarIcon: prof.avatarIcon,
       publicId: prof.publicId, displayId: prof.displayId, badges, text: p.text, topic: p.topic, at: p.at, createdAt: p.at,
       likeCount: (p.likes || []).length, liked: (p.likes || []).includes(meAnonId),
       commentCount: (p.comments || []).length,
       comments: (p.comments || []).map((c) => { const cp=profileOf(c.anonId,c.nick); return {
-        id: c.id, nick: cp.nickname, nickname: cp.nickname, avatarChar: cp.avatarChar, avatarColor: cp.avatarColor,
+        id: c.id, nick: cp.nickname, nickname: cp.nickname, avatarChar: cp.avatarChar, avatarColor: cp.avatarColor, avatarIcon: cp.avatarIcon,
         publicId: cp.publicId, displayId: cp.displayId, badges: cp.badges, text: c.text, at: c.at, mine: c.anonId === meAnonId,
       }; }),
       mine: p.anonId === meAnonId,
@@ -348,6 +350,7 @@ function init(ctx) {
       const ch = str(req.body && req.body.avatarChar, 2); if (ch) p.avatarChar = [...ch][0];
       else p.avatarChar = [...nick][0];
       const col = str(req.body && req.body.avatarColor, 20); if (AV_COLORS.includes(col)) p.avatarColor = col;
+      const ic = str(req.body && req.body.avatarIcon, 8); if (ic==='') p.avatarIcon=null; else if (AV_ICONS.includes(ic)) p.avatarIcon=ic;
       p.custom = true; p.updatedAt = now();
       const saved = await persistM26(req.anonId, { forceCloud:true });
       for (const s of onlineSockets(req.anonId)) { try{s.emit('m26_profile_update',{profile:profileOf(req.anonId)})}catch(_){} }
@@ -456,7 +459,7 @@ function init(ctx) {
     app.get('/api/m26/encounters', anonMiddleware, requireVerified, (req, res) => {
       const m = ensureM26(req.anonId);
       const list = [...(m.encounters || [])].sort((a, b) => (b.at || 0) - (a.at || 0)).map((e) => { const pp=profileOf(e.peerAnonId,e.nick); return {
-        peerAnonId: e.peerAnonId, nick: pp.nickname, nickname: pp.nickname, avatarChar: pp.avatarChar, avatarColor: pp.avatarColor,
+        peerAnonId: e.peerAnonId, nick: pp.nickname, nickname: pp.nickname, avatarChar: pp.avatarChar, avatarColor: pp.avatarColor, avatarIcon: pp.avatarIcon,
         publicId: pp.publicId, displayId: pp.displayId, topic: e.topic || null, at: e.at, lastAt:e.at, count: e.count || 1,
         badges: pp.badges,
         online: onlineSockets(e.peerAnonId).length > 0,
@@ -538,7 +541,7 @@ function init(ctx) {
       p.comments.push(comment);
       if (p.comments.length > 200) p.comments = p.comments.slice(-200);
       const saved = await persistPosts();
-      res.json({ ok: true, comment: { id: comment.id, nick: profileOf(req.anonId).nickname, nickname: profileOf(req.anonId).nickname, avatarChar: profileOf(req.anonId).avatarChar, avatarColor: profileOf(req.anonId).avatarColor, displayId: profileOf(req.anonId).displayId, badges: comment.badges, text, at: comment.at, mine: true },
+      res.json({ ok: true, comment: { id: comment.id, nick: profileOf(req.anonId).nickname, nickname: profileOf(req.anonId).nickname, avatarChar: profileOf(req.anonId).avatarChar, avatarColor: profileOf(req.anonId).avatarColor, avatarIcon: profileOf(req.anonId).avatarIcon, displayId: profileOf(req.anonId).displayId, badges: comment.badges, text, at: comment.at, mine: true },
         commentCount: p.comments.length, persisted: saved.persisted, error: saved.error || null });
     });
     app.post('/api/m26/posts/:id/report', anonMiddleware, requireVerified, async (req, res) => {
@@ -692,7 +695,7 @@ function init(ctx) {
     const nick = kind === 'game' ? '小游戏' : profileOf(isA?room.aAnon:room.bAnon,isA?room.aNick:room.bNick).nickname;
     const payload = {
       roomId, kind, type: kind, nick, nickname: nick, text: str(text, 1000), at: now(),
-      badges: kind === 'game' ? { verifiedGirl: false, streamer: false } : badgeOf(isA ? room.aAnon : room.bAnon), avatarChar: kind==='game'?'游':profileOf(isA?room.aAnon:room.bAnon).avatarChar, avatarColor: profileOf(isA?room.aAnon:room.bAnon).avatarColor, displayId: profileOf(isA?room.aAnon:room.bAnon).displayId,
+      badges: kind === 'game' ? { verifiedGirl: false, streamer: false } : badgeOf(isA ? room.aAnon : room.bAnon), avatarChar: kind==='game'?'游':profileOf(isA?room.aAnon:room.bAnon).avatarChar, avatarColor: profileOf(isA?room.aAnon:room.bAnon).avatarColor, avatarIcon: profileOf(isA?room.aAnon:room.bAnon).avatarIcon, displayId: profileOf(isA?room.aAnon:room.bAnon).displayId,
     };
     if (!payload.text) return false;
     for (const sid of [...set]) emitToSocket(sid, 'spectate26_message', payload);
@@ -704,7 +707,7 @@ function init(ctx) {
   const voiceRoomsMeta = new Map(); // roomId -> meta（含 members Map，序列化时剔除）
   function voiceRoomView(meta) {
     const members = [...meta.members.entries()].map(([id, m]) => { const pp=profileOf(m.anonId,m.nick); return {
-      id, nick: pp.nickname, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isHost: m.anonId === meta.hostAnon,
+      id, nick: pp.nickname, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isHost: m.anonId === meta.hostAnon,
     }; });
     return {
       id: meta.id, title: meta.title, topic: meta.topic, hostNick: meta.hostNick,
@@ -796,7 +799,7 @@ function init(ctx) {
       if (!spectators.has(roomId)) spectators.set(roomId, new Set());
       spectators.get(roomId).add(socket.id);
       socketSpectating.set(socket.id, roomId);
-      const history = (room.transcript || []).slice(-50).map((l) => { const pp=profileOf(l.who,l.nick); return { kind:'text',type:'text',nick:pp.nickname,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges,text:str(l.text,1000),at:l.at||null }; });
+      const history = (room.transcript || []).slice(-50).map((l) => { const pp=profileOf(l.who,l.nick); return { kind:'text',type:'text',nick:pp.nickname,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon,displayId:pp.displayId,badges:pp.badges,text:str(l.text,1000),at:l.at||null }; });
       notifySpectateState(roomId, room);
       ackOf(ack)({ ok: true, roomId, room: spectateRoomView(roomId, room), title: spectateRoomView(roomId,room).title, badges: spectateRoomView(roomId,room).badges, history });
     });
@@ -816,7 +819,7 @@ function init(ctx) {
       const cheer = !!(data && (data.cheer || data.kind === 'cheer'));
       const text = str(data && data.text, 60) || (cheer ? '👏 喝彩' : '');
       if (!text) return ackOf(ack)({ ok: false, message: '弹幕不能为空' });
-      const pp=profileOf(anonId); const payload = { roomId, text, cheer, nick: pp.nickname, nickname:pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, badges: pp.badges, at: now() };
+      const pp=profileOf(anonId); const payload = { roomId, text, cheer, nick: pp.nickname, nickname:pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon, displayId:pp.displayId, badges: pp.badges, at: now() };
       // 弹幕只给旁观者和双方当事人，不进聊天记录、不能私聊当事人
       const set = spectators.get(roomId) || new Set();
       for (const sid of [...set]) emitToSocket(sid, 'spectate26_danmu', payload);
@@ -830,7 +833,7 @@ function init(ctx) {
       const roomId = socketSpectating.get(socket.id); const room = roomId && rooms.get(roomId);
       if (!room || !isPublicSpectate(room)) return ackOf(ack)({ok:false,message:'旁观已关闭'});
       const emoji = str(data && data.emoji, 8) || '👏';
-      const pp=profileOf(anonId); const payload={roomId,emoji,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges,text:emoji+' 喝彩',at:now()};
+      const pp=profileOf(anonId); const payload={roomId,emoji,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon,displayId:pp.displayId,badges:pp.badges,text:emoji+' 喝彩',at:now()};
       const set=spectators.get(roomId)||new Set();
       for(const sid of [...set]) if(sid!==socket.id) emitToSocket(sid,'spectate26_cheer',payload);
       emitToSocket(room.a,'spectate26_cheer',payload); emitToSocket(room.b,'spectate26_cheer',payload);

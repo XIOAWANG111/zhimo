@@ -489,7 +489,7 @@ app.get('/api/friends', anonMiddleware, (req, res) => {
   const list = ((v && v.friends) || []).map((f) => {
     const fv = verifications[f.anonId] || {};
     const pp = (typeof features26!=='undefined'&&features26&&features26.profileOf)?features26.profileOf(f.anonId,f.nickname):null;
-    return { ...f, nickname: pp?pp.nickname:f.nickname, avatarChar:pp&&pp.avatarChar, avatarColor:pp&&pp.avatarColor, displayId:pp&&pp.displayId, badges:pp&&pp.badges, online: onlineSockets(f.anonId).length > 0,
+    return { ...f, nickname: pp?pp.nickname:f.nickname, avatarChar:pp&&pp.avatarChar, avatarColor:pp&&pp.avatarColor, avatarIcon:pp&&pp.avatarIcon, displayId:pp&&pp.displayId, badges:pp&&pp.badges, online: onlineSockets(f.anonId).length > 0,
       lastSeenAt: fv.lastSeenAt || null,
       unreadPings: (fv.friendPings && fv.friendPings[req.anonId]) || 0 };
   }).sort((a,b)=> (b.online-a.online) || ((b.lastChatAt||b.at||0)-(a.lastChatAt||a.at||0)));
@@ -1223,7 +1223,7 @@ function voiceRoomName(room){const m=voiceRoomMeta.get(room);return m?m.name:(VO
 function voiceRoomList(){return [...voiceRoomMeta.values()].map(m=>{const ms=voiceMembers(m.room);const owner=[...voiceRooms.get(m.room).entries()].find(([,x])=>x.anonId===m.ownerAnon);return{room:m.room,id:m.room,name:m.name,title:m.name,count:ms.length,micCount:ms.filter(x=>x.onMic).length,max:m.max||VOICE_ROOM_MAX,capacity:m.max||VOICE_ROOM_MAX,official:!!m.official,topic:m.topic,mood:m.topic,allowListen:m.allowListen!==false,requireApproval:!!m.requireApproval,needApprove:!!m.requireApproval,ownerAnon:m.ownerAnon,hostId:owner?owner[0]:null,hostNickname:m.ownerAnon?profOf(m.ownerAnon,owner&&owner[1].nickname).nickname:'官方房',hostProfile:m.ownerAnon?profOf(m.ownerAnon):null,hostBadges:features26?features26.badgeOf(m.ownerAnon):undefined,members:ms};});}
 const socketToVoiceRoom = new Map();
 function voiceMembers(room) {
-  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => { const pp=profOf(m.anonId,m.nickname); return { id, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isOwner: !!(voiceRoomMeta.get(room)&&voiceRoomMeta.get(room).ownerAnon===m.anonId) }; });
+  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => { const pp=profOf(m.anonId,m.nickname); return { id, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isOwner: !!(voiceRoomMeta.get(room)&&voiceRoomMeta.get(room).ownerAnon===m.anonId) }; });
 }
 function broadcastVoiceRoom(room) {
   const members = voiceMembers(room);
@@ -1567,9 +1567,9 @@ io.on('connection', (socket) => {
     g.graceTimers.delete(myAnon);
     g.members.set(socket.id, { nickname, anonId: myAnon, offline: false });
     socketToGroup.set(socket.id, topic);
-    const members = [...g.members.entries()].map(([sid,m]) => { const pp=profOf(m.anonId,m.nickname); return { id: sid, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, badges:pp.badges }; });
+    const members = [...g.members.entries()].map(([sid,m]) => { const pp=profOf(m.anonId,m.nickname); return { id: sid, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon, displayId:pp.displayId, badges:pp.badges }; });
     ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname, members, count: groupCount(topic) });
-    broadcastGroupSystem(topic, nickname + ' 加入了群聊'); groupEmit(topic,'group_members',{topic,members:[...g.members.entries()].map(([sid,m])=>{const pp=profOf(m.anonId,m.nickname);return{id:sid,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges}})});
+    broadcastGroupSystem(topic, nickname + ' 加入了群聊'); groupEmit(topic,'group_members',{topic,members:[...g.members.entries()].map(([sid,m])=>{const pp=profOf(m.anonId,m.nickname);return{id:sid,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor, avatarIcon:pp.avatarIcon,displayId:pp.displayId,badges:pp.badges}})});
     broadcastGroupCount(topic);
   });
 
@@ -1582,7 +1582,7 @@ io.on('connection', (socket) => {
     const text = String(data && data.text || '').slice(0, 1000);
     if (!text.trim()) return ack && ack({ ok: false });
     const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
-    groupEmit(topic, 'group_message', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, text }, socket.id);
+    groupEmit(topic, 'group_message', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, avatarIcon:_gp.avatarIcon, displayId:_gp.displayId, badges:_gp.badges, text }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1595,7 +1595,7 @@ io.on('connection', (socket) => {
     if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
     const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
     saveChatPhoto(anonId, img);
-    groupEmit(topic, 'group_photo', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: img, ttl: 10 }, socket.id);
+    groupEmit(topic, 'group_photo', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, avatarIcon:_gp.avatarIcon, displayId:_gp.displayId, badges:_gp.badges, data: img, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1609,7 +1609,7 @@ io.on('connection', (socket) => {
       return ack && ack({ ok: false, message: '视频过大或格式错误' });
     }
     const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
-    groupEmit(topic, 'group_video', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: vid, ttl: 10 }, socket.id);
+    groupEmit(topic, 'group_video', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, avatarIcon:_gp.avatarIcon, displayId:_gp.displayId, badges:_gp.badges, data: vid, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1624,7 +1624,7 @@ io.on('connection', (socket) => {
       return ack && ack({ ok: false, message: '语音过大或格式错误' });
     }
     const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
-    groupEmit(topic, 'group_voice', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: audio, duration }, socket.id);
+    groupEmit(topic, 'group_voice', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, avatarIcon:_gp.avatarIcon, displayId:_gp.displayId, badges:_gp.badges, data: audio, duration }, socket.id);
     ack && ack({ ok: true });
   });
 

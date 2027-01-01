@@ -57,7 +57,7 @@
   window.zmAvatar = function (o, cls) {
     o = o || {};
     var nick = o.nickname || o.nick || o.name || '茉莉';
-    var ch = o.avatarChar || (o.avatar && o.avatar.char) || String(nick).charAt(0) || '茉';
+    var ch = o.avatarIcon || (o.avatar && o.avatar.icon) || o.avatarChar || (o.avatar && o.avatar.char) || String(nick).charAt(0) || '茉';
     var col = o.avatarColor || (o.avatar && o.avatar.color) || '#e75480';
     var streamer = !!(o.badges && o.badges.streamer) || o.streamer === true;
     return '<span class="zm-av ' + (cls||'') + (streamer ? ' ring' : '') + '" style="background:' + esc(col) + '">' + esc(ch) + '</span>';
@@ -267,8 +267,10 @@
         '<div class="m26-err" id="m26ProfileErr"></div>' +
         '<div id="m26ProfilePreview" style="text-align:center;font-size:20px;margin:10px"></div>' +
         '<input class="m26-input" id="m26ProfileNick" maxlength="16" placeholder="昵称，比如：小茉莉">' +
+        '<p class="m26-q">选个图案</p><div class="m26-chips" data-m26-chips="profileIcon" id="m26ProfileIcons">' +
+        ['🌸','🌙','⭐','🐱','🐰','🦋','💗','🍑','🍓','🌊','🔥','🍀'].map(function(c){return '<button type="button" class="m26-chip m26-icon-chip" data-val="'+c+'" aria-label="头像图案">'+c+'</button>'}).join('') + '</div>' +
         '<p class="m26-q">头像颜色</p><div class="m26-chips" data-m26-chips="profileColor" id="m26ProfileColors">' +
-        ['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d'].map(function(c){return '<button type="button" class="m26-chip" data-val="'+c+'" style="background:'+c+';color:#fff">'+c+'</button>'}).join('') + '</div>' +
+        ['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d'].map(function(c){return '<button type="button" class="m26-chip m26-dot" data-val="'+c+'" aria-label="头像颜色" style="background:'+c+'"></button>'}).join('') + '</div>' +
         '<button class="m26-btn" id="m26ProfileGo">就用这个</button>' +
         '<button class="m26-btn ghost" data-m26-close="m26ProfileModal">先跳过，用系统名字</button>') +
       /* 约定卡 */
@@ -547,12 +549,12 @@
   function openProfile() {
     clearErr('m26ProfileErr');
     var nick=$('m26ProfileNick'); if(nick && me && me.profile) nick.value=me.profile.nickname||'';
-    updateProfilePreview(); openModal('m26ProfileModal');
+    if(me&&me.profile){setChips('profileIcon',me.profile.avatarIcon||'🌸');setChips('profileColor',me.profile.avatarColor||'#e75480');} updateProfilePreview(); openModal('m26ProfileModal');
   }
   function updateProfilePreview() {
     var nick=($('m26ProfileNick')&&$('m26ProfileNick').value.trim())||(me&&me.profile&&me.profile.nickname)||'小茉莉';
-    var col=chipValue('profileColor')||(me&&me.profile&&me.profile.avatarColor)||'#e75480';
-    var box=$('m26ProfilePreview'); if(box) box.innerHTML=window.zmAvatar({nickname:nick,avatarColor:col,badges:me&&me.badges})+' <b>'+esc(nick)+'</b> '+window.zmBadges(me&&me.badges);
+    var col=chipValue('profileColor')||(me&&me.profile&&me.profile.avatarColor)||'#e75480'; var ic=chipValue('profileIcon')||(me&&me.profile&&me.profile.avatarIcon)||'🌸';
+    var box=$('m26ProfilePreview'); if(box) box.innerHTML=window.zmAvatar({nickname:nick,avatarColor:col,avatarIcon:ic,badges:me&&me.badges})+' <b>'+esc(nick)+'</b> '+window.zmBadges(me&&me.badges);
   }
   function loadMe(force) {
     if (meLoaded && !force) { renderMe(); return Promise.resolve(me); }
@@ -1552,10 +1554,11 @@
     $('m26SyncGo').addEventListener('click', function () { setSync(true); });
     $('m26ProfileNick').addEventListener('input', updateProfilePreview);
     $('m26ProfileColors').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
+    $('m26ProfileIcons').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
     $('m26ProfileGo').addEventListener('click', function () {
       var nick=$('m26ProfileNick').value.trim(); if(nick.length<2){showErr('m26ProfileErr',new Error('昵称至少2个字'));return;}
       var btn=this; btn.disabled=true; clearErr('m26ProfileErr');
-      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined}})
+      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined,avatarIcon:chipValue('profileIcon')||'🌸'}})
       .then(function(d){ if(me){me.profile=d.profile;me.nickname=d.profile.nickname;me.needsProfileSetup=false;} closeModal('m26ProfileModal'); toast('昵称头像已保存'); renderMe(); loadPosts(); loadEncounters(); if(window.loadFriends)window.loadFriends(); })
       .catch(function(err){showErr('m26ProfileErr',err);}).then(function(){btn.disabled=false;});
     });
