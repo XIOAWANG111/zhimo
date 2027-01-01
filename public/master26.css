@@ -117,3 +117,13 @@
 #bottomNav button{min-height:52px;border-radius:999px}
 .topic-card{border:0!important;border-radius:28px;box-shadow:0 14px 36px rgba(0,0,0,.16)}
 .chat-actions button,.mode-chip{border:0!important;border-radius:999px;min-height:40px}
+
+/* master28 字头像+月环 */
+.zm-av{display:inline-grid;place-items:center;width:50px;height:50px;border-radius:50%;color:#fff;font-size:22px;font-weight:700;flex:none;vertical-align:middle}
+.zm-av.sm{width:28px;height:28px;font-size:14px}
+.zm-av.peer-avatar{width:40px;height:40px;font-size:18px}
+.zm-av.ring{box-shadow:0 0 0 3px #0e3a2d,0 0 0 6px #7cc4ff,0 0 14px rgba(124,196,255,.7)}
+.zm-av.off{filter:grayscale(.6);opacity:.75}
+.zm-av.speaking{box-shadow:0 0 0 3px #2ecc71,0 0 18px #2ecc71}
+.friend-ava .zm-av{width:56px;height:56px;font-size:24px}
+select.m26-input option{color:#222}

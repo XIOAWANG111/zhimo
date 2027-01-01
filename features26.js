@@ -86,6 +86,7 @@ function init(ctx) {
   const randomNickname = typeof ctx.randomNickname === 'function'
     ? ctx.randomNickname
     : () => '她' + String(Math.floor(Math.random() * 900) + 100);
+  const xCheckStreamer = typeof ctx.xCheckStreamer === 'function' ? ctx.xCheckStreamer : null;
   const broadcastModeCounts = typeof ctx.broadcastModeCounts === 'function' ? ctx.broadcastModeCounts : () => {};
 
   const cloudEnabled = () => { try { return !!(persist.enabled && persist.enabled()); } catch (_) { return false; } };
@@ -101,6 +102,7 @@ function init(ctx) {
     if (!isObj(m.streamer)) m.streamer = { status: 'none', platform: null, link: null, xUsername: null };
     if (!Array.isArray(m.encounters)) m.encounters = [];
     if (!('agreement' in m)) m.agreement = null;
+    if (!isObj(m.profile)) m.profile = {};
     return m;
   }
   function peekM26(anonId) {
@@ -121,11 +123,27 @@ function init(ctx) {
       streamer: !!(m.streamer && m.streamer.status === 'approved'),
     };
   }
-  function ensureNick(anonId) {
-    const m = ensureM26(anonId);
-    if (!m.nick) { m.nick = randomNickname(); m.updatedAt = now(); }
-    return m.nick;
+  const NICK_A=['小茉莉','蜜桃乌龙','雪梨汤','晚风信','星野梦','橘子汽水','薄荷糖','奶油卷','海盐芝士','云朵软','樱桃酒','青柠片','山茶花','月见草','花火夜','初雪融','雾岛听','白鸽信','青梅酒','铃兰开','柚子茶','浅川流','小鹿撞','猫咪爪','甜筒脆','玫瑰盐'];
+  const AV_COLORS=['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d','#8e6cc8','#c96f4a'];
+  function seedOf(s){let h=2166136261;for(const c of String(s||'zhimo')){h^=c.codePointAt(0);h=Math.imul(h,16777619)}return h>>>0}
+  function publicIdOf(anonId){return 1000+(seedOf('id:'+anonId)%9000)}
+  function stableNick(anonId){const h=seedOf(anonId);return NICK_A[h%NICK_A.length]+(h%3===0?String(10+((h>>>8)%90)):'')}
+  function cleanNick(v){const s=str(v,16).replace(/[<>]/g,'');return (!s||s==='匿名用户'||s==='一位匿名用户'||s==='她')?null:s}
+  function ensureProfile(anonId,fallbackNick){
+    const m=ensureM26(anonId);const p=m.profile;
+    let nick=cleanNick(p.nickname)||cleanNick(m.nick)||cleanNick(fallbackNick)||stableNick(anonId);
+    p.nickname=nick;m.nick=nick;
+    if(!p.avatarChar)p.avatarChar=[...nick][0]||'茉';
+    if(!AV_COLORS.includes(p.avatarColor))p.avatarColor=AV_COLORS[seedOf('av:'+anonId)%AV_COLORS.length];
+    if(typeof p.custom!=='boolean')p.custom=false;
+    return p;
   }
+  function profileOf(anonId,fallbackNick){
+    if(!anonId){const nick=cleanNick(fallbackNick)||stableNick(fallbackNick||'guest');return{nickname:nick,nick,avatarChar:[...nick][0],avatarColor:AV_COLORS[seedOf(nick)%AV_COLORS.length],publicId:publicIdOf(nick),displayId:'#'+publicIdOf(nick),badges:{verifiedGirl:false,streamer:false}}}
+    const p=ensureProfile(anonId,fallbackNick);const badges=badgeOf(anonId);
+    return{nickname:p.nickname,nick:p.nickname,avatarChar:p.avatarChar,avatarColor:p.avatarColor,avatar:{char:p.avatarChar,color:p.avatarColor},publicId:publicIdOf(anonId),displayId:'#'+publicIdOf(anonId),badges,custom:!!p.custom,streamer:!!badges.streamer,verifiedGirl:!!badges.verifiedGirl};
+  }
+  function ensureNick(anonId){return ensureProfile(anonId).nickname}
 
   // ---------- 云写（不假装） ----------
   async function persistM26(anonId, opts) {
@@ -209,16 +227,18 @@ function init(ctx) {
   }
   function publicPost(p, meAnonId) {
     const author = verifications[p.anonId];
-    const badges = author && !author.banned ? badgeOf(p.anonId) : { verifiedGirl: false, streamer: false };
+    const prof = profileOf(p.anonId, p.nick);
+    const badges = author && !author.banned ? prof.badges : { verifiedGirl: false, streamer: false };
     return {
-      id: p.id, nick: p.nick, badges, text: p.text, topic: p.topic, at: p.at,
+      id: p.id, nick: prof.nickname, nickname: prof.nickname, avatarChar: prof.avatarChar, avatarColor: prof.avatarColor,
+      publicId: prof.publicId, displayId: prof.displayId, badges, text: p.text, topic: p.topic, at: p.at, createdAt: p.at,
       likeCount: (p.likes || []).length, liked: (p.likes || []).includes(meAnonId),
       commentCount: (p.comments || []).length,
-      comments: (p.comments || []).map((c) => ({
-        id: c.id, nick: c.nick, badges: badgeOf(c.anonId), text: c.text, at: c.at, mine: c.anonId === meAnonId,
-      })),
+      comments: (p.comments || []).map((c) => { const cp=profileOf(c.anonId,c.nick); return {
+        id: c.id, nick: cp.nickname, nickname: cp.nickname, avatarChar: cp.avatarChar, avatarColor: cp.avatarColor,
+        publicId: cp.publicId, displayId: cp.displayId, badges: cp.badges, text: c.text, at: c.at, mine: c.anonId === meAnonId,
+      }; }),
       mine: p.anonId === meAnonId,
-      // 不暴露作者/点赞者/举报者的 anonId（那是身份凭证）
     };
   }
 
@@ -234,6 +254,7 @@ function init(ctx) {
     if (cloudNewer && isObj(cloudM.sync)) m.sync = cloudM.sync;
     if (cloudNewer && cloudM.agreement) m.agreement = cloudM.agreement;
     if (!m.nick && cloudM.nick) m.nick = cloudM.nick;
+    if (isObj(cloudM.profile) && (cloudNewer || !m.profile.nickname)) m.profile = { ...m.profile, ...cloudM.profile };
     const rank = { none: 0, rejected: 1, pending: 2, approved: 3 };
     for (const key of ['verifiedGirl', 'streamer']) {
       const c = cloudM[key];
@@ -282,6 +303,7 @@ function init(ctx) {
     if (!isVerified(req.anonId)) return res.status(403).json({ ok: false, code: 'not_verified', error: '通过验证后才能使用' });
     next();
   }
+  function streamerVerifyCode(anonId){return 'ZM-'+String(publicIdOf(anonId))+'-'+(seedOf('sv:'+anonId)%10000).toString().padStart(4,'0')}
   function mePayload(anonId) {
     const v = verifications[anonId] || {};
     const m = peekM26(anonId) || {};
@@ -290,8 +312,11 @@ function init(ctx) {
       verified: isVerified(anonId),
       banned: !!v.banned,
       badges: badgeOf(anonId),
-      nick: m.nick || null,
-      xUsername: v.xUsername || null,
+      nick: profileOf(anonId).nickname,
+      nickname: profileOf(anonId).nickname,
+      profile: profileOf(anonId),
+      needsProfileSetup: !profileOf(anonId).custom,
+      streamerVerifyCode: streamerVerifyCode(anonId),
       hasX: !!v.xUserId,
       cloudEnabled: cloudEnabled(),
       m26: {
@@ -301,9 +326,10 @@ function init(ctx) {
         verifiedGirl: isObj(m.verifiedGirl) ? { status: m.verifiedGirl.status || 'none', appliedAt: m.verifiedGirl.appliedAt || null, reviewedAt: m.verifiedGirl.reviewedAt || null } : { status: 'none' },
         streamer: isObj(m.streamer) ? {
           status: m.streamer.status || 'none', platform: m.streamer.platform || null,
-          link: m.streamer.link || null, xUsername: m.streamer.xUsername || null,
+          account: m.streamer.account || null, followers: m.streamer.followers || null,
+          verifyCode: m.streamer.verifyCode || streamerVerifyCode(anonId), note: m.streamer.note || null,
           appliedAt: m.streamer.appliedAt || null, reviewedAt: m.streamer.reviewedAt || null,
-        } : { status: 'none' },
+        } : { status: 'none', verifyCode: streamerVerifyCode(anonId) },
         agreement: m.agreement || null,
         encounterCount: Array.isArray(m.encounters) ? m.encounters.length : 0,
       },
@@ -313,6 +339,19 @@ function init(ctx) {
   if (app && typeof app.get === 'function') {
     // me 例外：未验证/被封禁也能查自己的状态（不返回恢复码哈希）
     app.get('/api/m26/me', anonMiddleware, (req, res) => res.json(mePayload(req.anonId)));
+    app.post('/api/m26/profile', anonMiddleware, requireVerified, async (req, res) => {
+      const nick = cleanNick(req.body && (req.body.nickname || req.body.nick));
+      if (!nick || [...nick].length < 2) return res.status(400).json({ ok:false, error:'昵称至少2个字，不能叫匿名用户' });
+      const m = ensureM26(req.anonId); const p = ensureProfile(req.anonId);
+      p.nickname = nick; m.nick = nick;
+      const ch = str(req.body && req.body.avatarChar, 2); if (ch) p.avatarChar = [...ch][0];
+      else p.avatarChar = [...nick][0];
+      const col = str(req.body && req.body.avatarColor, 20); if (AV_COLORS.includes(col)) p.avatarColor = col;
+      p.custom = true; p.updatedAt = now();
+      const saved = await persistM26(req.anonId, { forceCloud:true });
+      for (const s of onlineSockets(req.anonId)) { try{s.emit('m26_profile_update',{profile:profileOf(req.anonId)})}catch(_){} }
+      res.json({ ok:true, profile:profileOf(req.anonId), persisted:saved.persisted, error:saved.error||null });
+    });
 
     app.post('/api/m26/recovery/generate', anonMiddleware, requireVerified, async (req, res) => {
       if (rateLimited('rec-gen:' + req.anonId, 5, 3600 * 1000)) return res.status(429).json({ ok: false, error: '生成太频繁，稍后再试' });
@@ -382,38 +421,46 @@ function init(ctx) {
         return res.json({ ok: true, status: 'pending', persisted: saved.persisted, error: saved.error || null });
       }
       if (type === 'streamer') {
-        if (m.streamer.status === 'approved' && !link) return res.json({ ok: true, status: 'approved', badges: badgeOf(req.anonId), streamer: m.streamer });
-        if (v.xUserId) {
-          // 推特登录已认人：自动亮蓝牌并挂账号（粉牌不靠推特，仍人工）
-          m.streamer = {
-            status: 'approved', platform: 'x', xUsername: v.xUsername || null,
-            link: validHttpUrl(link) ? link : (v.xUsername ? 'https://x.com/' + v.xUsername : null),
-            appliedAt: now(), reviewedAt: now(), note: 'x_auto',
-          };
-          const saved = await persistM26(req.anonId, { forceCloud: true });
-          return res.json({ ok: true, status: 'approved', auto: true, badges: badgeOf(req.anonId), streamer: m.streamer, persisted: saved.persisted, error: saved.error || null });
+        if (m.streamer.status === 'approved') return res.json({ ok:true, status:'approved', badges:badgeOf(req.anonId) });
+        const platform = str(req.body && req.body.platform, 30).toLowerCase();
+        const wantX = !platform || platform==='x' || platform==='twitter';
+        if (wantX) {
+          if (!v.xUserId) return res.status(400).json({ ok:false, error:'先用推特登录，再点 X 一键认证；或选其他平台人工核对' });
+          let chk=null;
+          try{ chk = xCheckStreamer ? await xCheckStreamer(v) : {ok:false,error:'X核对未配置'}; }catch(e){ chk={ok:false,error:String(e&&e.message||e).slice(0,160)}; }
+          if (chk && chk.ok && chk.followers>=200 && chk.tweets>=20 && !chk.protected) {
+            m.streamer={status:'approved',platform:'x',account:null,followers:chk.followers,tweets:chk.tweets,verifyCode:streamerVerifyCode(req.anonId),appliedAt:now(),reviewedAt:now(),note:'x_metrics_ok'};
+            const saved=await persistM26(req.anonId,{forceCloud:true});
+            return res.json({ok:true,status:'approved',auto:true,badges:badgeOf(req.anonId),persisted:saved.persisted,error:saved.error||null,message:'X核对通过，已亮蓝牌'});
+          }
+          if (chk && chk.ok) {
+            m.streamer={status:'rejected',platform:'x',followers:chk.followers||0,tweets:chk.tweets||0,verifyCode:streamerVerifyCode(req.anonId),appliedAt:now(),reviewedAt:now(),note:chk.protected?'x_protected':'x_below_threshold'};
+            const saved=await persistM26(req.anonId,{forceCloud:true});
+            return res.json({ok:true,status:'rejected',badges:badgeOf(req.anonId),persisted:saved.persisted,error:saved.error||null,message:chk.protected?'X账号上锁了，解锁后才能认证':'还没达到粉丝200+、发帖20+，达到后再来'});
+          }
+          m.streamer={status:'pending',platform:'x',followers:null,tweets:null,verifyCode:streamerVerifyCode(req.anonId),appliedAt:now(),reviewedAt:null,note:'x_check_failed:'+str(chk&&chk.error,120)};
+          const saved=await persistM26(req.anonId,{forceCloud:true});
+          return res.json({ok:true,status:'pending',badges:badgeOf(req.anonId),persisted:saved.persisted,error:saved.error||null,message:'X现在查不了（接口额度/网络），已转人工待核对，不会假亮蓝牌'});
         }
-        const url = validHttpUrl(link);
-        if (!url) return res.status(400).json({ ok: false, error: '没有推特登录时，请提交其他平台主页链接（http/https）人工核对' });
-        if (m.streamer.status === 'pending') return res.json({ ok: true, status: 'pending', message: '已提交，等管理员核对' });
-        m.streamer = {
-          status: 'pending', platform: str(req.body && req.body.platform, 30) || url.hostname.replace(/^www\./, ''),
-          link, xUsername: null, appliedAt: now(), reviewedAt: null, note: null,
-        };
-        const saved = await persistM26(req.anonId, { forceCloud: true });
-        return res.json({ ok: true, status: 'pending', persisted: saved.persisted, error: saved.error || null });
+        const account=str(req.body&&req.body.account,80), followers=Number(req.body&&req.body.followers)||0;
+        if (!account) return res.status(400).json({ok:false,error:'填其他平台账号'});
+        if (m.streamer.status==='pending' && m.streamer.platform===platform) return res.json({ok:true,status:'pending',message:'已提交，等管理员核对简介校验串'});
+        m.streamer={status:'pending',platform,account,followers,link:validHttpUrl(link)?link:null,verifyCode:streamerVerifyCode(req.anonId),appliedAt:now(),reviewedAt:null,note:str(req.body&&req.body.note,200)||null};
+        const saved=await persistM26(req.anonId,{forceCloud:true});
+        return res.json({ok:true,status:'pending',persisted:saved.persisted,error:saved.error||null,message:'已提交，把校验串放进简介，管理员核对后亮蓝牌'});
       }
       res.status(400).json({ ok: false, error: 'type 只能是 verified 或 streamer' });
     });
 
     app.get('/api/m26/encounters', anonMiddleware, requireVerified, (req, res) => {
       const m = ensureM26(req.anonId);
-      const list = [...(m.encounters || [])].sort((a, b) => (b.at || 0) - (a.at || 0)).map((e) => ({
-        peerAnonId: e.peerAnonId, nick: e.nick, topic: e.topic || null, at: e.at, count: e.count || 1,
-        badges: badgeOf(e.peerAnonId),
+      const list = [...(m.encounters || [])].sort((a, b) => (b.at || 0) - (a.at || 0)).map((e) => { const pp=profileOf(e.peerAnonId,e.nick); return {
+        peerAnonId: e.peerAnonId, nick: pp.nickname, nickname: pp.nickname, avatarChar: pp.avatarChar, avatarColor: pp.avatarColor,
+        publicId: pp.publicId, displayId: pp.displayId, topic: e.topic || null, at: e.at, lastAt:e.at, count: e.count || 1,
+        badges: pp.badges,
         online: onlineSockets(e.peerAnonId).length > 0,
         isFriend: !!((verifications[req.anonId].friends || []).some((f) => f.anonId === e.peerAnonId)),
-      }));
+      }; });
       res.json({ ok: true, encounters: list });
     });
 
@@ -490,7 +537,7 @@ function init(ctx) {
       p.comments.push(comment);
       if (p.comments.length > 200) p.comments = p.comments.slice(-200);
       const saved = await persistPosts();
-      res.json({ ok: true, comment: { id: comment.id, nick: comment.nick, badges: comment.badges, text, at: comment.at, mine: true },
+      res.json({ ok: true, comment: { id: comment.id, nick: profileOf(req.anonId).nickname, nickname: profileOf(req.anonId).nickname, avatarChar: profileOf(req.anonId).avatarChar, avatarColor: profileOf(req.anonId).avatarColor, displayId: profileOf(req.anonId).displayId, badges: comment.badges, text, at: comment.at, mine: true },
         commentCount: p.comments.length, persisted: saved.persisted, error: saved.error || null });
     });
     app.post('/api/m26/posts/:id/report', anonMiddleware, requireVerified, async (req, res) => {
@@ -516,7 +563,7 @@ function init(ctx) {
         const st = isObj(m.streamer) ? m.streamer : { status: 'none' };
         if (vg.status === 'none' && st.status === 'none') continue;
         applications.push({
-          anonId, nick: m.nick || null, banned: !!v.banned, xUsername: v.xUsername || null, hasX: !!v.xUserId,
+          anonId, nick: profileOf(anonId).nickname, nickname: profileOf(anonId).nickname, profile: profileOf(anonId), banned: !!v.banned, xUsername: v.xUsername || null, hasX: !!v.xUserId,
           verifiedGirl: vg, streamer: st, badges: badgeOf(anonId),
           hasRecovery: !!m.recoveryHash, syncEnabled: !!(m.sync && m.sync.enabled),
         });
@@ -574,8 +621,8 @@ function init(ctx) {
       m.encounters = m.encounters.slice(0, MAX_ENCOUNTERS);
       m.updatedAt = now();
     };
-    add(aAnon, bAnon, bNick);
-    add(bAnon, aAnon, aNick);
+    add(aAnon, bAnon, profileOf(bAnon,bNick).nickname);
+    add(bAnon, aAnon, profileOf(aAnon,aNick).nickname);
     Promise.resolve().then(() => saveState()).catch(() => {});
     return true;
   }
@@ -627,7 +674,7 @@ function init(ctx) {
   function spectateRoomView(roomId, room) {
     return {
       roomId, topic: room.topic || null, aTopic: room.aTopic || null, bTopic: room.bTopic || null,
-      aNick: room.aNick || '她', bNick: room.bNick || '她', a: room.aNick||'她', b: room.bNick||'她', title:(room.aNick||'她')+' × '+(room.bNick||'她'), mood: room.topic||'暧昧拉扯', startedAt: room.createdAt||null,
+      aNick: profileOf(room.aAnon,room.aNick).nickname, bNick: profileOf(room.bAnon,room.bNick).nickname, aProfile:profileOf(room.aAnon,room.aNick), bProfile:profileOf(room.bAnon,room.bNick), a: profileOf(room.aAnon,room.aNick).nickname, b: profileOf(room.bAnon,room.bNick).nickname, title:profileOf(room.aAnon,room.aNick).nickname+' × '+profileOf(room.bAnon,room.bNick).nickname, mood: room.topic||'暧昧拉扯', startedAt: room.createdAt||null,
       badges: { a: badgeOf(room.aAnon), b: badgeOf(room.bAnon) },
       spectators: spectatorCount(roomId), createdAt: room.createdAt || null,
       durationMs: room.createdAt ? now() - room.createdAt : null,
@@ -641,10 +688,10 @@ function init(ctx) {
     const set = spectators.get(roomId);
     if (!set || !set.size) return false;
     const isA = senderSocket && room.a === senderSocket.id;
-    const nick = kind === 'game' ? '小游戏' : (isA ? (room.aNick || '她') : (room.bNick || '她'));
+    const nick = kind === 'game' ? '小游戏' : profileOf(isA?room.aAnon:room.bAnon,isA?room.aNick:room.bNick).nickname;
     const payload = {
       roomId, kind, type: kind, nick, nickname: nick, text: str(text, 1000), at: now(),
-      badges: kind === 'game' ? { verifiedGirl: false, streamer: false } : badgeOf(isA ? room.aAnon : room.bAnon),
+      badges: kind === 'game' ? { verifiedGirl: false, streamer: false } : badgeOf(isA ? room.aAnon : room.bAnon), avatarChar: kind==='game'?'游':profileOf(isA?room.aAnon:room.bAnon).avatarChar, avatarColor: profileOf(isA?room.aAnon:room.bAnon).avatarColor, displayId: profileOf(isA?room.aAnon:room.bAnon).displayId,
     };
     if (!payload.text) return false;
     for (const sid of [...set]) emitToSocket(sid, 'spectate26_message', payload);
@@ -655,12 +702,12 @@ function init(ctx) {
   // ---------- 用户语音房（姐妹自己开） ----------
   const voiceRoomsMeta = new Map(); // roomId -> meta（含 members Map，序列化时剔除）
   function voiceRoomView(meta) {
-    const members = [...meta.members.entries()].map(([id, m]) => ({
-      id, nick: m.nick, onMic: !!m.onMic, muted: !!m.muted, badges: badgeOf(m.anonId), isHost: m.anonId === meta.hostAnon,
-    }));
+    const members = [...meta.members.entries()].map(([id, m]) => { const pp=profileOf(m.anonId,m.nick); return {
+      id, nick: pp.nickname, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isHost: m.anonId === meta.hostAnon,
+    }; });
     return {
       id: meta.id, title: meta.title, topic: meta.topic, hostNick: meta.hostNick,
-      hostBadges: badgeOf(meta.hostAnon), allowListen: meta.allowListen, micApproval: meta.micApproval,
+      hostNickname: profileOf(meta.hostAnon,meta.hostNick).nickname, hostProfile: profileOf(meta.hostAnon,meta.hostNick), hostBadges: badgeOf(meta.hostAnon), allowListen: meta.allowListen, micApproval: meta.micApproval,
       max: meta.max, micMax: Math.min(4, meta.max), createdAt: meta.createdAt,
       count: members.length, micCount: members.filter((m) => m.onMic).length, members,
       // inviteCode 只回给房主（见 create/join 的单独字段），列表不暴露
@@ -748,7 +795,7 @@ function init(ctx) {
       if (!spectators.has(roomId)) spectators.set(roomId, new Set());
       spectators.get(roomId).add(socket.id);
       socketSpectating.set(socket.id, roomId);
-      const history = (room.transcript || []).slice(-50).map((l) => ({ kind: 'text', type:'text', nick: l.nick || '她', nickname: l.nick||'她', text: str(l.text, 1000), at: l.at || null }));
+      const history = (room.transcript || []).slice(-50).map((l) => { const pp=profileOf(l.who,l.nick); return { kind:'text',type:'text',nick:pp.nickname,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges,text:str(l.text,1000),at:l.at||null }; });
       notifySpectateState(roomId, room);
       ackOf(ack)({ ok: true, roomId, room: spectateRoomView(roomId, room), title: spectateRoomView(roomId,room).title, badges: spectateRoomView(roomId,room).badges, history });
     });
@@ -768,7 +815,7 @@ function init(ctx) {
       const cheer = !!(data && (data.cheer || data.kind === 'cheer'));
       const text = str(data && data.text, 60) || (cheer ? '👏 喝彩' : '');
       if (!text) return ackOf(ack)({ ok: false, message: '弹幕不能为空' });
-      const payload = { roomId, text, cheer, nick: '旁观的她', nickname:'旁观的她', badges: badgeOf(anonId), at: now() };
+      const pp=profileOf(anonId); const payload = { roomId, text, cheer, nick: pp.nickname, nickname:pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, badges: pp.badges, at: now() };
       // 弹幕只给旁观者和双方当事人，不进聊天记录、不能私聊当事人
       const set = spectators.get(roomId) || new Set();
       for (const sid of [...set]) emitToSocket(sid, 'spectate26_danmu', payload);
@@ -782,7 +829,7 @@ function init(ctx) {
       const roomId = socketSpectating.get(socket.id); const room = roomId && rooms.get(roomId);
       if (!room || !isPublicSpectate(room)) return ackOf(ack)({ok:false,message:'旁观已关闭'});
       const emoji = str(data && data.emoji, 8) || '👏';
-      const payload={roomId,emoji,nickname:'旁观的她',text:emoji+' 喝彩',at:now()};
+      const pp=profileOf(anonId); const payload={roomId,emoji,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges,text:emoji+' 喝彩',at:now()};
       const set=spectators.get(roomId)||new Set();
       for(const sid of [...set]) if(sid!==socket.id) emitToSocket(sid,'spectate26_cheer',payload);
       emitToSocket(room.a,'spectate26_cheer',payload); emitToSocket(room.b,'spectate26_cheer',payload);
@@ -931,6 +978,9 @@ function init(ctx) {
 
   return {
     badgeOf,
+    profileOf,
+    ensureProfile,
+    publicIdOf,
     onChatMessage,
     onGameResult,
     recordEncounter,

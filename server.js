@@ -488,7 +488,8 @@ app.get('/api/friends', anonMiddleware, (req, res) => {
   const v = verifications[req.anonId];
   const list = ((v && v.friends) || []).map((f) => {
     const fv = verifications[f.anonId] || {};
-    return { ...f, online: onlineSockets(f.anonId).length > 0,
+    const pp = (typeof features26!=='undefined'&&features26&&features26.profileOf)?features26.profileOf(f.anonId,f.nickname):null;
+    return { ...f, nickname: pp?pp.nickname:f.nickname, avatarChar:pp&&pp.avatarChar, avatarColor:pp&&pp.avatarColor, displayId:pp&&pp.displayId, badges:pp&&pp.badges, online: onlineSockets(f.anonId).length > 0,
       lastSeenAt: fv.lastSeenAt || null,
       unreadPings: (fv.friendPings && fv.friendPings[req.anonId]) || 0 };
   }).sort((a,b)=> (b.online-a.online) || ((b.lastChatAt||b.at||0)-(a.lastChatAt||a.at||0)));
@@ -1047,8 +1048,8 @@ function tryMatch(socket) {
 
   const roomId = crypto.randomBytes(8).toString('hex');
   const token = crypto.randomBytes(16).toString('hex');
-  const aNick = randomNickname();
-  const bNick = randomNickname();
+  const aNick = profOf(me.anonId).nickname;
+  const bNick = profOf(other.anonId).nickname;
   const myPref = normPref(me.topic), peerPref = normPref(other.topic);
   const scope = myPref === peerPref ? PREF_NAMES[myPref] : ('你偏好' + PREF_NAMES[myPref] + ' · 她偏好' + PREF_NAMES[peerPref]);
   const peerScope = myPref === peerPref ? scope : ('你偏好' + PREF_NAMES[peerPref] + ' · 她偏好' + PREF_NAMES[myPref]);
@@ -1061,8 +1062,8 @@ function tryMatch(socket) {
   socketToRoom.set(socket.id, roomId);
   socketToRoom.set(best, roomId);
 
-  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: myPref, peerTopic: peerPref, voiceEnabled, peerBadges: features26?features26.badgeOf(other.anonId):undefined, peerAgreement: (verifications[other.anonId]||{}).m26?.agreement||null }); if(features26&&features26.recordEncounter)features26.recordEncounter(me.anonId,other.anonId,aNick,bNick);
-  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope: peerScope, topic: peerPref, peerTopic: myPref, voiceEnabled, peerBadges: features26?features26.badgeOf(me.anonId):undefined, peerAgreement: (verifications[me.anonId]||{}).m26?.agreement||null });
+  socket.emit('matched', { roomId, token, peerNickname: bNick, scope, topic: myPref, peerTopic: peerPref, voiceEnabled, peerBadges: features26?features26.badgeOf(other.anonId):undefined, peerProfile: profOf(other.anonId), peerAgreement: (verifications[other.anonId]||{}).m26?.agreement||null }); if(features26&&features26.recordEncounter)features26.recordEncounter(me.anonId,other.anonId,aNick,bNick);
+  otherSocket.emit('matched', { roomId, token, peerNickname: aNick, scope: peerScope, topic: peerPref, peerTopic: myPref, voiceEnabled, peerBadges: features26?features26.badgeOf(me.anonId):undefined, peerProfile: profOf(me.anonId), peerAgreement: (verifications[me.anonId]||{}).m26?.agreement||null });
 }
 
 // ==================== 群聊大厅 ====================
@@ -1215,10 +1216,10 @@ const VOICE_ROOM_MAX = 8, VOICE_MIC_MAX = 4;
 const voiceRooms = new Map(Object.keys(VOICE_ROOMS).map((k) => [k, new Map()]));
 const voiceRoomMeta = new Map(Object.entries(VOICE_ROOMS).map(([k,name])=>[k,{room:k,name,ownerAnon:null,official:true,topic:'random',max:VOICE_ROOM_MAX,allowListen:true,requireApproval:false,approvedMic:new Set(),createdAt:Date.now()}]));
 function voiceRoomName(room){const m=voiceRoomMeta.get(room);return m?m.name:(VOICE_ROOMS[room]||'语音房');}
-function voiceRoomList(){return [...voiceRoomMeta.values()].map(m=>{const ms=voiceMembers(m.room);const owner=[...voiceRooms.get(m.room).entries()].find(([,x])=>x.anonId===m.ownerAnon);return{room:m.room,id:m.room,name:m.name,title:m.name,count:ms.length,micCount:ms.filter(x=>x.onMic).length,max:m.max||VOICE_ROOM_MAX,capacity:m.max||VOICE_ROOM_MAX,official:!!m.official,topic:m.topic,mood:m.topic,allowListen:m.allowListen!==false,requireApproval:!!m.requireApproval,needApprove:!!m.requireApproval,ownerAnon:m.ownerAnon,hostId:owner?owner[0]:null,hostNickname:owner?owner[1].nickname:'官方房',hostBadges:features26?features26.badgeOf(m.ownerAnon):undefined,members:ms};});}
+function voiceRoomList(){return [...voiceRoomMeta.values()].map(m=>{const ms=voiceMembers(m.room);const owner=[...voiceRooms.get(m.room).entries()].find(([,x])=>x.anonId===m.ownerAnon);return{room:m.room,id:m.room,name:m.name,title:m.name,count:ms.length,micCount:ms.filter(x=>x.onMic).length,max:m.max||VOICE_ROOM_MAX,capacity:m.max||VOICE_ROOM_MAX,official:!!m.official,topic:m.topic,mood:m.topic,allowListen:m.allowListen!==false,requireApproval:!!m.requireApproval,needApprove:!!m.requireApproval,ownerAnon:m.ownerAnon,hostId:owner?owner[0]:null,hostNickname:m.ownerAnon?profOf(m.ownerAnon,owner&&owner[1].nickname).nickname:'官方房',hostProfile:m.ownerAnon?profOf(m.ownerAnon):null,hostBadges:features26?features26.badgeOf(m.ownerAnon):undefined,members:ms};});}
 const socketToVoiceRoom = new Map();
 function voiceMembers(room) {
-  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => ({ id, nickname: m.nickname, onMic: !!m.onMic, muted: !!m.muted, badges: (typeof features26!=='undefined'&&features26&&features26.badgeOf)?features26.badgeOf(m.anonId):undefined, isOwner: !!(voiceRoomMeta.get(room)&&voiceRoomMeta.get(room).ownerAnon===m.anonId) }));
+  return [...(voiceRooms.get(room) || new Map()).entries()].map(([id, m]) => { const pp=profOf(m.anonId,m.nickname); return { id, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, onMic: !!m.onMic, muted: !!m.muted, badges: pp.badges, isOwner: !!(voiceRoomMeta.get(room)&&voiceRoomMeta.get(room).ownerAnon===m.anonId) }; });
 }
 function broadcastVoiceRoom(room) {
   const members = voiceMembers(room);
@@ -1240,7 +1241,16 @@ function leaveVoiceRoom(socketId) {
 }
 
 let features26=null;
-try{features26=require('./features26').init({app,io,verifications,getOrCreate,saveState,persist,adminAuth,anonMiddleware,rooms,socketToRoom,socketToAnon,onlineSockets,randomNickname,broadcastModeCounts,voiceRoomMeta,voiceRooms});}catch(e){console.error('[features26] init failed',e);}
+async function xCheckStreamer(v){
+  const token=process.env.X_BEARER_TOKEN; if(!token||!v||!v.xUserId) return {ok:false,error:'X接口未配置'};
+  const r=await fetch('https://api.x.com/2/users/'+encodeURIComponent(v.xUserId)+'?user.fields=public_metrics,protected',{headers:{Authorization:'Bearer '+token}});
+  const d=await r.json().catch(()=>null);
+  if(!r.ok||!d||!d.data) return {ok:false,error:'X接口'+r.status+((d&&d.detail)?':'+d.detail:'')};
+  const pm=d.data.public_metrics||{};
+  return {ok:true,followers:Number(pm.followers_count)||0,tweets:Number(pm.tweet_count)||0,protected:!!d.data.protected};
+}
+function profOf(anonId,fallback){ if(features26&&features26.profileOf) return features26.profileOf(anonId,fallback); const nick=fallback&&fallback!=='匿名用户'?fallback:randomNickname(); return {nickname:nick,nick,avatarChar:[...nick][0],avatarColor:'#e75480',displayId:'#----',badges:{verifiedGirl:false,streamer:false}}; }
+try{features26=require('./features26').init({app,io,verifications,getOrCreate,saveState,persist,adminAuth,anonMiddleware,rooms,socketToRoom,socketToAnon,onlineSockets,randomNickname,broadcastModeCounts,voiceRoomMeta,voiceRooms,xCheckStreamer});}catch(e){console.error('[features26] init failed',e);}
 io.on('connection', (socket) => {
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const anonId = cookies['zhimo_anon'] || null;
@@ -1321,7 +1331,7 @@ io.on('connection', (socket) => {
     if (!text.trim()) return ack && ack({ ok: false, message: '消息为空' });
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    const nickname = profOf(anonId, room.a === socket.id ? room.aNick : room.bNick).nickname;
     room.transcript = room.transcript || [];
     room.transcript.push({ who: anonId, nick: nickname, text, at: Date.now() });
     if (room.transcript.length > 100) room.transcript = room.transcript.slice(-100);
@@ -1343,7 +1353,7 @@ io.on('connection', (socket) => {
     if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    const nickname = profOf(anonId, room.a === socket.id ? room.aNick : room.bNick).nickname;
     saveChatPhoto(anonId, img);
     if (!peer || !peer.connected) return ack && ack({ ok: false, message: '对方暂时离线，照片未送达，回来再发' });
     peer.emit('photo', { roomId: socketToRoom.get(socket.id), nickname, data: img, ttl: 10 });
@@ -1361,7 +1371,7 @@ io.on('connection', (socket) => {
     }
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    const nickname = profOf(anonId, room.a === socket.id ? room.aNick : room.bNick).nickname;
     if (!peer || !peer.connected) return ack && ack({ ok: false, message: '对方暂时离线，视频未送达，回来再发' });
     peer.emit('video', { roomId: socketToRoom.get(socket.id), nickname, data: vid, ttl: 10 });
     ack && ack({ ok: true, ttl: 10 });
@@ -1379,7 +1389,7 @@ io.on('connection', (socket) => {
     }
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const nickname = room.a === socket.id ? room.aNick : room.bNick;
+    const nickname = profOf(anonId, room.a === socket.id ? room.aNick : room.bNick).nickname;
     if (peer) peer.emit('voice', { roomId: socketToRoom.get(socket.id), nickname, data: audio, duration });
     ack && ack({ ok: true });
   });
@@ -1453,8 +1463,8 @@ io.on('connection', (socket) => {
     if ((room.msgCount || 0) < 10) return ack && ack({ ok: false, message: '聊满 10 句才能加好友' });
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const myNick = room.a === socket.id ? room.aNick : room.bNick;
-    const peerNick = room.a === socket.id ? room.bNick : room.aNick;
+    const myNick = profOf(anonId, room.a === socket.id ? room.aNick : room.bNick).nickname;
+    const peerNick = profOf(socketToAnon.get(peerId), room.a === socket.id ? room.bNick : room.aNick).nickname;
     const myAnon = anonId || socket.id;
     const peerAnon = (peerId && socketToAnon.get(peerId)) || peerId;
     const mine = getOrCreate(myAnon);
@@ -1467,7 +1477,7 @@ io.on('connection', (socket) => {
     }
     saveState();
     ack && ack({ ok: true, friendNickname: peerNick });
-    if (peer) peer.emit('friend_added', { roomId: socketToRoom.get(socket.id), nickname: myNick });
+    if (peer) peer.emit('friend_added', { roomId: socketToRoom.get(socket.id), nickname: myNick, profile: profOf(myAnon) });
   });
 
   // 好友私聊：先发邀请，对方同意才建房，不再把对方从当前聊天/群聊硬拉走
@@ -1486,8 +1496,8 @@ io.on('connection', (socket) => {
     const inviteId = crypto.randomBytes(8).toString('hex');
     pendingFriendInvites.set(inviteId, { fromAnon: myAnon, toAnon: friendAnon, fromSocketId: socket.id, at: Date.now() });
     setTimeout(() => pendingFriendInvites.delete(inviteId), 60000);
-    const myNickForPeer = ((theirs.friends||[]).find(f=>f.anonId===myAnon)||{}).nickname || '好友';
-    peerSocket.emit('friend_chat_invite', { inviteId, nickname: myNickForPeer });
+    const myNickForPeer = profOf(myAnon, ((theirs.friends||[]).find(f=>f.anonId===myAnon)||{}).nickname).nickname;
+    peerSocket.emit('friend_chat_invite', { inviteId, nickname: myNickForPeer, profile: profOf(myAnon) });
     ack && ack({ ok: true, invited: true, message: '邀请已发出，等她同意' });
   });
   socket.on('friend_chat_reply', (data, ack) => {
@@ -1506,11 +1516,11 @@ io.on('connection', (socket) => {
     const roomId = crypto.randomBytes(8).toString('hex');
     const token = crypto.randomBytes(16).toString('hex');
     const room = { a: fromSocket.id, b: socket.id, aAnon: inv.fromAnon, bAnon: inv.toAnon,
-      topic: 'friend', aNick: theirFriend.nickname, bNick: myFriend.nickname, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
+      topic: 'friend', aNick: profOf(inv.fromAnon,theirFriend.nickname).nickname, bNick: profOf(inv.toAnon,myFriend.nickname).nickname, token, voiceEnabled: true, friendRoom: true, createdAt: Date.now(), msgCount: 0 };
     rooms.set(roomId, room); socketToRoom.set(fromSocket.id, roomId); socketToRoom.set(socket.id, roomId);
     myFriend.lastChatAt = theirFriend.lastChatAt = Date.now(); saveState();
-    fromSocket.emit('matched', { roomId, token, peerNickname: myFriend.nickname, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
-    socket.emit('matched', { roomId, token, peerNickname: theirFriend.nickname, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
+    fromSocket.emit('matched', { roomId, token, peerNickname: profOf(inv.toAnon,myFriend.nickname).nickname, peerProfile: profOf(inv.toAnon), peerBadges: profOf(inv.toAnon).badges, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
+    socket.emit('matched', { roomId, token, peerNickname: profOf(inv.fromAnon,theirFriend.nickname).nickname, peerProfile: profOf(inv.fromAnon), peerBadges: profOf(inv.fromAnon).badges, scope: '好友私聊', voiceEnabled: true, friendRoom: true });
     ack && ack({ ok: true });
   });
   // 离线打招呼：只存计数不存内容，对方打开好友列表即清
@@ -1547,15 +1557,15 @@ io.on('connection', (socket) => {
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
     if (groupCount(topic) >= GROUP_MAX) return ack && ack({ ok: false, message: '该群已满，换个话题试试。' });
-    const nickname = randomNickname();
     const myAnon = anonId || socket.id;
+    const nickname = profOf(myAnon).nickname;
     clearTimeout(g.graceTimers.get(myAnon));
     g.graceTimers.delete(myAnon);
     g.members.set(socket.id, { nickname, anonId: myAnon, offline: false });
     socketToGroup.set(socket.id, topic);
-    const members = [...g.members.entries()].map(([sid,m]) => ({ id: sid, nickname: m.nickname }));
+    const members = [...g.members.entries()].map(([sid,m]) => { const pp=profOf(m.anonId,m.nickname); return { id: sid, nickname: pp.nickname, avatarChar:pp.avatarChar, avatarColor:pp.avatarColor, displayId:pp.displayId, badges:pp.badges }; });
     ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname, members, count: groupCount(topic) });
-    broadcastGroupSystem(topic, nickname + ' 加入了群聊'); groupEmit(topic,'group_members',{topic,members:[...g.members.entries()].map(([sid,m])=>({id:sid,nickname:m.nickname}))});
+    broadcastGroupSystem(topic, nickname + ' 加入了群聊'); groupEmit(topic,'group_members',{topic,members:[...g.members.entries()].map(([sid,m])=>{const pp=profOf(m.anonId,m.nickname);return{id:sid,nickname:pp.nickname,avatarChar:pp.avatarChar,avatarColor:pp.avatarColor,displayId:pp.displayId,badges:pp.badges}})});
     broadcastGroupCount(topic);
   });
 
@@ -1567,8 +1577,8 @@ io.on('connection', (socket) => {
     if (topic === 'voice') return ack && ack({ ok: false, message: '语音群聊仅支持语音消息' });
     const text = String(data && data.text || '').slice(0, 1000);
     if (!text.trim()) return ack && ack({ ok: false });
-    const nickname = g.members.get(socket.id).nickname;
-    groupEmit(topic, 'group_message', { topic, nickname, text }, socket.id);
+    const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
+    groupEmit(topic, 'group_message', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, text }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1579,9 +1589,9 @@ io.on('connection', (socket) => {
     if (!g || !g.members.has(socket.id)) return ack && ack({ ok: false });
     const img = data && data.data;
     if (typeof img !== 'string' || img.length > 2 * 1024 * 1024) return ack && ack({ ok: false, message: '照片过大' });
-    const nickname = g.members.get(socket.id).nickname;
+    const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
     saveChatPhoto(anonId, img);
-    groupEmit(topic, 'group_photo', { topic, nickname, data: img, ttl: 10 }, socket.id);
+    groupEmit(topic, 'group_photo', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: img, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1594,8 +1604,8 @@ io.on('connection', (socket) => {
     if (typeof vid !== 'string' || !vid.startsWith('data:video/') || vid.length > 17 * 1024 * 1024) {
       return ack && ack({ ok: false, message: '视频过大或格式错误' });
     }
-    const nickname = g.members.get(socket.id).nickname;
-    groupEmit(topic, 'group_video', { topic, nickname, data: vid, ttl: 10 }, socket.id);
+    const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
+    groupEmit(topic, 'group_video', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: vid, ttl: 10 }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1609,8 +1619,8 @@ io.on('connection', (socket) => {
     if (typeof audio !== 'string' || !audio.startsWith('data:audio/') || audio.length > 3 * 1024 * 1024) {
       return ack && ack({ ok: false, message: '语音过大或格式错误' });
     }
-    const nickname = g.members.get(socket.id).nickname;
-    groupEmit(topic, 'group_voice', { topic, nickname, data: audio, duration }, socket.id);
+    const _gp=profOf(g.members.get(socket.id).anonId,g.members.get(socket.id).nickname); const nickname=_gp.nickname;
+    groupEmit(topic, 'group_voice', { topic, nickname, avatarChar:_gp.avatarChar, avatarColor:_gp.avatarColor, displayId:_gp.displayId, badges:_gp.badges, data: audio, duration }, socket.id);
     ack && ack({ ok: true });
   });
 
@@ -1623,7 +1633,7 @@ io.on('connection', (socket) => {
     const name=String(data&&(data.name||data.title)||'').trim().slice(0,24)||'姐妹的语音房';
     const room='u'+crypto.randomBytes(5).toString('hex');
     const meta={room,name,ownerAnon:anonId,official:false,topic:String(data&&(data.mood||data.topic)||'暧昧拉扯').slice(0,20),max:[2,4,8].includes(Number(data&&(data.max||data.capacity)))?Number(data.max||data.capacity):8,allowListen:!(data&&data.allowListen===false),requireApproval:!(data&&(data.requireApproval===false||data.needApprove===false)),approvedMic:new Set([anonId]),createdAt:Date.now()};
-    voiceRooms.set(room,new Map()); voiceRoomMeta.set(room,meta); leaveVoiceRoom(socket.id); voiceRooms.get(room).set(socket.id,{anonId:anonId||socket.id,nickname:randomNickname(),onMic:false,muted:false}); socketToVoiceRoom.set(socket.id,room); broadcastModeCounts();
+    voiceRooms.set(room,new Map()); voiceRoomMeta.set(room,meta); leaveVoiceRoom(socket.id); voiceRooms.get(room).set(socket.id,{anonId:anonId||socket.id,nickname:profOf(anonId||socket.id).nickname,onMic:false,muted:false}); socketToVoiceRoom.set(socket.id,room); broadcastModeCounts();
     ack && ack({ok:true,room:{id:room,roomId:room,name,title:name,mood:meta.topic,capacity:meta.max,allowListen:meta.allowListen,needApprove:meta.requireApproval,hostId:socket.id},roomId:room,myId:socket.id,members:voiceMembers(room),invite:'/?room26='+room});
   });
   socket.on('voice26_approve_mic', (data, ack) => {
@@ -1660,7 +1670,7 @@ io.on('connection', (socket) => {
     if(!already&&members.size>=(meta.max||VOICE_ROOM_MAX)) return ack&&ack({ok:false,message:'房间满了'});
     if(!already&&meta.allowListen===false&&meta.ownerAnon!==anonId&&!(payload&&payload.invite)) return ack&&ack({ok:false,message:'这间房没开放旁听，需要邀请链接'});
     leaveRoom(socket.id,false); leaveGroup(socket.id);
-    if(!already){leaveVoiceRoom(socket.id);members.set(socket.id,{anonId:anonId||socket.id,nickname:randomNickname(),onMic:false,muted:false});socketToVoiceRoom.set(socket.id,room);}
+    if(!already){leaveVoiceRoom(socket.id);members.set(socket.id,{anonId:anonId||socket.id,nickname:profOf(anonId||socket.id).nickname,onMic:false,muted:false});socketToVoiceRoom.set(socket.id,room);}
     const me=members.get(socket.id); const owner=[...members.entries()].find(([,x])=>x.anonId===meta.ownerAnon);
     ack&&ack({ok:true,room:{id:room,roomId:room,name:meta.name,title:meta.name,mood:meta.topic,capacity:meta.max,allowListen:meta.allowListen!==false,needApprove:!!meta.requireApproval,hostId:owner?owner[0]:null},roomId:room,myId:socket.id,members:voiceMembers(room)});
     broadcastVoiceRoom(room);
@@ -1675,7 +1685,7 @@ io.on('connection', (socket) => {
     const meta=voiceRoomMeta.get(room);
     if(meta&&meta.requireApproval&&meta.ownerAnon&&meta.ownerAnon!==anonId&&!meta.approvedMic.has(anonId)){
       me.micPending=true;
-      for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice26_mic_request',{roomId:room,id:socket.id,nickname:me.nickname});
+      for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice26_mic_request',{roomId:room,id:socket.id,nickname:profOf(me.anonId,me.nickname).nickname,profile:profOf(me.anonId)});
       return ack&&ack({ok:true,pending:true,message:'已申请上麦，等房主同意'});
     }
     const micCount=[...members.values()].filter(m=>m.onMic).length;
@@ -1692,7 +1702,7 @@ io.on('connection', (socket) => {
     leaveGroup(socket.id);
     if (!already) {
       leaveVoiceRoom(socket.id);
-      members.set(socket.id, { anonId: anonId || socket.id, nickname: randomNickname(), onMic: false, muted: false });
+      members.set(socket.id, { anonId: anonId || socket.id, nickname: profOf(anonId||socket.id).nickname, onMic: false, muted: false });
       socketToVoiceRoom.set(socket.id, room);
     }
     const me = members.get(socket.id);
@@ -1710,7 +1720,7 @@ io.on('connection', (socket) => {
       const meta=voiceRoomMeta.get(room);
       if(meta&&meta.requireApproval&&meta.ownerAnon&&meta.ownerAnon!==anonId&&!meta.approvedMic.has(anonId)){
         me.micPending=true;
-        for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice_mic_request',{room,targetId:socket.id,nickname:me.nickname});
+        for(const s2 of onlineSockets(meta.ownerAnon)) if(socketToVoiceRoom.get(s2.id)===room) s2.emit('voice_mic_request',{room,targetId:socket.id,nickname:profOf(me.anonId,me.nickname).nickname,profile:profOf(me.anonId)});
         broadcastVoiceRoom(room);
         return ack&&ack({ok:false,pending:true,message:'已申请上麦，等房主同意'});
       }
@@ -1829,9 +1839,9 @@ io.on('connection', (socket) => {
     socketToAnon.set(socket.id, anonId || room.aAnon || room.bAnon || socket.id);
     const peerId = room.a === socket.id ? room.b : room.a;
     const peer = io.sockets.sockets.get(peerId);
-    const peerNickname = room.a === socket.id ? room.bNick : room.aNick;
+    const peerAnon28 = room.a === socket.id ? room.bAnon : room.aAnon; const peerNickname = profOf(peerAnon28, room.a === socket.id ? room.bNick : room.aNick).nickname;
     const scope = room.friendRoom ? '好友私聊' : ({ normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜' }[room.topic] || '间接聊颜');
-    ack && ack({ ok: true, roomId, token: room.token, peerNickname, scope,
+    ack && ack({ ok: true, roomId, token: room.token, peerNickname, peerProfile: profOf(peerAnon28), peerBadges: profOf(peerAnon28).badges, scope,
       voiceEnabled: !!room.voiceEnabled, friendRoom: !!room.friendRoom, online: !!peer });
     if (peer) peer.emit('presence', { roomId, online: true });
   });
@@ -1857,7 +1867,7 @@ io.on('connection', (socket) => {
     info.offline = false;
     g.members.set(socket.id, info);
     socketToGroup.set(socket.id, topic);
-    ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname: info.nickname, count: groupCount(topic) });
+    ack && ack({ ok: true, topic, scope: GROUP_TOPICS[topic], nickname: profOf(info.anonId,info.nickname).nickname, count: groupCount(topic) });
     broadcastGroupCount(topic);
   });
 

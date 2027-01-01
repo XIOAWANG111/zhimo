@@ -31,7 +31,7 @@
   /* ---------- 徽章：window.zmBadges(badges) -> HTML 字符串（已转义，可直接 innerHTML） ----------
      接受：['verified','streamer'] / [{type:'verified',label:'…'}] / {verified:true,streamer:true,host:true} */
   var BADGE_DEF = {
-    verified: ['pink', '已验证女生'], pink: ['pink', '已验证女生'],
+    verified: ['pink', '已验证女生'], verifiedGirl: ['pink', '已验证女生'], pink: ['pink', '已验证女生'],
     streamer: ['blue', '认证主播 ✓'], blue: ['blue', '认证主播 ✓'],
     host: ['host', '房主']
   };
@@ -41,6 +41,7 @@
     else if (badges && typeof badges === 'object') {
       Object.keys(badges).forEach(function (k) { if (badges[k]) list.push(k); });
     }
+    list.sort(function(a,b){var ta=typeof a==='string'?a:(a&&(a.type||a.kind||a.id));var tb=typeof b==='string'?b:(b&&(b.type||b.kind||b.id));var rank=function(x){return (x==='verified'||x==='verifiedGirl'||x==='pink')?0:(x==='streamer'||x==='blue')?1:2};return rank(ta)-rank(tb)});
     var seen = {}, out = [];
     list.forEach(function (b) {
       var type = typeof b === 'string' ? b : (b && (b.type || b.kind || b.id));
@@ -53,6 +54,19 @@
     return out.join(' ');
   };
 
+  window.zmAvatar = function (o, cls) {
+    o = o || {};
+    var nick = o.nickname || o.nick || o.name || '茉莉';
+    var ch = o.avatarChar || (o.avatar && o.avatar.char) || String(nick).charAt(0) || '茉';
+    var col = o.avatarColor || (o.avatar && o.avatar.color) || '#e75480';
+    var streamer = !!(o.badges && o.badges.streamer) || o.streamer === true;
+    return '<span class="zm-av ' + (cls||'') + (streamer ? ' ring' : '') + '" style="background:' + esc(col) + '">' + esc(ch) + '</span>';
+  };
+  window.zmName = function (o) {
+    o = o || {};
+    var nick = o.nickname || o.nick || o.name || '茉莉';
+    return esc(nick) + ' ' + window.zmBadges(o.badges) + (o.displayId ? ' <span class="m26-small">' + esc(o.displayId) + '</span>' : '');
+  };
   /* ---------- toast / 错误明示 ---------- */
   var toastTimer = null;
   function toast(text, bad) {
@@ -199,15 +213,17 @@
   }
   function badgeStatus(obj, key) {
     if (!obj) return null;
-    var v = obj[key];
+    var alias = key === 'verified' ? 'verifiedGirl' : key;
+    var v = obj[key] != null ? obj[key] : obj[alias];
+    if (v == null && obj.m26) v = obj.m26[alias] != null ? obj.m26[alias] : obj.m26[key];
     if (v && typeof v === 'object') return v.status || (v.approved ? 'approved' : null);
     if (v === true) return 'approved';
     if (typeof v === 'string') return v;
     var arr = obj.badges;
     if (Array.isArray(arr) && arr.some(function (b) {
-      return b === key || (b && b.type === key);
+      return b === key || b === alias || (b && (b.type === key || b.type === alias));
     })) return 'approved';
-    if (arr && typeof arr === 'object' && arr[key]) return 'approved';
+    if (arr && typeof arr === 'object' && (arr[key] || arr[alias])) return 'approved';
     return null;
   }
 
@@ -246,6 +262,15 @@
     if ($('m26Modals')) return;
     var wrap = el('div'); wrap.id = 'm26Modals';
     wrap.innerHTML =
+      modalHtml('m26ProfileModal',
+        '<h3>起个昵称，选个头像</h3><p class="m26-small">全站都显示这个名字：动态、好友、遇见过、群聊、语音房。不露推特号，想换随时换。跳过就用系统给你的名字。</p>' +
+        '<div class="m26-err" id="m26ProfileErr"></div>' +
+        '<div id="m26ProfilePreview" style="text-align:center;font-size:20px;margin:10px"></div>' +
+        '<input class="m26-input" id="m26ProfileNick" maxlength="16" placeholder="昵称，比如：小茉莉">' +
+        '<p class="m26-q">头像颜色</p><div class="m26-chips" data-m26-chips="profileColor" id="m26ProfileColors">' +
+        ['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d'].map(function(c){return '<button type="button" class="m26-chip" data-val="'+c+'" style="background:'+c+';color:#fff">'+c+'</button>'}).join('') + '</div>' +
+        '<button class="m26-btn" id="m26ProfileGo">就用这个</button>' +
+        '<button class="m26-btn ghost" data-m26-close="m26ProfileModal">先跳过，用系统名字</button>') +
       /* 约定卡 */
       modalHtml('m26AgreeModal',
         '<h3>匹配前，先说好</h3>' +
@@ -431,6 +456,8 @@
       '<div id="m26EncList"><div class="m26-box"><p class="m26-small">正在加载…</p></div></div>' +
 
       '<h2 class="serif" style="margin-top:26px">别人怎么遇到我</h2>' +
+      '<div class="m26-box"><h3>我的昵称和头像</h3><p class="m26-small" id="m26ProfileState">加载中…</p>' +
+      '<button class="m26-btn ghost" id="m26ProfileOpen">改昵称 / 换头像</button></div>' +
       '<div class="m26-err" id="m26MeErr"></div>' +
       '<div class="m26-box"><h3>已验证女生 <span class="m26-badge pink">粉牌</span></h3>' +
       '<p class="m26-small">人工审核通过才发牌，聊天、群聊、好友、动态都显示。被封禁解封后粉牌自动恢复，不用重新申请。' +
@@ -439,12 +466,16 @@
       '<button class="m26-btn" id="m26ApplyVerified">申请已验证女生</button></div>' +
 
       '<div class="m26-box"><h3>主播认证 <span class="m26-badge blue">蓝牌 ✓</span></h3>' +
-      '<p class="m26-small">在推特开播的姐姐授权后自动亮蓝牌并挂上推特账号；其他平台把主页链接发过来人工核对。' +
-      '权益：蓝牌标识、动态可挂开播信息、语音房列表优先展示。</p>' +
+      '<p class="m26-small">在 X 开播？粉丝200+、发帖20+、账号没上锁，授权核对这三项就过。过了名字旁蓝勾、头像戴月环、马上能发动态。不露推特号。</p>' +
       '<p class="m26-small" id="m26StreamerState">状态加载中…</p>' +
-      '<button class="m26-btn" id="m26ApplyStreamerX">用推特认证主播</button>' +
-      '<input class="m26-input" id="m26StreamerLink" placeholder="其他平台主页链接（抖音等）">' +
-      '<button class="m26-btn ghost" id="m26ApplyStreamerLink">提交链接人工核对</button></div>' +
+      '<button class="m26-btn" id="m26ApplyStreamerX">用 X 一键认证</button>' +
+      '<p class="m26-small">抖音/快手/B站/小红书：粉丝200+、近30天开播，把校验串 <b id="m26VerifyCode">加载中</b> 放进简介（通过后可删），人工核对。</p>' +
+      '<select class="m26-input" id="m26StreamerPlatform"><option value="douyin">抖音</option><option value="kuaishou">快手</option><option value="bilibili">哔哩哔哩</option><option value="xiaohongshu">小红书</option><option value="other">其他平台</option></select>' +
+      '<input class="m26-input" id="m26StreamerAccount" placeholder="平台账号（公开主播账号，别写手机号/微信）">' +
+      '<input class="m26-input" id="m26StreamerFollowers" type="number" placeholder="大概粉丝数">' +
+      '<input class="m26-input" id="m26StreamerLink" placeholder="主页链接（选填）">' +
+      '<input class="m26-input" id="m26StreamerNote" placeholder="备注（选填）">' +
+      '<button class="m26-btn ghost" id="m26ApplyStreamerLink">提交人工核对</button></div>' +
 
       '<h2 class="serif" style="margin-top:26px">多设备与恢复码</h2>' +
       '<div class="m26-box"><p class="m26-small">换手机、清缓存后，靠恢复码找回好友、粉牌和记录。截图存好，别发给任何人，它就是钥匙。</p>' +
@@ -470,12 +501,16 @@
       }).catch(function (err) { showErr('m26EncErr', err); })
         .then(function () { b.disabled = false; });
     });
+    $('m26ProfileOpen').addEventListener('click', function(){ openProfile(); });
     $('m26ApplyVerified').addEventListener('click', function () { applyBadge('verified', '', this); });
     $('m26ApplyStreamerX').addEventListener('click', function () { applyBadge('streamer', '', this); });
     $('m26ApplyStreamerLink').addEventListener('click', function () {
-      var link = $('m26StreamerLink').value.trim();
-      if (!link) { showErr('m26MeErr', new Error('先把主页链接粘贴进来')); return; }
-      applyBadge('streamer', link, this);
+      var account = $('m26StreamerAccount').value.trim();
+      if (!account) { showErr('m26MeErr', new Error('先填平台账号')); return; }
+      applyBadge('streamer', $('m26StreamerLink').value.trim(), this, {
+        platform: $('m26StreamerPlatform').value, account: account,
+        followers: Number($('m26StreamerFollowers').value) || 0, note: $('m26StreamerNote').value.trim()
+      });
     });
     $('m26CodeOpen').addEventListener('click', function () {
       clearErr('m26RecoveryErr'); clearErr('m26CodeErr'); openModal('m26CodeModal');
@@ -490,40 +525,48 @@
 
   function renderMe() {
     if (!me) return;
-    var vSt = badgeStatus(me, 'verified') || badgeStatus(me.verified ? { verified: me.verified } : null, 'verified');
+    var vSt = badgeStatus(me, 'verified');
     var sSt = badgeStatus(me, 'streamer');
     var vEl = $('m26VerifiedState'), sEl = $('m26StreamerState');
-    if (vEl) vEl.innerHTML = '当前状态：' + esc(statusText(vSt, '已亮粉牌')) + ' ' + window.zmBadges(me.badges);
-    if (sEl) {
-      var handle = (me.streamer && me.streamer.handle) || me.streamerHandle || '';
-      sEl.textContent = '当前状态：' + statusText(sSt, '已亮蓝牌') + (handle ? ' · ' + handle : '');
-    }
+    if (vEl) vEl.innerHTML = '当前状态：' + esc(statusText(vSt, '已亮粉牌')) + (vSt==='approved' ? ' <span class="m26-badge pink">已验证女生</span>' : '');
+    if (sEl) sEl.innerHTML = '当前状态：' + esc(statusText(sSt, '已亮蓝牌')) + (sSt==='approved' ? ' <span class="m26-badge blue">认证主播 ✓</span>' : '');
     var vBtn = $('m26ApplyVerified');
-    if (vBtn) vBtn.disabled = (vSt === 'approved' || vSt === 'pending');
-    var syncOn = !!(me.syncEnabled || (me.recovery && me.recovery.syncEnabled) || me.sync);
-    var sw = $('m26SyncSwitch');
-    if (sw) sw.classList.toggle('on', syncOn);
-    if (me.agreement) {
-      var a = me.agreement;
-      setChips('agreePlay', a.play || a.want);
-      setChips('agreeAccept', a.accept || a.limit);
-      setChips('agreeAvoid', a.avoid || a.boundaries || []);
-      var swd = $('m26SafeWord');
-      if (swd && (a.safeWord || a.safeword)) swd.value = a.safeWord || a.safeword;
-    }
+    if (vBtn) { vBtn.style.display = vSt==='approved' ? 'none' : ''; vBtn.disabled = vSt==='pending'; vBtn.textContent = vSt==='pending' ? '审核中' : '申请已验证女生'; }
+    var xBtn = $('m26ApplyStreamerX'), lBtn = $('m26ApplyStreamerLink');
+    [xBtn,lBtn].forEach(function(b){ if(b){ b.style.display = sSt==='approved' ? 'none' : ''; b.disabled = sSt==='pending'; }});
+    if (xBtn && sSt==='pending') xBtn.textContent='待核对中';
+    var vc=$('m26VerifyCode'); if(vc) vc.textContent = me.streamerVerifyCode || (me.m26&&me.m26.streamer&&me.m26.streamer.verifyCode) || '';
+    var ps=$('m26ProfileState');
+    if (ps && me.profile) ps.innerHTML = window.zmAvatar(me.profile) + ' <b>' + esc(me.profile.nickname) + '</b> ' + window.zmBadges(me.badges) + ' <span class="m26-small">' + esc(me.profile.displayId||'') + '</span>';
+    var syncOn = !!(me.m26 && me.m26.sync && me.m26.sync.enabled);
+    var sw = $('m26SyncSwitch'); if (sw) sw.classList.toggle('on', syncOn);
+    var ag = me.m26 && me.m26.agreement;
+    if (ag) { setChips('agreePlay', ag.style); setChips('agreeAccept', ag.level); setChips('agreeAvoid', ag.avoid||[]);
+      var swd=$('m26SafeWord'); if(swd) swd.value=ag.safeWord||''; }
+  }
+  function openProfile() {
+    clearErr('m26ProfileErr');
+    var nick=$('m26ProfileNick'); if(nick && me && me.profile) nick.value=me.profile.nickname||'';
+    updateProfilePreview(); openModal('m26ProfileModal');
+  }
+  function updateProfilePreview() {
+    var nick=($('m26ProfileNick')&&$('m26ProfileNick').value.trim())||(me&&me.profile&&me.profile.nickname)||'小茉莉';
+    var col=chipValue('profileColor')||(me&&me.profile&&me.profile.avatarColor)||'#e75480';
+    var box=$('m26ProfilePreview'); if(box) box.innerHTML=window.zmAvatar({nickname:nick,avatarColor:col,badges:me&&me.badges})+' <b>'+esc(nick)+'</b> '+window.zmBadges(me&&me.badges);
   }
   function loadMe(force) {
     if (meLoaded && !force) { renderMe(); return Promise.resolve(me); }
     return api('/api/m26/me').then(function (d) {
       me = d.me || d; meLoaded = true; clearErr('m26MeErr'); renderMe();
+      if (me.verified && me.needsProfileSetup && !sessionStorage.getItem('zmProfilePrompted')) { sessionStorage.setItem('zmProfilePrompted','1'); setTimeout(openProfile,600); }
       return me;
     }).catch(function (err) { showErr('m26MeErr', err); return null; });
   }
-  function applyBadge(type, link, btn) {
+  function applyBadge(type, link, btn, extra) {
     clearErr('m26MeErr');
     if (btn) btn.disabled = true;
     apiAlt(['/api/m26/apply', '/api/m26/apply/' + type],
-      { type: type, kind: type, link: link || undefined, url: link || undefined })
+      Object.assign({ type: type, kind: type, link: link || undefined, url: link || undefined }, extra || {}))
       .then(function (d) {
         toast(d.message || (type === 'verified' ? '申请已提交，等管理员审核' : '已提交，等核对后亮蓝牌'));
         return loadMe(true);
@@ -571,10 +614,10 @@
       }
       list.forEach(function (p) {
         var row = el('div', 'm26-seat');
-        var anonId = p.anonId || p.id || '';
+        var anonId = p.peerAnonId || p.anonId || p.id || '';
         row.innerHTML =
-          '<div class="m26-av' + (p.online ? '' : ' off') + '">' + esc(p.avatar || '🌸') + '</div>' +
-          '<div class="m26-grow"><b>' + esc(p.nickname || '匿名用户') + '</b> ' + window.zmBadges(p.badges) +
+          window.zmAvatar(p, p.online ? '' : 'off') +
+          '<div class="m26-grow"><b>' + esc(p.nickname || p.nick || '茉莉') + '</b> ' + window.zmBadges(p.badges) + ' <span class="m26-small">' + esc(p.displayId||'') + '</span>' +
           '<br><span class="m26-dot' + (p.online ? ' g' : '') + '"></span> ' +
           '<span class="m26-small">' + esc(p.online ? '在线' : '离线') +
           (p.topic || p.mood ? ' · ' + esc(p.topic || p.mood) : '') +
@@ -633,7 +676,7 @@
     node.dataset.postId = id;
     var comments = p.comments || [];
     node.innerHTML =
-      '<h3>' + esc(p.nickname || p.author || '匿名用户') + ' ' + window.zmBadges(p.badges) + '</h3>' +
+      '<h3>' + window.zmAvatar(p) + ' ' + esc(p.nickname || p.nick || '茉莉') + ' ' + window.zmBadges(p.badges) + ' <span class="m26-small">' + esc(p.displayId||'') + ' · ' + esc(fmtTime(p.at||p.createdAt)) + '</span></h3>' +
       (p.topic ? '<span class="m26-tag pink">#' + esc(p.topic) + '</span>' : '') +
       (p.createdAt ? '<span class="m26-small">' + esc(fmtTime(p.createdAt)) + '</span>' : '') +
       '<p>' + esc(p.text || p.content || '') + '</p>' +
@@ -644,7 +687,7 @@
       '<div class="m26-comments hidden" data-m26-comment-box>' +
         '<div data-m26-comment-list>' +
         (comments.length ? comments.map(function (c) {
-          return '<p><b>' + esc(c.nickname || '匿名用户') + '</b> ' + window.zmBadges(c.badges) +
+          return '<p>' + window.zmAvatar(c,'sm') + ' <b>' + esc(c.nickname || c.nick || '茉莉') + '</b> ' + window.zmBadges(c.badges) + ' <span class="m26-small">' + esc(c.displayId||'') + '</span>' +
             '：' + esc(c.text || c.content || '') + '</p>';
         }).join('') : '<p class="m26-small">还没有评论，来做第一个说话的她。</p>') +
         '</div>' +
@@ -691,7 +734,7 @@
           var p = feedState.posts.filter(function (x) { return String(x.id || x.postId) === String(id); })[0];
           if (p) {
             p.comments = p.comments || [];
-            p.comments.push(d.comment || { nickname: (me && me.nickname) || '你', text: text });
+            p.comments.push(d.comment || { nickname: (me && me.profile && me.profile.nickname) || '你', text: text });
           }
           renderPosts();
           var fresh = document.querySelector('[data-post-id="' + id + '"] [data-m26-comment-box]');
@@ -816,7 +859,7 @@
     } else if (m.type === 'game' || m.system) {
       line.innerHTML = '<span class="sys">' + esc(m.text || '') + '</span>';
     } else {
-      line.innerHTML = '<span class="who">' + esc(m.nickname || '她') + '</span> ' +
+      line.innerHTML = window.zmAvatar(m,'sm') + ' <span class="who">' + esc(m.nickname || m.nick || '茉莉') + '</span> ' +
         window.zmBadges(m.badges) + '：' + esc(m.text || '');
     }
     box.append(line);
@@ -1038,7 +1081,7 @@
           (r.allowListen === false ? '不开放旁听' : '开放旁听') + '</span>' +
         (full ? '<span class="m26-tag gray">已满</span>' : '') +
         '<h3 style="margin-top:8px">' + esc(r.name || r.title || '姐妹的房间') + '</h3>' +
-        '<p class="m26-small">房主：' + esc(r.hostNickname || r.host || '她') + ' ' +
+        '<p class="m26-small">房主：' + window.zmAvatar(r.hostProfile||r,'sm') + ' ' + esc(r.hostNickname || r.host || '茉莉') + ' ' +
         window.zmBadges(r.hostBadges || r.badges) +
         (r.needApprove === false ? ' · 随便上麦' : ' · 申请上麦要房主同意') + '</p>';
       box.append(card);
@@ -1088,9 +1131,8 @@
       var mine = String(m.id) === String(v26.myId);
       var row = el('div', 'm26-seat');
       row.innerHTML =
-        '<div class="m26-av' + (m.onMic && !m.muted ? ' speaking' : '') + '">' +
-          esc(mine ? '💗' : (m.avatar || '🌸')) + '</div>' +
-        '<div class="m26-grow"><b>' + esc(m.nickname || '她') + (mine ? '（你）' : '') + '</b> ' +
+        window.zmAvatar(m, (m.onMic && !m.muted ? 'speaking' : '')) +
+        '<div class="m26-grow"><b>' + esc(m.nickname || m.nick || '茉莉') + (mine ? '（你）' : '') + '</b> ' +
           window.zmBadges(m.badges) +
           (String(m.id) === String(v26.room.hostId) ? ' ' + window.zmBadges(['host']) : '') +
           '<br><span class="m26-dot' + (m.onMic && !m.muted ? ' g' : '') + '"></span> ' +
@@ -1365,11 +1407,11 @@
     });
     s.on('spectate26_danmu', function (d) {
       if (spectate.roomId && d && (!d.roomId || String(d.roomId) === String(spectate.roomId))) {
-        appendDanmu(d.nickname || '旁观的她', d.text || '');
+        appendDanmu(d.nickname || d.nick || '茉莉', d.text || '');
       }
     });
     s.on('spectate26_cheer', function (d) {
-      if (spectate.roomId && d) appendDanmu(d.nickname || '旁观的她', (d.emoji || '👏') + ' 喝彩');
+      if (spectate.roomId && d) appendDanmu(d.nickname || d.nick || '茉莉', (d.emoji || '👏') + ' 喝彩');
     });
     s.on('spectate26_ended', function (d) {
       if (spectate.roomId) {
@@ -1502,6 +1544,15 @@
       copyText(code, '恢复码已复制，存到备忘录里');
     });
     $('m26SyncGo').addEventListener('click', function () { setSync(true); });
+    $('m26ProfileNick').addEventListener('input', updateProfilePreview);
+    $('m26ProfileColors').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
+    $('m26ProfileGo').addEventListener('click', function () {
+      var nick=$('m26ProfileNick').value.trim(); if(nick.length<2){showErr('m26ProfileErr',new Error('昵称至少2个字'));return;}
+      var btn=this; btn.disabled=true; clearErr('m26ProfileErr');
+      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined}})
+      .then(function(d){ if(me){me.profile=d.profile;me.nickname=d.profile.nickname;me.needsProfileSetup=false;} closeModal('m26ProfileModal'); toast('昵称头像已保存'); renderMe(); loadPosts(); loadEncounters(); if(window.loadFriends)window.loadFriends(); })
+      .catch(function(err){showErr('m26ProfileErr',err);}).then(function(){btn.disabled=false;});
+    });
     $('m26ReportGo').addEventListener('click', function () {
       if (!reportCtx26) { closeModal('m26ReportModal'); return; }
       var reason = chipValue('reportReason');

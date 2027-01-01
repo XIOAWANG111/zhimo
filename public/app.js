@@ -1395,7 +1395,9 @@ function getSocket() {
     groupMode = false; voiceOnly = false; picOnly = false;
     session = data; session.online = true; queued = false; matched = true; aiMode = false; aiHistory = []; reconnecting = false; stopWaitTimer(); stopQueueBeat();
     friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
-    $('nickname').textContent = data.peerNickname || '匿名用户';
+    const _pp=data.peerProfile||{nickname:data.peerNickname,badges:data.peerBadges};
+    $('nickname').innerHTML = (_pp.nickname||data.peerNickname||'茉莉') + (window.zmBadges?(' '+window.zmBadges(_pp.badges||data.peerBadges)):'') + (_pp.displayId?(' <small>'+_pp.displayId+'</small>'):'');
+    const _pa=document.querySelector('.peer-avatar'); if(_pa&&window.zmAvatar)_pa.outerHTML=window.zmAvatar(_pp,'peer-avatar');
     $('chatScope').textContent = data.scope || '匿名夜话';
     $('voiceBtn').classList.toggle('hidden', !data.voiceEnabled);
     $('next').classList.toggle('hidden', !!data.friendRoom); // 好友私聊不提供「换一个人」
@@ -1629,8 +1631,8 @@ function vrRenderMembers() {
   vrMembers.forEach((m) => {
     const d = document.createElement('div');
     d.className = 'vr-member' + (m.onMic && !m.muted ? ' onmic' : '');
-    const ava = document.createElement('div'); ava.className = 'ava'; ava.textContent = m.id === vrMyId ? '💛' : '🌸';
-    const nm = document.createElement('div'); nm.textContent = m.nickname + (m.id === vrMyId ? '（你）' : '');
+    const ava = document.createElement('div'); ava.innerHTML = window.zmAvatar ? window.zmAvatar(m) : '';
+    const nm = document.createElement('div'); nm.innerHTML = (m.nickname||'茉莉') + (m.id === vrMyId ? '（你）' : '') + (window.zmBadges?(' '+window.zmBadges(m.badges)):'') + (m.displayId?(' <small>'+m.displayId+'</small>'):'');
     const st = document.createElement('small');
     st.textContent = m.onMic ? (m.muted ? '已闭麦' : '上麦中') : '旁听';
     d.append(ava, nm, st);
@@ -2560,7 +2562,7 @@ const friendsBtnEl=$('friendsBtn'); if(friendsBtnEl) friendsBtnEl.onclick = asyn
       item.className = 'friend-item';
       const dot = document.createElement('span'); dot.textContent = f.online ? '🟢' : '⚪';
       const name = document.createElement('span'); name.className = 'fname';
-      name.textContent = (f.nickname || '匿名用户') + (f.unreadPings ? ' · 👋' + f.unreadPings : '');
+      name.innerHTML = (window.zmAvatar?window.zmAvatar(f,'sm')+' ':'') + (f.nickname || '茉莉') + (window.zmBadges?(' '+window.zmBadges(f.badges)):'') + (f.displayId?(' <small>'+f.displayId+'</small>'):'') + (f.unreadPings ? ' · 👋' + f.unreadPings : '');
       const t = document.createElement('span'); t.className = 'ftime';
       t.textContent = f.online ? '在线' : (f.lastSeenAt ? '离线' : '');
       const chatBtn = document.createElement('button');
@@ -2647,10 +2649,10 @@ async function renderFriendPage(){ const list=await loadFriends(); const box=$('
   if(!list.length){ const e=document.createElement('div'); e.className='friend-card friend-empty-card'; e.textContent='还没有好友，和对方聊满 10 句后就能互相添加啦。'; box.append(e); return; }
   list.forEach(f=>{ const card=document.createElement('div'); card.className='friend-card';
     const row=document.createElement('div'); row.className='friend-row';
-    const ava=document.createElement('div'); ava.className='friend-ava'+(f.online?'':' off'); ava.textContent=f.online?'🌸':'🌙';
+    const ava=document.createElement('div'); ava.className='friend-ava'+(f.online?'':' off'); ava.innerHTML=window.zmAvatar?window.zmAvatar(f):''; ava.style.background='transparent';
     if(f.online){ const dot=document.createElement('span'); dot.className='friend-dot'; ava.append(dot); }
     const mid=document.createElement('div'); mid.className='friend-mid';
-    const nm=document.createElement('div'); nm.className='fname serif'; nm.textContent=(f.nickname||'匿名用户')+(f.unreadPings?' · 👋'+f.unreadPings:'');
+    const nm=document.createElement('div'); nm.className='fname serif'; nm.innerHTML=(f.nickname||'茉莉')+(window.zmBadges?(' '+window.zmBadges(f.badges)):'')+(f.displayId?(' <small>'+f.displayId+'</small>'):'')+(f.unreadPings?' · 👋'+f.unreadPings:'');
     const st=document.createElement('div'); st.className='friend-st';
     if(f.online){ const b=document.createElement('b'); b.textContent='她在线'; st.append(b, document.createTextNode(' · 现在就能聊')); }
     else st.textContent='离线 · 可以打个招呼';
@@ -2687,7 +2689,7 @@ function renderGroupMembers(members){ const box=$('groupMembers'); if(!box) retu
   if(!groupMode||!Array.isArray(members)){ box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
   const lab=document.createElement('span'); lab.textContent='群成员（点她可举报）：'; box.append(lab);
-  members.forEach(m=>{ if(typeof m==='string') m={nickname:m}; const b=document.createElement('button'); b.textContent=m.nickname;
+  members.forEach(m=>{ if(typeof m==='string') m={nickname:m}; const b=document.createElement('button'); b.innerHTML=(window.zmAvatar?window.zmAvatar(m,'sm')+' ':'')+(m.nickname||'茉莉')+(window.zmBadges?(' '+window.zmBadges(m.badges)):'')+(m.displayId?(' '+m.displayId):'');
     b.onclick=()=>{ if(m.nickname===groupNick) return modal('提示','这是你自己。'); openReport('group',m); }; box.append(b); }); }
 // 聊天顶部三按钮
 $('reportTop').onclick=()=>{ if(groupMode) return modal('举报','点下方群成员名字就能举报她。'); if(matched) openReport('chat'); };
