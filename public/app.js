@@ -1346,7 +1346,7 @@ function getSocket() {
   socket.on('online_count', (data) => {
     if (!data || typeof data.online !== 'number') return;
     const el = $('onlineCount'); if (el) el.textContent = data.online;
-    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人'; const st=$('sheOnlineTop'); if(st) st.textContent='她在线 · '+data.online+' 人';
+    const so = $('sheOnline'); if (so) so.textContent = '她在线 · ' + data.online + ' 人'; document.querySelectorAll('.topic-count').forEach(e=>e.textContent='她在线 · '+data.online);
     const sw = $('sheOnlineWait'); if (sw) sw.textContent = '她在线 · ' + data.online + ' 人';
   });
   socket.on('mode_counts', (d) => {
@@ -1362,7 +1362,7 @@ function getSocket() {
     set('mcFriend', d.friendChat || 0);
     const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
     // 四档已合并为一个匹配池，卡片只显示氛围偏好，不再分档显示人数
-    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; const st=$('sheOnlineTop'); if(st)st.textContent='她在线 · '+d.online+' 人'; const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
+    if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人'; document.querySelectorAll('.topic-count').forEach(e=>e.textContent='她在线 · '+d.online); const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
     const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
     const wg=$('waitGroupCnt'); if(wg)wg.textContent=(g.random||0)+' 人';
     const wv=$('waitVoiceCnt'); if(wv)wv.textContent=(d.voiceTotal||0)+' 人';
@@ -1599,6 +1599,7 @@ function vrJoin(room) {
 }
 function vrRenderMembers() {
   const box = $('vrMembers'); if (!box) return; box.replaceChildren();
+  if (vrMembers.length<=1) { const e=document.createElement('div'); e.className='vr-empty'; e.textContent='房里只有你，等她进来一起说'; box.append(e); }
   vrMembers.forEach((m) => {
     const d = document.createElement('div');
     d.className = 'vr-member' + (m.onMic && !m.muted ? ' onmic' : '');
@@ -1628,7 +1629,7 @@ function vrRenderMembers() {
   vrConnText();
 }
 function vrUpdateMicBtn() {
-  $('vrMic').textContent = vrOnMic ? '🎤 下麦旁听' : '🎤 上麦说话';
+  $('vrMic').textContent = vrOnMic ? '🎤 你正在说话 · 点我下麦' : '🎤 点我上麦说话'; $('vrMic').classList.toggle('onmic', vrOnMic && !vrMuted);
   $('vrMute').classList.toggle('hidden', !vrOnMic);
   $('vrMute').textContent = vrMuted ? '🔊 开麦' : '🔇 闭麦';
   $('vrStatus').textContent = vrOnMic ? (vrMuted ? '你已闭麦，大家听不见你' : '你已上麦，大家能听见你') : '你正在旁听，还没上麦';
@@ -1744,14 +1745,14 @@ async function vrToggleMic() {
     vrOnMic = false; vrMuted = false; vrUpdateMicBtn(); return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-    modal('麦克风打不开', '当前浏览器不支持语音房通话。请复制链接，用系统默认浏览器打开再进语音房（推特/微信等内置浏览器多半不支持）。');
+    $('vrRetry').classList.remove('hidden'); modal('麦克风打不开', '当前浏览器不支持语音房通话。按下面三步试，或复制链接用系统浏览器打开。');
     return;
   }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (_) {
-    modal('麦克风打不开', '没拿到麦克风权限。请允许麦克风；如果是在推特/微信等内置浏览器里打开的，请复制链接用系统默认浏览器打开。');
+    $('vrRetry').classList.remove('hidden'); modal('麦克风打不开', '没拿到麦克风权限。按下面三步允许麦克风，再点再试一次。');
     return;
   }
   s.timeout(10000).emit('voice_mic', { on: true }, async (err, res) => {
@@ -2718,17 +2719,23 @@ function onControlEvent(d){ if(!d) return;
   else if(d.type==='auth'){ addMessage('系统',d.authorized?'🎛️ 对方已授权操控，上限 '+(d.maxLevel||5)+' 档。':'对方已关闭操控授权。',false,true); }
 }
 
-// master23 跨年：大卡走原匹配、倒计时、雪花
+
+// master25: 关注先唤起推特APP，失败回退网页；复制链接备选
 (function(){
-  var ny=document.getElementById('nyStart'), st=document.getElementById('start');
-  if(ny&&st) ny.addEventListener('click',function(){st.click();});
-  var snow=document.getElementById('nySnow');
-  if(snow){for(var i=0;i<34;i++){var n=document.createElement('i');var z=2+Math.random()*3;n.style.cssText='left:'+(Math.random()*100)+'%;width:'+z+'px;height:'+z+'px;opacity:'+(.35+Math.random()*.55)+';animation-duration:'+(6+Math.random()*6)+'s;animation-delay:'+(-Math.random()*8)+'s';snow.appendChild(n);}}
-  var cd=document.getElementById('nyCd');
-  function tick(){if(!cd)return;var now=new Date(),end=new Date(now.getFullYear()+1,0,1),diff=end-now;
-    if(diff<=0){cd.innerHTML='<b>新年快乐</b> · 姐姐，今年也一起';return;}
-    var h=Math.floor(diff/3600000),m=Math.floor(diff%3600000/60000),sec=Math.floor(diff%60000/1000);
-    function p(x){return (x<10?'0':'')+x;}
-    cd.innerHTML='距 2027 还有 <b>'+p(h)+':'+p(m)+':'+p(sec)+'</b> · 和她一起等零点';}
-  tick();setInterval(tick,1000);
+  var url='https://x.com/Nothneo8';
+  function copy(txt,btn){ var done=function(){ if(btn){var o=btn.textContent;btn.textContent='已复制，去推特APP粘贴打开';setTimeout(function(){btn.textContent=o;},2200);} };
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(done).catch(function(){fallback();});}else fallback();
+    function fallback(){var i=document.createElement('input');i.value=txt;document.body.append(i);i.select();try{document.execCommand('copy');}catch(_){}i.remove();done();} }
+  var fb=document.getElementById('followBtn');
+  if(fb) fb.addEventListener('click',function(e){
+    if(!/Android|iPhone|iPad/i.test(navigator.userAgent)) return;
+    e.preventDefault();
+    var t=Date.now(), went=false;
+    document.addEventListener('visibilitychange',function(){if(document.hidden)went=true;},{once:true});
+    location.href='twitter://user?screen_name=Nothneo8';
+    setTimeout(function(){ if(!went&&Date.now()-t<2200) window.open(url,'_blank','noopener'); },1500);
+  });
+  var fc=document.getElementById('followCopy'); if(fc) fc.onclick=function(){copy(url,fc);};
+  var rb=document.getElementById('vrRetryBtn'); if(rb) rb.onclick=function(){vrToggleMic();};
+  var vc=document.getElementById('vrCopyLink'); if(vc) vc.onclick=function(){copy(location.origin+'/',vc);};
 })();
