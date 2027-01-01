@@ -1289,11 +1289,11 @@ io.on('connection', (socket) => {
     // 已配上在房内时忽略排队心跳的迟到包，别把刚配好的聊天拆掉（换人走 next_match）
     if (socketToRoom.has(socket.id)) { if (ack) ack({ ok: true, matched: true }); return; }
     const topic = normPref(payload && payload.topic);
-    leaveGroup(socket.id);
-    leaveVoiceRoom(socket.id);
+    const prev = waiting.get(socket.id);
+    // master27 等待保底：已在队列的心跳不踢出正在逛的群聊/语音房；首次入队才离开旧房间
+    if (!prev) { leaveGroup(socket.id); leaveVoiceRoom(socket.id); }
     // 同一身份旧标签页/旧连接的排队记录清掉，只留当前连接，避免幽灵占位
     for (const [sid, w] of [...waiting]) if (sid !== socket.id && w.anonId === (anonId || socket.id)) waiting.delete(sid);
-    const prev = waiting.get(socket.id);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: prev ? prev.ts : Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
     socket.emit('queued', { waiting: waiting.size });
     if (ack) ack({ ok: true, waiting: waiting.size });
@@ -1542,8 +1542,7 @@ io.on('connection', (socket) => {
     if (!checkGate(socket, ack)) return;
     const topic = GROUP_TOPICS[payload && payload.topic] ? payload.topic : 'random';
     const g = getGroup(topic);
-    // 离开一对一房间/排队，避免串台
-    waiting.delete(socket.id);
+    // 离开一对一房间，避免串台；master27：排队中逛群聊保留队列，配上自动拉回
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);
@@ -1660,7 +1659,7 @@ io.on('connection', (socket) => {
     const already=socketToVoiceRoom.get(socket.id)===room;
     if(!already&&members.size>=(meta.max||VOICE_ROOM_MAX)) return ack&&ack({ok:false,message:'房间满了'});
     if(!already&&meta.allowListen===false&&meta.ownerAnon!==anonId&&!(payload&&payload.invite)) return ack&&ack({ok:false,message:'这间房没开放旁听，需要邀请链接'});
-    waiting.delete(socket.id); leaveRoom(socket.id,false); leaveGroup(socket.id);
+    leaveRoom(socket.id,false); leaveGroup(socket.id);
     if(!already){leaveVoiceRoom(socket.id);members.set(socket.id,{anonId:anonId||socket.id,nickname:randomNickname(),onMic:false,muted:false});socketToVoiceRoom.set(socket.id,room);}
     const me=members.get(socket.id); const owner=[...members.entries()].find(([,x])=>x.anonId===meta.ownerAnon);
     ack&&ack({ok:true,room:{id:room,roomId:room,name:meta.name,title:meta.name,mood:meta.topic,capacity:meta.max,allowListen:meta.allowListen!==false,needApprove:!!meta.requireApproval,hostId:owner?owner[0]:null},roomId:room,myId:socket.id,members:voiceMembers(room)});
@@ -1689,7 +1688,6 @@ io.on('connection', (socket) => {
     const members = voiceRooms.get(room);
     const already = socketToVoiceRoom.get(socket.id) === room;
     if (!already && members.size >= (meta.max||VOICE_ROOM_MAX)) return ack && ack({ ok: false, message: '这个语音房满了，换一间试试。' }); if(!already&&meta.allowListen===false&&meta.ownerAnon!==anonId) return ack&&ack({ok:false,message:'这间房没开放旁听'});
-    waiting.delete(socket.id);
     leaveRoom(socket.id, false);
     leaveGroup(socket.id);
     if (!already) {
@@ -1769,7 +1767,7 @@ io.on('connection', (socket) => {
     const room = roomOf(socket.id); if (!room) return ack && ack({ok:false,message:'不在聊天中'});
     const me = record(); const unlocked = Number(me&&me.invitedCount||0)>=2 || (me&&me.isTest) || (me&&me.isAdmin);
     const type = data && data.type;
-    if (type==='link' || type==='level') { if (!unlocked && type==='link') return ack && ack({ok:false,message:'邀2位姐妹通过语音验证后解锁操控'}); }
+    if (type==='link' || type==='level') { if (!unlocked && type==='link') return ack && ack({ok:false,message:'邀2位姐妹通过打字验证后解锁操控'}); }
     let payload = { type, from: socket.id };
     if (type==='link') { const url=String(data.url||'').slice(0,500); if(!/^https:\/\//i.test(url)) return ack && ack({ok:false,message:'链接格式不对'}); payload.url=url; payload.maxLevel=Math.min(5,Math.max(1,Number(data.maxLevel)||5)); room.control={owner:socket.id,maxLevel:payload.maxLevel,level:0,active:true}; }
     else if (type==='level') { const c=room.control; if(!c||!c.active) return ack && ack({ok:false,message:'对方还没授权'}); if(c.owner===socket.id) return ack && ack({ok:false,message:'等对方操控'}); const lv=Math.min(c.maxLevel,Math.max(0,Number(data.level)||0)); c.level=lv; payload.level=lv; }

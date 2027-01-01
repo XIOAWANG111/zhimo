@@ -346,6 +346,7 @@
     });
     document.body.classList.remove('chatting');
     window.scrollTo({ top: 0 });
+    if (window.updateQueuePill) window.updateQueuePill();
     loadPosts();
   }
   function hideFeed() { var f = $('pageFeed'); if (f) f.classList.add('hidden'); }
@@ -366,10 +367,13 @@
     var foot = main.querySelector('.footlinks');
     if (foot) main.insertBefore(feed, foot); else main.append(feed);
 
-    var btn = el('button'); btn.dataset.nav = 'pageFeed'; btn.type = 'button';
-    btn.innerHTML = '<span>✨</span>动态';
-    var friendBtn = nav.querySelector('[data-nav="pageFriend"]');
-    if (friendBtn) nav.insertBefore(btn, friendBtn); else nav.append(btn);
+    var btn = nav.querySelector('[data-nav="pageFeed"]');
+    if (!btn) {
+      btn = el('button'); btn.dataset.nav = 'pageFeed'; btn.type = 'button';
+      btn.innerHTML = '<span>✨</span>动态';
+      var friendBtn = nav.querySelector('[data-nav="pageFriend"]');
+      if (friendBtn) nav.insertBefore(btn, friendBtn); else nav.append(btn);
+    }
     btn.addEventListener('click', showFeed);
 
     /* 已有导航按钮的 onclick 只切已知页，捕获阶段先把动态页藏好；

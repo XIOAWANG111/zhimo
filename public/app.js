@@ -403,7 +403,7 @@ function handleVoiceV2Result(d, round) {
   if (d.status === 'passed') {
     voicePassed = true;
     $('voiceResult').innerHTML = '<div class="ok">✓ 已通过语音严格验证（基频 ' + (d.pitchMedian || '—') + ' Hz，已核对两轮内容与声学特征）</div>';
-    $('voiceStatus').textContent = '语音验证通过。';
+    $('voiceStatus').textContent = '验证通过。';
     $('voiceStart').hidden = true;
     $('voiceRetry').hidden = true;
     $('doneText').textContent = '语音严格验证已通过，进入后请遵守社区规则。';
@@ -1010,7 +1010,7 @@ $('testActivate').onclick = async () => {
     if (!res.ok || !d.ok) { msg.textContent = d.error || '激活失败。'; return; }
     voicePassed = true;
     $('voiceStart').hidden = true;
-    $('doneText').textContent = '测试账号已激活，已跳过语音验证。进入匹配后可测试聊天功能。';
+    $('doneText').textContent = '测试账号已激活，已跳过验证。进入匹配后可测试聊天功能。';
     showStep('stepDone');
   } catch { msg.textContent = '网络错误，请重试。'; }
 };
@@ -1047,7 +1047,7 @@ async function submitInvite() {
       msg.classList.add('bad');
       return;
     }
-    if (d.share) { msg.textContent = d.message || '已记下邀请，请完成语音验证。'; msg.classList.add('ok'); return; }
+    if (d.share) { msg.textContent = d.message || '已记下邀请，请完成打字验证。'; msg.classList.add('ok'); return; }
     msg.textContent = '邀请码有效，已免打字验证。';
     msg.classList.add('ok');
     applyInvitePassed();
@@ -1166,6 +1166,22 @@ function startQueueBeat() {
 }
 function stopQueueBeat() { if (queueBeat) clearInterval(queueBeat); queueBeat = null; }
 
+// master27 等待保底：排队时去群聊/语音房/动态逛，队列挂着不丢，配上自动拉回
+function updateQueuePill() {
+  let pill = document.getElementById('queuePill');
+  const matchingVisible = !$('matching').classList.contains('hidden');
+  const chatVisible = !$('chat').classList.contains('hidden') && matched;
+  if (!queued || matched || matchingVisible || chatVisible) { if (pill) pill.classList.add('hidden'); return; }
+  if (!pill) {
+    pill = document.createElement('button'); pill.id = 'queuePill'; pill.type = 'button';
+    pill.textContent = '🌸 正在为你找她 · 点我回等待页';
+    pill.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:86px;z-index:60;border:0;border-radius:999px;padding:11px 18px;background:#e94f7a;color:#fff;font-size:14px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;max-width:92vw';
+    pill.onclick = () => { show('matching'); window.scrollTo({ top: 0 }); };
+    document.body.append(pill);
+  }
+  pill.classList.remove('hidden');
+}
+window.updateQueuePill = updateQueuePill;
 function show(id) {
   ['setup', 'matching', 'chat', 'voiceRoom', 'pageGroup', 'pageVoice', 'pageFriend'].forEach((x) => $(x).classList.toggle('hidden', x !== id));
   const navId = { setup:'setup', matching:'setup', chat:'setup', voiceRoom:'pageVoice', pageGroup:'pageGroup', pageVoice:'pageVoice', pageFriend:'pageFriend' }[id];
@@ -1173,6 +1189,7 @@ function show(id) {
   document.body.classList.toggle('chatting', id === 'chat');
   if (id === 'chat') { lastChatH = 0; syncChatHeight(); }
   else { clearTimeout(keyboardSyncTimer); document.body.classList.remove('keyboard-open'); }
+  updateQueuePill();
 }
 
 // 手机软键盘聊天适配（跨浏览器稳健方案）：
@@ -1372,6 +1389,10 @@ function getSocket() {
   socket.on('queued', () => { if (!queued) return; reconnecting = false; watch(); $('statusText').textContent = '正在寻找在线用户…'; });
   socket.on('matched', (data) => {
     if (!queued && !data.friendRoom) { socket.emit('end_chat', { roomId: data.roomId }); return; }
+    if (groupMode && socket.connected) socket.emit('leave_group');
+    if (typeof vrActive !== 'undefined' && vrActive) vrLeave(false);
+    socket.emit('voice26_leave');
+    groupMode = false; voiceOnly = false; picOnly = false;
     session = data; session.online = true; queued = false; matched = true; aiMode = false; aiHistory = []; reconnecting = false; stopWaitTimer(); stopQueueBeat();
     friendUnlocked = false; $('addFriend').classList.add('hidden'); $('addFriend').disabled = false;
     $('nickname').textContent = data.peerNickname || '匿名用户';
@@ -1491,7 +1512,10 @@ function getSocket() {
 function joinGroup(forceTopic) {
   const s = getSocket(), topic = forceTopic || payload().topic;
   const isVoice = topic === 'voice', isPic = topic === 'pic';
-  finish(); queued = false; groupMode = true; groupTopic = topic; groupCount = 1;
+  const keepQueue = queued && !matched;
+  if (!keepQueue) finish();
+  else { if (typeof vrActive !== 'undefined' && vrActive) vrLeave(false); }
+  queued = keepQueue; groupMode = true; groupTopic = topic; groupCount = 1;
   voiceOnly = isVoice; picOnly = isPic;
   const nameMap = { normal: '浅浅闲聊', random: '间接聊颜', adult: '直接聊颜', voice: '语音群聊', pic: '美图群聊' };
   $('nickname').textContent = ((isVoice || isPic) ? '' : '群聊大厅 · ') + nameMap[topic];
@@ -1516,7 +1540,7 @@ function joinGroup(forceTopic) {
   show('chat');
   const doJoin = () => s.timeout(10000).emit('join_group', { topic }, (err, res) => {
     if (!groupMode) return;
-    if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); finish(); return; }
+    if (err || !res || !res.ok) { modal('无法进入群聊', (res && res.message) || '连接失败，请重试。'); if (!queued) finish(); else { groupMode = false; show('matching'); } return; }
     groupNick = res.nickname; groupCount = res.count; renderGroupMembers(res.members);
     $('messages').replaceChildren();
     if (isVoice) addMessage('系统', '你已进入「语音群聊」，只能发语音和图片、不能发文字。', false, true);
@@ -1569,7 +1593,9 @@ function vrRenderRooms(rooms) {
 }
 function vrOpenList() {
   const s = getSocket();
-  finish(); show('voiceRoom');
+  if (!(queued && !matched)) finish();
+  else if (groupMode && s.connected) { s.emit('leave_group'); groupMode = false; }
+  show('voiceRoom');
   $('vrList').classList.remove('hidden'); $('vrRoom').classList.add('hidden');
   $('vrRooms').textContent = '正在加载语音房…';
   const load = () => s.timeout(10000).emit('voice_room_list', {}, (err, res) => {
@@ -1833,7 +1859,8 @@ $('voiceRoom').addEventListener('click', () => {
   for (const p of vrPeers.values()) if (p.audio.srcObject) vrPlayAudio(p.audio);
   vrConnText();
 });
-const waitGroupBtn = $('waitGroupBtn'); if (waitGroupBtn) waitGroupBtn.onclick = () => joinGroup('random');
+const waitGroupBtn = $('waitGroupBtn'); if (waitGroupBtn) waitGroupBtn.onclick = () => { show('pageGroup'); window.scrollTo({ top: 0 }); };
+const waitFeedBtn = $('waitFeedBtn'); if (waitFeedBtn) waitFeedBtn.onclick = () => { const b = document.querySelector('#bottomNav [data-nav="pageFeed"]'); if (b) b.click(); };
 [['mcMatching', () => begin()], ['mcChat', () => begin()], ['mcGroup', () => joinGroup('random')],
  ['mcVoiceGroup', () => joinGroup('voice')], ['mcPicGroup', () => joinGroup('pic')],
  ['mcVoiceRoom', () => vrOpenList()], ['mcFriend', () => { const b = document.querySelector('#bottomNav [data-nav="pageFriend"]'); if (b) b.click(); }]]
@@ -2593,28 +2620,29 @@ window.__friendInvite = (d) => {
 let shareInfo=null;
 async function loadShareInfo(){ try{ const r=await fetch('/api/share',{credentials:'same-origin'}); const d=await r.json();
   const box=$('shareInviteBox'); if(!box) return;
-  if(!d.ok){ box.textContent='通过语音验证后，这里会出现你的专属邀请码。邀1位姐妹优先匹配，邀2位解锁操控模式。'; return; }
+  if(!d.ok){ box.textContent='通过打字验证后，这里会出现你的专属邀请码。邀1位姐妹优先匹配，邀2位解锁操控模式。'; return; }
   shareInfo=d; const pct=Math.min(100,d.count/2*100);
   box.innerHTML='';
-  const a=document.createElement('div'); a.textContent='你的姐妹专属邀请码（她仍要语音验证，封禁绕不过）'; box.append(a);
+  const a=document.createElement('div'); a.textContent='你的姐妹专属邀请码（她仍要打字验证，封禁绕不过）'; box.append(a);
   const code=document.createElement('div'); code.className='code'; code.textContent=d.code; box.append(code);
   const pr=document.createElement('div'); pr.className='progress'; const bar=document.createElement('i'); bar.style.width=pct+'%'; pr.append(bar); box.append(pr);
   const st=document.createElement('div'); st.textContent='已邀请 '+d.count+' 位姐妹'+(d.controlUnlocked?' · 🎛️ 操控模式和茉莉头像框已解锁':d.priority?' · ⚡ 已优先匹配，再来 1 位，解锁操控模式和茉莉头像框':' · 邀1位优先匹配，邀2位解锁操控模式'); box.append(st);
   const cp=document.createElement('button'); cp.className='primary'; cp.textContent='复制邀请文案+邀请码';
-  cp.onclick=()=>{ const t=SHARE_TEXT+' '+shareUrl()+' 邀请码：'+d.code+'（进来填邀请码，再完成语音验证）';
+  cp.onclick=()=>{ const t=SHARE_TEXT+' '+shareUrl()+' 邀请码：'+d.code+'（进来填邀请码，再完成打字验证）';
     if(navigator.clipboard) navigator.clipboard.writeText(t).then(()=>modal('已复制','发给姐妹吧。'),()=>fallbackCopy(t)); else fallbackCopy(t); };
   box.append(cp);
   const tg=$('ctrlToggle'); if(tg) tg.textContent=d.controlUnlocked?'🎛️ 操控':'🎛️ 操控 🔒';
  }catch{} }
-document.querySelectorAll('#bottomNav button').forEach(b=>{ b.onclick=()=>{
+document.querySelectorAll('#bottomNav button').forEach(b=>{ if(b.dataset.nav==='pageFeed') return; b.onclick=()=>{
   document.querySelectorAll('#bottomNav button').forEach(x=>x.classList.toggle('on',x===b));
-  const id=b.dataset.nav; if(id==='pageFriend'){ renderFriendPage(); }
+  let id=b.dataset.nav; if(id==='pageFriend'){ renderFriendPage(); }
+  if(id==='setup' && queued && !matched) id='matching';
   show(id); window.scrollTo({top:0}); }; });
 document.querySelectorAll('[data-group]').forEach(b=>b.onclick=()=>joinGroup(b.dataset.group));
 document.querySelectorAll('[data-vroom]').forEach(b=>b.onclick=()=>{ vrOpenList(); setTimeout(()=>vrJoin(b.dataset.vroom),350); });
 const rulesLink=$('rulesLink'); if(rulesLink) rulesLink.onclick=()=>modal('平台规则','仅限成年女性。尊重姐妹，不骚扰、不外传聊天内容；疑似男性或违规者会被举报、复核，严重者封禁设备与 IP。');
-const privacyLink=$('privacyLink'); if(privacyLink) privacyLink.onclick=()=>modal('隐私说明','匿名聊天。验证录音与聊天照片仅供管理员复核、保存 3 天后清理；被举报的聊天记录保存 7 天。语音房语音不保存。');
-const reportLink=$('reportLink'); if(reportLink) reportLink.onclick=()=>modal('举报与求助','一对一聊天结束后 30 分钟内可举报刚才的聊天对象；群聊里点成员、语音房内也可举报。后台会查看验证录音与被举报聊天记录并处理。');
+const privacyLink=$('privacyLink'); if(privacyLink) privacyLink.onclick=()=>modal('隐私说明','匿名聊天。聊天照片仅供管理员复核、保存 3 天后清理；被举报的聊天记录保存 7 天。语音房语音不保存。');
+const reportLink=$('reportLink'); if(reportLink) reportLink.onclick=()=>modal('举报与求助','一对一聊天结束后 30 分钟内可举报刚才的聊天对象；群聊里点成员、语音房内也可举报。后台会查看被举报聊天记录并处理；被举报2次自动封禁。');
 async function renderFriendPage(){ const list=await loadFriends(); const box=$('friendPageList'); if(!box) return; box.replaceChildren();
   if(!list.length){ const e=document.createElement('div'); e.className='friend-card friend-empty-card'; e.textContent='还没有好友，和对方聊满 10 句后就能互相添加啦。'; box.append(e); return; }
   list.forEach(f=>{ const card=document.createElement('div'); card.className='friend-card';
@@ -2674,7 +2702,7 @@ function ctrlUnlocked(){ return !!(shareInfo&&shareInfo.controlUnlocked); }
 function renderCtrl(){ const p=$('ctrlPanel'); p.replaceChildren();
   const h=document.createElement('div'); h.innerHTML='<b>🎛️ 操控模式</b>'; p.append(h);
   if(!ctrlUnlocked()){ const d=document.createElement('div');
-    d.textContent='🔒 邀2位姐妹通过语音验证后解锁（已邀 '+((shareInfo&&shareInfo.count)||0)+'/2）。点右上角 💌 去邀请。';
+    d.textContent='🔒 邀2位姐妹通过打字验证后解锁（已邀 '+((shareInfo&&shareInfo.count)||0)+'/2）。点右上角 💌 去邀请。';
     const b=document.createElement('button'); b.className='primary'; b.textContent='去邀请姐妹'; b.onclick=showShare; p.append(d,b); return; }
   const auth=document.createElement('label');
   const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=ctrl.authorized;
