@@ -1305,7 +1305,7 @@ io.on('connection', (socket) => {
     const topic = normPref(payload && payload.topic);
     const prev = waiting.get(socket.id);
     // master27 等待保底：已在队列的心跳不踢出正在逛的群聊/语音房；首次入队才离开旧房间
-    if (!prev) { leaveGroup(socket.id); leaveVoiceRoom(socket.id); }
+    if (!prev) { leaveGroup(socket.id); leaveVoiceRoom(socket.id); if(features26&&features26.rotateRandomNick)features26.rotateRandomNick(anonId); } // 没改过名每次匹配随机，改过的固定
     // 同一身份旧标签页/旧连接的排队记录清掉，只留当前连接，避免幽灵占位
     for (const [sid, w] of [...waiting]) if (sid !== socket.id && w.anonId === (anonId || socket.id)) waiting.delete(sid);
     waiting.set(socket.id, { anonId: anonId || socket.id, topic, ts: prev ? prev.ts : Date.now(), priority: Number((record()||{}).invitedCount||0)>=1 });
@@ -1316,6 +1316,7 @@ io.on('connection', (socket) => {
 
   socket.on('next_match', (payload, ack) => {
     if (!checkGate(socket, ack)) return;
+    if(features26&&features26.rotateRandomNick)features26.rotateRandomNick(anonId);
     leaveRoom(socket.id, true);
     leaveGroup(socket.id);
     leaveVoiceRoom(socket.id);

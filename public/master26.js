@@ -266,7 +266,7 @@
     var wrap = el('div'); wrap.id = 'm26Modals';
     wrap.innerHTML =
       modalHtml('m26ProfileModal',
-        '<h3>起个昵称，选个头像</h3><p class="m26-small">全站都显示这个名字：动态、好友、遇见过、群聊、语音房。不露推特号，想换随时换。跳过就用系统给你的名字。</p>' +
+        '<h3>起个昵称，选个头像</h3><p class="m26-small">没改过名字，每次进站和匹配都是随机系统名；自己改过的名字固定不变，匹配多少次都不随机。头像照旧保留，不露推特号。</p>' +
         '<div class="m26-err" id="m26ProfileErr"></div>' +
         '<div id="m26ProfilePreview" title="点头像上传照片" style="text-align:center;font-size:20px;margin:10px;cursor:pointer"></div>' +
         '<label for="m26AvatarFile" style="display:block;text-align:center;background:#e75480;color:#fff;font-weight:700;font-size:17px;padding:14px;border-radius:999px;margin:8px 0;cursor:pointer">📷 上传自己的照片做头像</label>' +
@@ -278,7 +278,7 @@
         '<p class="m26-q">头像颜色</p><div class="m26-chips" data-m26-chips="profileColor" id="m26ProfileColors">' +
         ['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d'].map(function(c){return '<button type="button" class="m26-chip m26-dot" data-val="'+c+'" aria-label="头像颜色" style="background:'+c+'"></button>'}).join('') + '</div>' +
         '<button class="m26-btn" id="m26ProfileGo">就用这个</button>' +
-        '<button class="m26-btn ghost" data-m26-close="m26ProfileModal">先跳过，用系统名字</button>') +
+        '<button class="m26-btn ghost" data-m26-close="m26ProfileModal">先跳过，用随机名字</button>') +
       /* 约定卡 */
       modalHtml('m26AgreeModal',
         '<h3>匹配前，先说好</h3>' +
@@ -583,7 +583,8 @@
       var swd=$('m26SafeWord'); if(swd) swd.value=ag.safeWord||''; }
   }
   var pendingAvatarUrl = undefined;
-  function openProfile() { pendingAvatarUrl = undefined;
+  var profileNickAtOpen='';
+  function openProfile() { pendingAvatarUrl = undefined; profileNickAtOpen=(me&&me.profile&&me.profile.nickname)||'';
     clearErr('m26ProfileErr');
     var nick=$('m26ProfileNick'); if(nick && me && me.profile) nick.value=me.profile.nickname||'';
     if(me&&me.profile){setChips('profileIcon',me.profile.avatarIcon||'🌸');setChips('profileColor',me.profile.avatarColor||'#e75480');} updateProfilePreview(); openModal('m26ProfileModal');
@@ -595,7 +596,7 @@
   }
   function loadMe(force) {
     if (meLoaded && !force) { renderMe(); return Promise.resolve(me); }
-    return api('/api/m26/me').then(function (d) {
+    return api('/api/m26/me'+(meLoaded?'':'?entry=1')).then(function (d) {
       me = d.me || d; meLoaded = true; clearErr('m26MeErr'); renderMe();
       if (me.verified && me.needsProfileSetup && !sessionStorage.getItem('zmProfilePrompted')) { sessionStorage.setItem('zmProfilePrompted','1'); setTimeout(openProfile,600); }
       return me;
@@ -1658,8 +1659,8 @@
     $('m26ProfileGo').addEventListener('click', function () {
       var nick=$('m26ProfileNick').value.trim(); if(nick.length<2){showErr('m26ProfileErr',new Error('昵称至少2个字'));return;}
       var btn=this; btn.disabled=true; clearErr('m26ProfileErr');
-      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined,avatarIcon:chipValue('profileIcon')||'🌸',avatarUrl:pendingAvatarUrl}})
-      .then(function(d){ if(me){me.profile=d.profile;me.nickname=d.profile.nickname;me.needsProfileSetup=false;} closeModal('m26ProfileModal'); toast('昵称头像已保存'); renderMe(); loadPosts(); loadEncounters(); if(window.loadFriends)window.loadFriends(); })
+      api('/api/m26/profile',{method:'POST',body:{nickname:nick,nameCustom:!!(me&&me.profile&&me.profile.nameCustom)||nick!==profileNickAtOpen,avatarColor:chipValue('profileColor')||undefined,avatarIcon:chipValue('profileIcon')||'🌸',avatarUrl:pendingAvatarUrl}})
+      .then(function(d){ if(me){me.profile=d.profile;me.nickname=d.profile.nickname;me.needsProfileSetup=false;} closeModal('m26ProfileModal'); toast(d.profile&&d.profile.nameCustom?'名字已固定，不会再随机':'头像已保存，名字还是每次随机'); renderMe(); loadPosts(); loadEncounters(); if(window.loadFriends)window.loadFriends(); })
       .catch(function(err){showErr('m26ProfileErr',err);}).then(function(){btn.disabled=false;});
     });
     $('m26ReportGo').addEventListener('click', function () {

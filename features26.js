@@ -132,21 +132,35 @@ function init(ctx) {
   function publicIdOf(anonId){return 1000+(seedOf('id:'+anonId)%9000)}
   function stableNick(anonId){const h=seedOf(anonId);return NICK_A[h%NICK_A.length]+(h%3===0?String(10+((h>>>8)%90)):'')}
   function cleanNick(v){const s=str(v,16).replace(/[<>]/g,'');return (!s||s==='匿名用户'||s==='一位匿名用户'||s==='她')?null:s}
+  function randomNick(){return NICK_A[Math.floor(Math.random()*NICK_A.length)]+(Math.random()<0.5?String(10+Math.floor(Math.random()*90)):'')}
   function ensureProfile(anonId,fallbackNick){
     const m=ensureM26(anonId);const p=m.profile;
-    let nick=cleanNick(p.nickname)||cleanNick(m.nick)||cleanNick(fallbackNick)||stableNick(anonId);
+    if(typeof p.custom!=='boolean')p.custom=false;
+    if(typeof p.nameCustom!=='boolean')p.nameCustom=!!p.custom; // 老用户点过保存=自己定过名，固定不随机
+    let nick;
+    if(p.nameCustom) nick=cleanNick(p.nickname)||cleanNick(m.nick)||cleanNick(fallbackNick)||randomNick();
+    else nick=cleanNick(p.nickname)||randomNick(); // 没改过名：系统随机名，进站/匹配时 rotateRandomNick 换新
     p.nickname=nick;m.nick=nick;
     if(!p.avatarChar)p.avatarChar=[...nick][0]||'茉';
     if(!AV_COLORS.includes(p.avatarColor))p.avatarColor=AV_COLORS[seedOf('av:'+anonId)%AV_COLORS.length];
     if(!AV_ICONS.includes(p.avatarIcon))p.avatarIcon=AV_ICONS[seedOf('ic:'+anonId)%AV_ICONS.length];
-    if(typeof p.custom!=='boolean')p.custom=false;
-    if(!p.generatedAt){p.generatedAt=now();Promise.resolve().then(()=>saveState()).catch(()=>{});} // 系统昵称只生成一次并存下，之后固定不变
+    if(!p.generatedAt){p.generatedAt=now();Promise.resolve().then(()=>saveState()).catch(()=>{});}
     return p;
+  }
+  function rotateRandomNick(anonId){
+    if(!anonId)return null;
+    const m=ensureM26(anonId);const p=ensureProfile(anonId);
+    if(p.nameCustom)return p.nickname; // 自己改过的名字固定不变，匹配多少次不随机
+    let nick=randomNick();let guard=0;
+    while(nick===p.nickname&&guard++<8)nick=randomNick();
+    p.nickname=nick;m.nick=nick;p.avatarChar=[...nick][0]||'茉';p.randomAt=now();
+    for(const s of onlineSockets(anonId)){try{s.emit('m26_profile_update',{profile:profileOf(anonId)})}catch(_){}}
+    return nick;
   }
   function profileOf(anonId,fallbackNick){
     if(!anonId){const nick=cleanNick(fallbackNick)||stableNick(fallbackNick||'guest');return{nickname:nick,nick,avatarChar:[...nick][0],avatarIcon:AV_ICONS[seedOf(nick)%AV_ICONS.length],avatarColor:AV_COLORS[seedOf(nick)%AV_COLORS.length],publicId:publicIdOf(nick),displayId:'#'+publicIdOf(nick),badges:{verifiedGirl:false,streamer:false}}}
     const p=ensureProfile(anonId,fallbackNick);const badges=badgeOf(anonId);
-    return{nickname:p.nickname,nick:p.nickname,avatarChar:p.avatarChar,avatarIcon: p.avatarIcon, avatarUrl: p.avatarUrl||null||null,avatarUrl:p.avatarUrl||null,avatarColor:p.avatarColor,avatar:{char:p.avatarChar,icon:p.avatarIcon||null,url:p.avatarUrl||null,color:p.avatarColor},publicId:publicIdOf(anonId),displayId:'#'+publicIdOf(anonId),badges,custom:!!p.custom,streamer:!!badges.streamer,verifiedGirl:!!badges.verifiedGirl};
+    return{nickname:p.nickname,nick:p.nickname,avatarChar:p.avatarChar,avatarIcon: p.avatarIcon, avatarUrl: p.avatarUrl||null||null,avatarUrl:p.avatarUrl||null,avatarColor:p.avatarColor,avatar:{char:p.avatarChar,icon:p.avatarIcon||null,url:p.avatarUrl||null,color:p.avatarColor},publicId:publicIdOf(anonId),displayId:'#'+publicIdOf(anonId),badges,custom:!!p.custom,nameCustom:!!p.nameCustom,streamer:!!badges.streamer,verifiedGirl:!!badges.verifiedGirl};
   }
   function ensureNick(anonId){return ensureProfile(anonId).nickname}
 
@@ -317,7 +331,8 @@ function init(ctx) {
     next();
   }
   function streamerVerifyCode(anonId){return 'ZM-'+String(publicIdOf(anonId))+'-'+(seedOf('sv:'+anonId)%10000).toString().padStart(4,'0')}
-  function mePayload(anonId) {
+  function mePayload(anonId, rotate) {
+    if(rotate) rotateRandomNick(anonId); // 没改过名：每次进站随机系统名；改过的固定
     const v = verifications[anonId] || {};
     const m = peekM26(anonId) || {};
     return {
@@ -352,7 +367,7 @@ function init(ctx) {
 
   if (app && typeof app.get === 'function') {
     // me 例外：未验证/被封禁也能查自己的状态（不返回恢复码哈希）
-    app.get('/api/m26/me', anonMiddleware, (req, res) => res.json(mePayload(req.anonId)));
+    app.get('/api/m26/me', anonMiddleware, (req, res) => res.json(mePayload(req.anonId, !!(req.query && req.query.entry))));
     app.post('/api/m26/profile', anonMiddleware, requireVerified, async (req, res) => {
       const nick = cleanNick(req.body && (req.body.nickname || req.body.nick));
       if (!nick || [...nick].length < 2) return res.status(400).json({ ok:false, error:'昵称至少2个字，不能叫匿名用户' });
@@ -363,7 +378,7 @@ function init(ctx) {
       const col = str(req.body && req.body.avatarColor, 20); if (AV_COLORS.includes(col)) p.avatarColor = col;
       const ic = str(req.body && req.body.avatarIcon, 8); if (ic==='') p.avatarIcon=null; else if (AV_ICONS.includes(ic)) p.avatarIcon=ic;
       if (req.body && 'avatarUrl' in req.body) { const au=req.body.avatarUrl; if(!au) p.avatarUrl=null; else if(typeof au==='string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(au) && au.length<=160000) p.avatarUrl=au; else return res.status(400).json({ok:false,error:'头像图片太大了或格式不对，换一张小一点的'}); }
-      p.custom = true; p.updatedAt = now();
+      p.custom = true; if(req.body && 'nameCustom' in req.body) p.nameCustom=!!req.body.nameCustom; else p.nameCustom=true; p.updatedAt = now();
       const saved = await persistM26(req.anonId, { forceCloud:true });
       for (const s of onlineSockets(req.anonId)) { try{s.emit('m26_profile_update',{profile:profileOf(req.anonId)})}catch(_){} }
       res.json({ ok:true, profile:profileOf(req.anonId), persisted:saved.persisted, error:saved.error||null });
@@ -1085,6 +1100,7 @@ function init(ctx) {
   return {
     badgeOf,
     profileOf,
+    rotateRandomNick,
     ensureProfile,
     publicIdOf,
     onChatMessage,
