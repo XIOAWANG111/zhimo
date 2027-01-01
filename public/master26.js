@@ -932,7 +932,7 @@
     if (!page || $('m26VoiceSec')) return;
     var sec = el('div', 'm26-sec'); sec.id = 'm26VoiceSec';
     sec.innerHTML =
-      '<h2 class="serif" style="margin-top:8px">姐妹自己开的房</h2>' +
+      '<h2 class="serif" style="margin-top:8px">语音房</h2>' +
       '<p class="m26-sub">点一间进去旁听，或自己开一间发链接邀她。默认闭麦，没人能替你打开。</p>' +
       '<button class="m26-btn" id="m26VoiceCreateBtn">＋ 我来开一间</button>' +
       '<div class="m26-err" id="m26VoiceErr"></div>' +
@@ -1063,28 +1063,34 @@
     var box = $('m26VoiceList');
     if (!box) return;
     box.replaceChildren();
+    var MOOD_CN = { random: '暧昧拉扯', normal: '浅浅闲聊', adult: '直接聊骚', ziwei: '紫薇着急版', voice: '语音骚话', pic: '美图夜话' };
     if (!rooms.length) {
       box.innerHTML = '<div class="m26-box"><h3>还没有人开房</h3>' +
         '<p class="m26-small">你开第一间，发链接邀她来。</p></div>';
       return;
     }
-    rooms.forEach(function (r) {
-      var id = r.id || r.roomId;
-      var full = r.capacity && (r.count || 0) >= r.capacity;
-      var card = el('div', 'm26-box m26-roomcard');
-      card.dataset.m26Vjoin = id;
-      card.innerHTML =
-        '<span class="m26-tag pink">' + esc(r.mood || '暧昧拉扯') + '</span>' +
-        '<span class="m26-tag">房里 ' + esc(r.count || 0) + (r.capacity ? '/' + esc(r.capacity) : '') + ' 人</span>' +
-        '<span class="m26-tag green">上麦 ' + esc(r.micCount || 0) + '</span>' +
-        '<span class="m26-tag ' + (r.allowListen === false ? 'gray' : 'green') + '">' +
-          (r.allowListen === false ? '不开放旁听' : '开放旁听') + '</span>' +
-        (full ? '<span class="m26-tag gray">已满</span>' : '') +
-        '<h3 style="margin-top:8px">' + esc(r.name || r.title || '姐妹的房间') + '</h3>' +
-        '<p class="m26-small">房主：' + window.zmAvatar(r.hostProfile||r,'sm') + ' ' + esc(r.hostNickname || r.host || '茉莉') + ' ' +
-        window.zmBadges(r.hostBadges || r.badges) +
-        (r.needApprove === false ? ' · 随便上麦' : ' · 申请上麦要房主同意') + '</p>';
-      box.append(card);
+    var groups = [['官方房', rooms.filter(function(r){return r.official;})],
+                  ['姐妹开的房', rooms.filter(function(r){return !r.official;})]];
+    groups.forEach(function(g){
+      if (!g[1].length) return;
+      var h = el('h3','m26-vgroup'); h.textContent = g[0]; box.append(h);
+      g[1].forEach(function (r) {
+        var id = r.id || r.roomId;
+        var full = r.capacity && (r.count || 0) >= r.capacity;
+        var mood = MOOD_CN[r.mood] || MOOD_CN[r.topic] || r.mood || '暧昧拉扯';
+        var card = el('div', 'm26-box m26-roomcard');
+        card.innerHTML =
+          '<div class="m26-vtop"><h3>' + esc(r.name || r.title || '姐妹的房间') + '</h3>' +
+          '<span class="m26-tag pink">' + esc(mood) + '</span></div>' +
+          '<p class="m26-small m26-vhost">' + window.zmAvatar(r.hostProfile || {nickname:r.hostNickname||'官'},'sm') +
+          ' 房主 ' + esc(r.hostNickname || r.host || '官方房') + ' ' + window.zmBadges(r.hostBadges || r.badges) + '</p>' +
+          '<div class="m26-vmeta"><span>房里 ' + esc(r.count || 0) + (r.capacity ? '/' + esc(r.capacity) : '') + ' 人</span>' +
+          '<span>上麦 ' + esc(r.micCount || 0) + '</span>' +
+          '<span>' + (r.allowListen === false ? '不开放旁听' : '开放旁听') + '</span>' +
+          '<span>' + (r.needApprove === false ? '随便上麦' : '申请上麦') + '</span></div>' +
+          '<button type="button" class="m26-btn m26-vjoin" data-m26-vjoin="' + esc(id) + '"' + (full?' disabled':'') + '>' + (full ? '已满' : '进房旁听') + '</button>';
+        box.append(card);
+      });
     });
   }
   function joinVoiceRoom(roomId) {
