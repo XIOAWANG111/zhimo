@@ -184,7 +184,8 @@
   /* ---------- 状态 ---------- */
   var me = null;                 // /api/m26/me
   var meLoaded = false;
-  var feedState = { topic: '全部', verifiedOnly: false, posts: [] };
+  var feedState = { topic: '全部', verifiedOnly: false, followingOnly: false, posts: [] };
+  var pendingPostImage = null;
   var spectate = { roomId: null, allow: false, count: 0 };
   var v26 = { room: null, myId: null, members: [], requests: [], onMic: false, muted: true,
               stream: null, peers: new Map(), pendingMic: false };
@@ -306,6 +307,10 @@
       modalHtml('m26PostModal',
         '<h3>发一条动态</h3><div class="m26-err" id="m26PostErr"></div>' +
         '<textarea class="m26-textarea" id="m26PostText" maxlength="500" placeholder="今晚想说什么？"></textarea>' +
+        '<div id="m26PostImgPreview" style="text-align:center"></div>' +
+        '<label for="m26PostImgFile" style="display:block;text-align:center;background:#3a5f52;color:#fff;font-weight:700;padding:12px;border-radius:999px;margin:8px 0;cursor:pointer">🖼️ 带一张图片</label>' +
+        '<input type="file" id="m26PostImgFile" accept="image/*" style="display:none">' +
+        '<button type="button" class="m26-btn ghost hidden" id="m26PostImgClear">去掉图片</button>' +
         chipsHtml('postTopic', TOPICS.slice(1), '深夜树洞') +
         '<button class="m26-btn" id="m26PostGo">发布</button>' +
         '<button class="m26-btn ghost" data-m26-close="m26PostModal">取消</button>') +
@@ -344,6 +349,9 @@
         '<p><b>动态。</b>发帖、评论所有进站的姐妹都能看；「只看已认证」只是帮你过滤，不等于没认证的人看不到你。</p>' +
         '</div><button class="m26-btn" data-m26-close="m26PrivacyModal">知道了</button>') +
       /* 举报（动态/旁观共用） */
+      modalHtml('m26UserModal',
+        '<div id="m26UserBody"><p class="m26-small">加载中…</p></div>' +
+        '<button class="m26-btn ghost" data-m26-close="m26UserModal">关闭</button>') +
       modalHtml('m26ReportModal',
         '<h3>举报</h3><p class="m26-small" id="m26ReportWhat">选择原因，后台会收到，对方不会知道。</p>' +
         '<div class="m26-err" id="m26ReportErr"></div>' +
@@ -392,6 +400,8 @@
       '<p class="whisper">姐妹们今晚在说什么</p>' +
       '<div class="m26-row"><span>只看已认证女生</span>' +
       '<button type="button" class="m26-switch" id="m26FeedVerified" aria-label="只看已认证女生"></button></div>' +
+      '<div class="m26-row"><span>只看我关注的</span>' +
+      '<button type="button" class="m26-switch" id="m26FeedFollowing" aria-label="只看我关注的"></button></div>' +
       chipsHtml('feedTopic', TOPICS, '全部') +
       '<button class="m26-btn" id="m26FeedPostBtn">＋ 发一条</button>' +
       '<div class="m26-err" id="m26FeedErr"></div>' +
@@ -414,7 +424,7 @@
       var b = e.target.closest('button[data-nav]');
       if (!b || b.dataset.nav === 'pageFeed') return;
       hideFeed();
-      if (b.dataset.nav === 'pageFriend') { loadMe(true); loadEncounters(); }
+      if (b.dataset.nav === 'pageFriend') { loadMe(true); loadEncounters(); loadFriendRequests(); }
       if (b.dataset.nav === 'pageGroup') loadSpectateList();
       if (b.dataset.nav === 'pageVoice') loadVoiceRooms();
     }, true);
@@ -431,6 +441,9 @@
       window.show = wrapped;
     }
 
+    $('m26FeedFollowing').addEventListener('click', function () {
+      this.classList.toggle('on'); feedState.followingOnly = this.classList.contains('on'); loadPosts();
+    });
     $('m26FeedVerified').addEventListener('click', function () {
       this.classList.toggle('on');
       feedState.verifiedOnly = this.classList.contains('on');
@@ -457,6 +470,12 @@
     if (!page || $('m26MeSec')) return;
     var sec = el('div', 'm26-sec'); sec.id = 'm26MeSec';
     sec.innerHTML =
+      '<h2 class="serif" style="margin-top:26px">找姐妹加好友</h2>' +
+      '<p class="m26-sub">搜昵称或她的 #ID，发出申请，她同意就互加。</p>' +
+      '<div class="m26-row"><input class="m26-input" id="m26SearchQ" placeholder="昵称或 #ID，比如 5240">' +
+      '<button class="m26-btn sm" id="m26SearchGo">搜索</button></div>' +
+      '<div class="m26-err" id="m26SearchErr"></div><div id="m26SearchList"></div>' +
+      '<div id="m26ReqSec"></div>' +
       '<h2 class="serif" style="margin-top:26px">遇见过</h2>' +
       '<p class="m26-sub">聊过的她自动留在这里，不用当场加好友也能找回。</p>' +
       '<div class="m26-err" id="m26EncErr"></div>' +
@@ -499,6 +518,18 @@
       '<button class="m26-btn ghost" id="m26PrivacyOpen">看隐私说明</button></div>';
     page.append(sec);
 
+    $('m26SearchGo').addEventListener('click', searchUsers);
+    $('m26SearchQ').addEventListener('keydown', function(e){ if(e.key==='Enter') searchUsers(); });
+    sec.addEventListener('click', function(e){
+      var add=e.target.closest('[data-m26-addfriend]');
+      if(add){ add.disabled=true; api('/api/m26/friend/request',{method:'POST',body:{publicId:add.dataset.m26Addfriend,peerAnonId:add.dataset.m26Peer||undefined}})
+        .then(function(d){ toast(d.message||'申请已发出'); add.textContent=d.alreadyFriend||d.accepted?'已是好友':'已申请'; loadFriendRequests(); if(window.renderFriendPage)window.renderFriendPage(); })
+        .catch(function(err){ showErr('m26SearchErr',err); add.disabled=false; }); return; }
+      var resp=e.target.closest('[data-m26-reqresp]');
+      if(resp){ resp.disabled=true; api('/api/m26/friend/respond',{method:'POST',body:{publicId:resp.dataset.m26Reqresp,accept:resp.dataset.accept==='1'}})
+        .then(function(){ toast(resp.dataset.accept==='1'?'已加好友':'已忽略'); loadFriendRequests(); if(window.renderFriendPage)window.renderFriendPage(); })
+        .catch(function(err){ showErr('m26SearchErr',err); resp.disabled=false; }); }
+    });
     $('m26EncList').addEventListener('click', function (e) {
       var b = e.target.closest('[data-m26-greet]');
       if (!b) return;
@@ -609,6 +640,48 @@
       });
   }
 
+  function userRow(u){
+    return '<div class="m26-seat">' + window.zmAvatar(u,u.online?'':'off') +
+      '<div class="m26-grow"><b>' + esc(u.nickname||'茉莉') + '</b> ' + window.zmBadges(u.badges) + ' <span class="m26-small">' + esc(u.displayId||'') + '</span>' +
+      '<br><span class="m26-small">' + (u.online?'在线':'离线') + ' · 粉丝 ' + (u.followerCount||0) + '</span></div>' +
+      (u.isFriend ? '<span class="m26-small">已是好友</span>' : '<button class="m26-btn sm" data-m26-addfriend="' + esc(u.publicId||'') + '"' + (u.requestSent?' disabled':'') + '>' + (u.requestSent?'已申请':'加好友') + '</button>') + '</div>';
+  }
+  function searchUsers(){
+    var q=$('m26SearchQ').value.trim(); if(!q){toast('先输入昵称或 #ID',true);return;}
+    api('/api/m26/search?q='+encodeURIComponent(q)).then(function(d){
+      clearErr('m26SearchErr'); var box=$('m26SearchList');
+      box.innerHTML=(d.users&&d.users.length)?d.users.map(userRow).join(''):'<div class="m26-box"><p class="m26-small">没找到她，核对昵称或 #ID 再试。</p></div>';
+    }).catch(function(err){showErr('m26SearchErr',err);});
+  }
+  function loadFriendRequests(){
+    var box=$('m26ReqSec'); if(!box) return;
+    api('/api/m26/friend/requests').then(function(d){
+      var list=d.requests||[];
+      box.innerHTML=list.length?('<h2 class="serif" style="margin-top:26px">好友申请</h2>'+list.map(function(u){
+        return '<div class="m26-seat">'+window.zmAvatar(u,u.online?'':'off')+'<div class="m26-grow"><b>'+esc(u.nickname||'茉莉')+'</b> '+window.zmBadges(u.badges)+' <span class="m26-small">'+esc(u.displayId||'')+'</span><br><span class="m26-small">想加你为好友</span></div>'+
+        '<button class="m26-btn sm" data-m26-reqresp="'+esc(u.publicId||'')+'" data-accept="1">同意</button>'+
+        '<button class="m26-btn sm ghost" data-m26-reqresp="'+esc(u.publicId||'')+'" data-accept="0">忽略</button></div>';
+      }).join('')):'';
+    }).catch(function(){});
+  }
+  function openUser(publicId){
+    openModal('m26UserModal'); var body=$('m26UserBody'); body.innerHTML='<p class="m26-small">加载中…</p>';
+    api('/api/m26/user/'+encodeURIComponent(publicId)).then(function(d){
+      var u=d.user;
+      body.innerHTML='<div style="text-align:center">'+window.zmAvatar(u)+'<h3>'+esc(u.nickname||'茉莉')+' '+window.zmBadges(u.badges)+'</h3>'+
+      '<p class="m26-small">'+esc(u.displayId||'')+' · '+(u.online?'在线':'离线')+' · 粉丝 '+(u.followerCount||0)+' · 关注 '+(u.followingCount||0)+'</p>'+
+      (u.mine?'':'<button class="m26-btn" id="m26UserFollow">'+(u.following?'已关注，点此取关':'＋ 关注她')+'</button>'+
+      (u.isFriend?'<p class="m26-small">你们已是好友，去好友页私聊她</p>':'<button class="m26-btn ghost" data-m26-addfriend="'+esc(u.publicId||'')+'"'+(u.requestSent?' disabled':'')+'>'+(u.requestSent?'好友申请已发出':'加好友')+'</button>'))+
+      '</div><h3 style="margin-top:18px">她的动态</h3><div id="m26UserPosts"></div>';
+      var box=$('m26UserPosts');
+      if(d.posts&&d.posts.length) d.posts.forEach(function(p){box.append(postNode(p));});
+      else box.innerHTML='<p class="m26-small">她还没发过动态。</p>';
+      box.addEventListener('click',onFeedClick);
+      var fb=$('m26UserFollow');
+      if(fb) fb.addEventListener('click',function(){fb.disabled=true;api('/api/m26/follow',{method:'POST',body:{publicId:u.publicId}}).then(function(){openUser(publicId);loadPosts();}).catch(function(err){toast(err.message||'失败',true);fb.disabled=false;});});
+      body.querySelectorAll('[data-m26-addfriend]').forEach(function(b){b.addEventListener('click',function(){b.disabled=true;api('/api/m26/friend/request',{method:'POST',body:{publicId:b.dataset.m26Addfriend}}).then(function(dd){toast(dd.message||'已发出');b.textContent='已申请';}).catch(function(err){toast(err.message||'失败',true);b.disabled=false;});});});
+    }).catch(function(err){body.innerHTML='<p class="m26-small">'+esc(err.message||'加载失败')+'</p>';});
+  }
   function loadEncounters() {
     var box = $('m26EncList');
     if (!box) return;
@@ -631,7 +704,8 @@
           (p.topic || p.mood ? ' · ' + esc(p.topic || p.mood) : '') +
           (p.lastAt || p.metAt ? ' · ' + esc(fmtTime(p.lastAt || p.metAt)) + '聊过' : '') +
           '</span></div>' +
-          (anonId ? '<button class="m26-btn sm ghost" data-m26-greet="' + esc(anonId) + '">打招呼</button>' : '');
+          (anonId ? '<button class="m26-btn sm ghost" data-m26-greet="' + esc(anonId) + '">打招呼</button>' : '') +
+          (!p.isFriend && anonId ? '<button class="m26-btn sm" data-m26-addfriend="' + esc(p.publicId||'') + '" data-m26-peer="' + esc(anonId) + '">加好友</button>' : '<span class="m26-small">已是好友</span>');
         box.append(row);
       });
     }).catch(function (err) {
@@ -649,7 +723,8 @@
     var box = $('m26FeedList');
     if (!box) return;
     var qs = '?topic=' + encodeURIComponent(feedState.topic) +
-      (feedState.verifiedOnly ? '&verifiedOnly=1' : '');
+      (feedState.verifiedOnly ? '&verifiedOnly=1' : '') +
+      (feedState.followingOnly ? '&followingOnly=1' : '');
     api('/api/m26/posts' + qs).then(function (d) {
       clearErr('m26FeedErr');
       var list = d.posts || d.list || [];
@@ -684,10 +759,12 @@
     node.dataset.postId = id;
     var comments = p.comments || [];
     node.innerHTML =
-      '<h3>' + window.zmAvatar(p) + ' ' + esc(p.nickname || p.nick || '茉莉') + ' ' + window.zmBadges(p.badges) + ' <span class="m26-small">' + esc(p.displayId||'') + ' · ' + esc(fmtTime(p.at||p.createdAt)) + '</span></h3>' +
+      '<h3><span data-m26-author="' + esc(p.publicId||'') + '" style="cursor:pointer">' + window.zmAvatar(p) + ' ' + esc(p.nickname || p.nick || '茉莉') + ' ' + window.zmBadges(p.badges) + ' <span class="m26-small">' + esc(p.displayId||'') + ' · ' + esc(fmtTime(p.at||p.createdAt)) + '</span></span>' +
+      (!p.mine ? ' <button class="m26-like" data-m26-follow="' + esc(p.publicId||'') + '">' + (p.following ? '已关注' : '＋关注') + '</button>' : '') + '</h3>' +
       (p.topic ? '<span class="m26-tag pink">#' + esc(p.topic) + '</span>' : '') +
       (p.createdAt ? '<span class="m26-small">' + esc(fmtTime(p.createdAt)) + '</span>' : '') +
-      '<p>' + esc(p.text || p.content || '') + '</p>' +
+      (p.text ? '<p>' + esc(p.text) + '</p>' : '') +
+      (p.image ? '<img data-m26-postimg src="' + p.image + '" alt="动态图片" style="width:100%;border-radius:16px;margin:8px 0;cursor:zoom-in">' : '') +
       '<button class="m26-like' + (p.liked ? ' liked' : '') + '" data-m26-like>♥ <span>' +
         esc(p.likeCount != null ? p.likeCount : (p.likes || 0)) + '</span></button>' +
       '<button class="m26-like" data-m26-comments>💬 评论 ' + comments.length + '</button>' +
@@ -712,6 +789,14 @@
     openModal('m26ReportModal');
   }
   function onFeedClick(e) {
+    var fol=e.target.closest('[data-m26-follow]');
+    if(fol){ fol.disabled=true; api('/api/m26/follow',{method:'POST',body:{publicId:fol.dataset.m26Follow}})
+      .then(function(d){ toast(d.following?'已关注，她的动态会排前面':'已取关'); loadPosts(); })
+      .catch(function(err){ showErr('m26FeedErr',err); fol.disabled=false; }); return; }
+    var au=e.target.closest('[data-m26-author]');
+    if(au && au.dataset.m26Author){ openUser(au.dataset.m26Author); return; }
+    var im=e.target.closest('[data-m26-postimg]');
+    if(im){ var pv=$('photoViewer'),pi=$('pvImg'); if(pv&&pi){pi.src=im.src;pv.classList.remove('hidden');} return; }
     var node = e.target.closest('[data-post-id]');
     if (!node) return;
     var id = node.dataset.postId;
@@ -1521,13 +1606,13 @@
     $('m26PostGo').addEventListener('click', function () {
       var text = $('m26PostText').value.trim();
       var topic = chipValue('postTopic');
-      if (!text) { showErr('m26PostErr', new Error('先写点什么再发')); return; }
+      if (!text && !pendingPostImage) { showErr('m26PostErr', new Error('写点什么或带张图再发')); return; }
       var btn = this;
       btn.disabled = true;
       clearErr('m26PostErr');
-      api('/api/m26/posts', { method: 'POST', body: { text: text, content: text, topic: topic } })
+      api('/api/m26/posts', { method: 'POST', body: { text: text, content: text, topic: topic, image: pendingPostImage || undefined } })
         .then(function () {
-          $('m26PostText').value = '';
+          $('m26PostText').value = ''; pendingPostImage=null; var pp=$('m26PostImgPreview'); if(pp)pp.innerHTML=''; var pc=$('m26PostImgClear'); if(pc)pc.classList.add('hidden');
           closeModal('m26PostModal');
           toast('动态已发，姐妹们能看见了');
           feedState.topic = '全部';
@@ -1537,6 +1622,12 @@
         .catch(function (err) { showErr('m26PostErr', err); })
         .then(function () { btn.disabled = false; });
     });
+    var pf=$('m26PostImgFile');
+    if(pf) pf.addEventListener('change',function(){var file=pf.files&&pf.files[0];if(!file)return;if(file.size>12*1024*1024){showErr('m26PostErr',new Error('图片太大了，选12MB以内的'));return;}
+      var img=new Image();img.onload=function(){var scale=Math.min(1,1080/Math.max(img.width,img.height));var c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);pendingPostImage=c.toDataURL('image/jpeg',0.82);URL.revokeObjectURL(img.src);
+      $('m26PostImgPreview').innerHTML='<img src="'+pendingPostImage+'" alt="预览" style="max-width:100%;border-radius:16px">';$('m26PostImgClear').classList.remove('hidden');};
+      img.onerror=function(){showErr('m26PostErr',new Error('这张图片打不开，换一张'));};img.src=URL.createObjectURL(file);});
+    var pcl=$('m26PostImgClear'); if(pcl) pcl.addEventListener('click',function(){pendingPostImage=null;$('m26PostImgPreview').innerHTML='';pcl.classList.add('hidden');var f=$('m26PostImgFile');if(f)f.value='';});
     $('m26CodeGen').addEventListener('click', function () {
       var btn = this;
       btn.disabled = true;

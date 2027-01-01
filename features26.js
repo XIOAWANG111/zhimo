@@ -103,6 +103,8 @@ function init(ctx) {
     if (!Array.isArray(m.encounters)) m.encounters = [];
     if (!('agreement' in m)) m.agreement = null;
     if (!isObj(m.profile)) m.profile = {};
+    if (!Array.isArray(m.following)) m.following = [];
+    if (!Array.isArray(m.friendRequests)) m.friendRequests = [];
     return m;
   }
   function peekM26(anonId) {
@@ -228,6 +230,12 @@ function init(ctx) {
       return { persisted: false, local: true, error: '动态云保存失败：' + String(e && e.message || e).slice(0, 200) };
     }
   }
+  function followingOf(anonId){const m=peekM26(anonId);return (m&&Array.isArray(m.following))?m.following:[]}
+  function followerCount(anonId){let n=0;for(const v of Object.values(verifications)){if(v&&isObj(v.m26)&&Array.isArray(v.m26.following)&&v.m26.following.includes(anonId))n++}return n}
+  function resolvePublicId(pid){const n=Number(String(pid||'').replace('#',''));if(!n)return null;for(const id of Object.keys(verifications)){if(publicIdOf(id)===n)return id}return null}
+  function userCard(anonId,meAnonId){const prof=profileOf(anonId);const v=verifications[anonId]||{};const meV=verifications[meAnonId]||{};
+    return {...prof,online:onlineSockets(anonId).length>0,following:followingOf(meAnonId).includes(anonId),followerCount:followerCount(anonId),followingCount:followingOf(anonId).length,
+    isFriend:!!((meV.friends||[]).some(x=>x.anonId===anonId)),requestSent:!!((peekM26(anonId)||{}).friendRequests||[]).some(r=>r.fromAnonId===meAnonId),mine:anonId===meAnonId};}
   function publicPost(p, meAnonId) {
     const author = verifications[p.anonId];
     const prof = profileOf(p.anonId, p.nick);
@@ -241,7 +249,7 @@ function init(ctx) {
         id: c.id, nick: cp.nickname, nickname: cp.nickname, avatarChar: cp.avatarChar, avatarColor: cp.avatarColor, avatarIcon: cp.avatarIcon, avatarUrl: cp.avatarUrl||null,
         publicId: cp.publicId, displayId: cp.displayId, badges: cp.badges, text: c.text, at: c.at, mine: c.anonId === meAnonId,
       }; }),
-      mine: p.anonId === meAnonId,
+      mine: p.anonId === meAnonId, image: p.image||null, following: followingOf(meAnonId).includes(p.anonId), followerCount: followerCount(p.anonId),
     };
   }
 
@@ -275,6 +283,8 @@ function init(ctx) {
       m.encounters.sort((a, b) => (b.at || 0) - (a.at || 0));
       m.encounters = m.encounters.slice(0, MAX_ENCOUNTERS);
     }
+    if(Array.isArray(cloudM.following)) m.following=[...new Set([...(m.following||[]),...cloudM.following])];
+    if(Array.isArray(cloudM.friendRequests)){const seen=new Set((m.friendRequests||[]).map(r=>r.fromAnonId));for(const r of cloudM.friendRequests)if(r&&r.fromAnonId&&!seen.has(r.fromAnonId))m.friendRequests.push(r);}
     m.updatedAt = Math.max(m.updatedAt || 0, cloudM.updatedAt || 0) || m.updatedAt;
   }
   async function loadCloudM26() {
@@ -335,6 +345,7 @@ function init(ctx) {
         } : { status: 'none', verifyCode: streamerVerifyCode(anonId) },
         agreement: m.agreement || null,
         encounterCount: Array.isArray(m.encounters) ? m.encounters.length : 0,
+        followingCount: followingOf(anonId).length, followerCount: followerCount(anonId), friendRequestCount: Array.isArray(m.friendRequests)?m.friendRequests.length:0,
       },
     };
   }
@@ -499,6 +510,10 @@ function init(ctx) {
       if (topic && topic !== '全部') list = list.filter((p) => p.topic === topic);
       if (verifiedOnly) list = list.filter((p) => badgeOf(p.anonId).verifiedGirl);
       if (before) list = list.filter((p) => (p.at || 0) < before);
+      const followingOnly=['1','true'].includes(String((req.query&&req.query.followingOnly)||''));
+      const fol=new Set(followingOf(req.anonId));
+      if(followingOnly) list=list.filter(p=>fol.has(p.anonId));
+      else list.sort((a,b)=>((fol.has(b.anonId)?1:0)-(fol.has(a.anonId)?1:0))||((b.at||0)-(a.at||0)));
       list = list.slice(0, limit);
       res.json({ ok: true, posts: list.map((p) => publicPost(p, req.anonId)),
         cloud: { enabled: cloudEnabled(), loadError: postsLoadError } });
@@ -507,12 +522,14 @@ function init(ctx) {
     app.post('/api/m26/posts', anonMiddleware, requireVerified, async (req, res) => {
       if (rateLimited('post:' + req.anonId, 5, 3600 * 1000)) return res.status(429).json({ ok: false, error: '发得太勤了，休息一下再发' });
       const text = str(req.body && req.body.text, 500);
-      if (!text) return res.status(400).json({ ok: false, error: '内容不能为空' });
+      let image=null; const rawImg=req.body&&req.body.image;
+      if(rawImg){ if(typeof rawImg!=='string'||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(rawImg)||rawImg.length>450000) return res.status(400).json({ok:false,error:'图片太大了或格式不对，换一张小一点的'}); image=rawImg; }
+      if (!text && !image) return res.status(400).json({ ok: false, error: '写点什么或带张图再发' });
       const topicRaw = str(req.body && req.body.topic, 30).replace(/^#/, '');
       const topic = POST_TOPICS.includes(topicRaw) ? topicRaw : '深夜树洞';
       const post = {
         id: crypto.randomBytes(8).toString('hex'), anonId: req.anonId, nick: ensureNick(req.anonId),
-        badges: badgeOf(req.anonId), text, topic, likes: [], comments: [], reports: [], at: now(), deleted: false,
+        badges: badgeOf(req.anonId), text, topic, image, likes: [], comments: [], reports: [], at: now(), deleted: false,
       };
       posts.unshift(post);
       if (posts.length > MAX_POSTS_KEPT) posts = posts.slice(0, MAX_POSTS_KEPT);
@@ -555,6 +572,83 @@ function init(ctx) {
       if (p.reports.length >= 3) p.hidden = true; // 3 人举报先隐藏等管理员看，不直接删
       const saved = await persistPosts();
       res.json({ ok: true, duplicate: dup, hidden: !!p.hidden, persisted: saved.persisted, error: saved.error || null });
+    });
+
+    // ---------- master34 关注 / 搜索 / 好友申请 ----------
+    app.post('/api/m26/follow', anonMiddleware, requireVerified, async (req,res)=>{
+      const target=resolvePublicId(req.body&&(req.body.publicId||req.body.displayId));
+      if(!target) return res.status(404).json({ok:false,error:'没找到她'});
+      if(target===req.anonId) return res.status(400).json({ok:false,error:'不能关注自己'});
+      const m=ensureM26(req.anonId); const i=m.following.indexOf(target);
+      if(i>=0)m.following.splice(i,1); else m.following.push(target);
+      const saved=await persistM26(req.anonId,{forceCloud:true});
+      res.json({ok:true,following:i<0,followerCount:followerCount(target),persisted:saved.persisted,error:saved.error||null});
+    });
+    app.get('/api/m26/user/:publicId', anonMiddleware, requireVerified, async (req,res)=>{
+      const target=resolvePublicId(req.params.publicId);
+      if(!target||(verifications[target]&&verifications[target].banned)) return res.status(404).json({ok:false,error:'没找到她'});
+      await refreshPosts(false);
+      const herPosts=posts.filter(p=>p.anonId===target&&!p.deleted&&!p.hidden).slice(0,30).map(p=>publicPost(p,req.anonId));
+      res.json({ok:true,user:userCard(target,req.anonId),posts:herPosts});
+    });
+    app.get('/api/m26/search', anonMiddleware, requireVerified, (req,res)=>{
+      const q=str(req.query&&req.query.q,30).replace(/^#/,'');
+      if(!q) return res.json({ok:true,users:[]});
+      const out=[];
+      for(const id of Object.keys(verifications)){
+        if(id===req.anonId) continue; const v=verifications[id]; if(!v||v.banned||!isVerified(id)) continue;
+        const prof=profileOf(id);
+        if(prof.nickname.includes(q)||String(prof.publicId)===q||prof.displayId==='#'+q) out.push(userCard(id,req.anonId));
+        if(out.length>=20) break;
+      }
+      res.json({ok:true,users:out});
+    });
+    app.post('/api/m26/friend/request', anonMiddleware, requireVerified, async (req,res)=>{
+      let target=resolvePublicId(req.body&&(req.body.publicId||req.body.displayId));
+      const peer=str(req.body&&req.body.peerAnonId,128);
+      if(!target&&peer&&verifications[peer]) target=peer; // 遇见过列表已有 peerAnonId
+      if(!target) return res.status(404).json({ok:false,error:'没找到她'});
+      if(target===req.anonId) return res.status(400).json({ok:false,error:'不能加自己'});
+      const meV=getOrCreate(req.anonId), herV=getOrCreate(target);
+      if((meV.friends||[]).some(x=>x.anonId===target)) return res.json({ok:true,alreadyFriend:true,message:'你们已经是好友了'});
+      // 对方已向我申请 -> 直接互加
+      const myM=ensureM26(req.anonId);
+      if((myM.friendRequests||[]).some(r=>r.fromAnonId===target)){
+        myM.friendRequests=myM.friendRequests.filter(r=>r.fromAnonId!==target);
+        meV.friends=meV.friends||[]; herV.friends=herV.friends||[];
+        if(!meV.friends.some(x=>x.anonId===target))meV.friends.push({anonId:target,nickname:profileOf(target).nickname,at:now()});
+        if(!herV.friends.some(x=>x.anonId===req.anonId))herV.friends.push({anonId:req.anonId,nickname:profileOf(req.anonId).nickname,at:now()});
+        await persistM26(req.anonId,{forceCloud:true}); try{await saveState()}catch(_){}
+        onlineSockets(target).forEach(s=>{try{s.emit('friend_added',{nickname:profileOf(req.anonId).nickname,profile:profileOf(req.anonId)})}catch(_){}});
+        return res.json({ok:true,accepted:true,message:'已互加好友'});
+      }
+      const herM=ensureM26(target);
+      if(!(herM.friendRequests||[]).some(r=>r.fromAnonId===req.anonId)) herM.friendRequests.push({fromAnonId:req.anonId,at:now()});
+      const saved=await persistM26(target,{forceCloud:true}); try{await saveState()}catch(_){}
+      onlineSockets(target).forEach(s=>{try{s.emit('friend_request',{profile:profileOf(req.anonId)})}catch(_){}});
+      res.json({ok:true,sent:true,message:'好友申请已发出，等她同意',persisted:saved.persisted,error:saved.error||null});
+    });
+    app.get('/api/m26/friend/requests', anonMiddleware, requireVerified, (req,res)=>{
+      const m=ensureM26(req.anonId);
+      const list=(m.friendRequests||[]).filter(r=>verifications[r.fromAnonId]&&!verifications[r.fromAnonId].banned)
+        .map(r=>({...userCard(r.fromAnonId,req.anonId),at:r.at}));
+      res.json({ok:true,requests:list});
+    });
+    app.post('/api/m26/friend/respond', anonMiddleware, requireVerified, async (req,res)=>{
+      const from=resolvePublicId(req.body&&(req.body.publicId||req.body.displayId));
+      const accept=!!(req.body&&req.body.accept);
+      const m=ensureM26(req.anonId);
+      if(!from||!(m.friendRequests||[]).some(r=>r.fromAnonId===from)) return res.status(404).json({ok:false,error:'申请不存在了'});
+      m.friendRequests=m.friendRequests.filter(r=>r.fromAnonId!==from);
+      if(accept){
+        const meV=getOrCreate(req.anonId), herV=getOrCreate(from);
+        meV.friends=meV.friends||[]; herV.friends=herV.friends||[];
+        if(!meV.friends.some(x=>x.anonId===from))meV.friends.push({anonId:from,nickname:profileOf(from).nickname,at:now()});
+        if(!herV.friends.some(x=>x.anonId===req.anonId))herV.friends.push({anonId:req.anonId,nickname:profileOf(req.anonId).nickname,at:now()});
+        onlineSockets(from).forEach(s=>{try{s.emit('friend_added',{nickname:profileOf(req.anonId).nickname,profile:profileOf(req.anonId)})}catch(_){}});
+      }
+      await persistM26(req.anonId,{forceCloud:true}); try{await saveState()}catch(_){}
+      res.json({ok:true,accepted:accept});
     });
 
     // ---------- 管理员 ----------
