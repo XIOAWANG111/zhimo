@@ -60,6 +60,8 @@
     var ch = o.avatarIcon || (o.avatar && o.avatar.icon) || o.avatarChar || (o.avatar && o.avatar.char) || String(nick).charAt(0) || '茉';
     var col = o.avatarColor || (o.avatar && o.avatar.color) || '#e75480';
     var streamer = !!(o.badges && o.badges.streamer) || o.streamer === true;
+    var url = o.avatarUrl || (o.avatar && o.avatar.url);
+    if (url && /^data:image\//.test(url)) return '<span class="zm-av ' + (cls||'') + (streamer ? ' ring' : '') + '"><img src="' + esc(url) + '" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block"></span>';
     return '<span class="zm-av ' + (cls||'') + (streamer ? ' ring' : '') + '" style="background:' + esc(col) + '">' + esc(ch) + '</span>';
   };
   window.zmName = function (o) {
@@ -546,7 +548,8 @@
     if (ag) { setChips('agreePlay', ag.style); setChips('agreeAccept', ag.level); setChips('agreeAvoid', ag.avoid||[]);
       var swd=$('m26SafeWord'); if(swd) swd.value=ag.safeWord||''; }
   }
-  function openProfile() {
+  var pendingAvatarUrl = undefined;
+  function openProfile() { pendingAvatarUrl = undefined;
     clearErr('m26ProfileErr');
     var nick=$('m26ProfileNick'); if(nick && me && me.profile) nick.value=me.profile.nickname||'';
     if(me&&me.profile){setChips('profileIcon',me.profile.avatarIcon||'🌸');setChips('profileColor',me.profile.avatarColor||'#e75480');} updateProfilePreview(); openModal('m26ProfileModal');
@@ -554,7 +557,7 @@
   function updateProfilePreview() {
     var nick=($('m26ProfileNick')&&$('m26ProfileNick').value.trim())||(me&&me.profile&&me.profile.nickname)||'小茉莉';
     var col=chipValue('profileColor')||(me&&me.profile&&me.profile.avatarColor)||'#e75480'; var ic=chipValue('profileIcon')||(me&&me.profile&&me.profile.avatarIcon)||'🌸';
-    var box=$('m26ProfilePreview'); if(box) box.innerHTML=window.zmAvatar({nickname:nick,avatarColor:col,avatarIcon:ic,badges:me&&me.badges})+' <b>'+esc(nick)+'</b> '+window.zmBadges(me&&me.badges);
+    var box=$('m26ProfilePreview'); if(box) box.innerHTML=window.zmAvatar({nickname:nick,avatarColor:col,avatarIcon:ic,avatarUrl:pendingAvatarUrl!==undefined?pendingAvatarUrl:(me&&me.profile&&me.profile.avatarUrl),badges:me&&me.badges})+' <b>'+esc(nick)+'</b> '+window.zmBadges(me&&me.badges);
   }
   function loadMe(force) {
     if (meLoaded && !force) { renderMe(); return Promise.resolve(me); }
@@ -1555,10 +1558,12 @@
     $('m26ProfileNick').addEventListener('input', updateProfilePreview);
     $('m26ProfileColors').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
     $('m26ProfileIcons').addEventListener('click', function(){ setTimeout(updateProfilePreview,0); });
+    var af=$('m26AvatarFile'); if(af) af.addEventListener('change', function(){ var file=af.files&&af.files[0]; if(!file)return; if(file.size>8*1024*1024){showErr('m26ProfileErr',new Error('照片太大了，选8MB以内的'));return;} var img=new Image(); img.onload=function(){ var c=document.createElement('canvas'); c.width=c.height=256; var x=c.getContext('2d'); var side=Math.min(img.width,img.height); x.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,256,256); pendingAvatarUrl=c.toDataURL('image/jpeg',0.82); URL.revokeObjectURL(img.src); updateProfilePreview(); }; img.onerror=function(){showErr('m26ProfileErr',new Error('这张照片打不开，换一张'))}; img.src=URL.createObjectURL(file); });
+    var ac=$('m26AvatarClear'); if(ac) ac.addEventListener('click', function(){ pendingAvatarUrl=null; updateProfilePreview(); });
     $('m26ProfileGo').addEventListener('click', function () {
       var nick=$('m26ProfileNick').value.trim(); if(nick.length<2){showErr('m26ProfileErr',new Error('昵称至少2个字'));return;}
       var btn=this; btn.disabled=true; clearErr('m26ProfileErr');
-      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined,avatarIcon:chipValue('profileIcon')||'🌸'}})
+      api('/api/m26/profile',{method:'POST',body:{nickname:nick,avatarColor:chipValue('profileColor')||undefined,avatarIcon:chipValue('profileIcon')||'🌸',avatarUrl:pendingAvatarUrl}})
       .then(function(d){ if(me){me.profile=d.profile;me.nickname=d.profile.nickname;me.needsProfileSetup=false;} closeModal('m26ProfileModal'); toast('昵称头像已保存'); renderMe(); loadPosts(); loadEncounters(); if(window.loadFriends)window.loadFriends(); })
       .catch(function(err){showErr('m26ProfileErr',err);}).then(function(){btn.disabled=false;});
     });
