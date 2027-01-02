@@ -1381,7 +1381,7 @@ function getSocket() {
   window.__zmSocket=null; socket = io({ autoConnect: false, tryAllTransports: true, transports: ['websocket', 'polling'],
     timeout: 10000, reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 800,
     reconnectionDelayMax: 3000 });
-  window.__zmSocket=socket; socket.on('connect', () => {
+  window.__zmSocket=socket; socket.on('connect', () => { try{ socket.emit('topic_presence', payload()); }catch(e){}
     if (matched && session) {
       const previous = session, connection = socket.id;
       socket.timeout(10000).emit('resume_chat', { roomId: session.roomId, token: session.token }, (err, result) => {
@@ -1427,7 +1427,7 @@ function getSocket() {
     set('mcVoiceRoom', d.voiceTotal || 0);
     set('mcFriend', d.friendChat || 0);
     const put=(id,n)=>{const e=$(id); if(e)e.textContent='她在线 · '+n;};
-    // 四档已合并为一个匹配池，卡片只显示氛围偏好，不再分档显示人数
+    const tp=d.topics||{}; put('cntTopicNormal',tp.normal||0); put('cntTopicRandom',tp.random||0); put('cntTopicAdult',tp.adult||0); put('cntTopicZiwei',tp.ziwei||0);
     if (typeof d.online==='number'){ const oc=$('onlineCount'); if(oc)oc.textContent=d.online; const so=$('sheOnline'); if(so)so.textContent='她在线 · '+d.online+' 人';  const sw=$('sheOnlineWait'); if(sw)sw.textContent='她在线 · '+d.online+' 人'; }
     const wc=$('waitCount'); if(wc)wc.textContent='等待匹配中 · '+(d.matching||0)+' 人';
     const wg=$('waitGroupCnt'); if(wg)wg.textContent=(g.random||0)+' 人';
@@ -1942,6 +1942,9 @@ function begin(next = false) {
 }
 
 $('start').onclick = () => begin();
+// master36: 点卡直接匹配，不再弹匹配前选项
+document.querySelectorAll('.topic-card').forEach((card)=>{ card.addEventListener('click',()=>{ const r=card.querySelector('input[name="topic"]'); if(r) r.checked=true; begin(); }); });
+document.querySelectorAll('input[name="topic"]').forEach((r)=>r.addEventListener('change',()=>{ if(socket&&socket.connected) socket.emit('topic_presence', payload()); }));
 $('cancel').onclick = () => { finish(); if (socket) socket.disconnect(); };
 
 function scrollChat() {

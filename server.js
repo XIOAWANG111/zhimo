@@ -958,6 +958,7 @@ const waiting = new Map(); // socketId -> { anonId, topic, ts }
 const rooms = new Map();   // roomId -> { a, b, topic, aNick, bNick, token, createdAt }
 const socketToRoom = new Map(); // socketId -> roomId
 const socketToAnon = new Map(); // socketId -> anonId
+const socketTopic = new Map(); // socketId -> topic (master36 四卡真实人数)
 const lastPeerByAnon = new Map();
 const lastTranscriptByAnon = new Map();
 const pendingFriendInvites = new Map(); // inviteId -> {fromAnon,toAnon,fromSocketId,at} // anonId -> {lines, at} 被举报时供复核 // anonId -> {peerAnon, at} 聊天结束后也能举报
@@ -981,9 +982,12 @@ function modeCounts() {
     voiceMic += [...m.values()].filter((x) => x.onMic).length;
   }
   const topics = { normal: 0, random: 0, adult: 0, ziwei: 0 };
-  for (const w of waiting.values()) if (w.topic in topics) topics[w.topic] += 1;
-  for (const rid of new Set(socketToRoom.values())) { const r = rooms.get(rid); if (r && !r.friendRoom && r.topic in topics) topics[r.topic] += 2; }
-  const onlineAnon=new Set(); for(const [sid,aid] of socketToAnon){const v=verifications[aid]; if(v&&v.voice&&v.hand&&!v.banned) onlineAnon.add(aid);} return { online: onlineAnon.size, matching: waiting.size, chat, friendChat, topics,
+  const onlineAnon=new Set();
+  for(const [sid,aid] of socketToAnon){const v=verifications[aid]; if(!v||!v.voice||!v.hand||v.banned||onlineAnon.has(aid)) continue; onlineAnon.add(aid);
+    let tp=socketTopic.get(sid); const w=waiting.get(sid); if(w&&w.topic in topics) tp=w.topic;
+    const rid=socketToRoom.get(sid); const r=rid?rooms.get(rid):null; if(r&&!r.friendRoom&&r.topic in topics) tp=r.topic;
+    if(!(tp in topics)) tp='normal'; topics[tp]+=1; }
+  return { online: onlineAnon.size, matching: waiting.size, chat, friendChat, topics,
     group, groupTotal, voiceRoom, voiceTotal, voiceMic };
 }
 function broadcastModeCounts() {
@@ -1877,8 +1881,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('keepalive', () => {});
+  socket.on('topic_presence', (d) => { const tp=d&&d.topic; if(['normal','random','adult','ziwei'].includes(tp)){ socketTopic.set(socket.id,tp); broadcastModeCounts(); } });
 
   socket.on('disconnect', () => {
+    socketTopic.delete(socket.id);
     leaveVoiceRoom(socket.id);
     waiting.delete(socket.id);
     // 1v1 房间：切后台/网络抖动断线时先保留房间 90s 等待重连重绑，

@@ -279,18 +279,6 @@
         ['#e75480','#f28bb0','#7c5cbf','#3d9be9','#2a9d8f','#e9a13b','#d6455b','#5b8e7d'].map(function(c){return '<button type="button" class="m26-chip m26-dot" data-val="'+c+'" aria-label="头像颜色" style="background:'+c+'"></button>'}).join('') + '</div>' +
         '<button class="m26-btn" id="m26ProfileGo">就用这个</button>' +
         '<button class="m26-btn ghost" data-m26-close="m26ProfileModal">先跳过，用随机名字</button>') +
-      /* 约定卡 */
-      modalHtml('m26AgreeModal',
-        '<h3>匹配前，先说好</h3>' +
-        '<p class="m26-small">轻版约定：选好再匹配，开局给她看，不用反复解释。安全词一出口，对方就该停。</p>' +
-        '<div class="m26-err" id="m26AgreeErr"></div>' +
-        '<p class="m26-q">今晚想怎么玩</p>' + chipsHtml('agreePlay', ['慢慢聊', '暧昧拉扯', '直接一点'], '慢慢聊') +
-        '<p class="m26-q">能接受到哪一步</p>' + chipsHtml('agreeAccept', ['只打字', '可以语音', '可以小游戏'], '只打字') +
-        '<p class="m26-q">不要碰的（可多选）</p>' + chipsHtml('agreeAvoid', ['别问真名', '别发照片', '别催', '别提线下'], [], true) +
-        '<input class="m26-input" id="m26SafeWord" maxlength="30" placeholder="安全词 / 雷区（选填，开局给她看）">' +
-        '<button class="m26-btn" id="m26AgreeGo">就这样，开始匹配</button>' +
-        '<button class="m26-btn ghost hidden" id="m26AgreeSkip">约定没存住，仍开始匹配</button>' +
-        '<button class="m26-btn ghost" data-m26-close="m26AgreeModal">先不匹配</button>') +
       /* 开房 */
       modalHtml('m26CreateModal',
         '<h3>我来开一间</h3><div class="m26-err" id="m26CreateErr"></div>' +
@@ -494,14 +482,7 @@
       '<div class="m26-box"><h3>主播认证 <span class="m26-badge blue">蓝牌 ✓</span></h3>' +
       '<p class="m26-small">在 X 开播？粉丝200+、发帖20+、账号没上锁，授权核对这三项就过。过了名字旁蓝勾、头像戴月环、马上能发动态。不露推特号。</p>' +
       '<p class="m26-small" id="m26StreamerState">状态加载中…</p>' +
-      '<button class="m26-btn" id="m26ApplyStreamerX">用 X 一键认证</button>' +
-      '<p class="m26-small">抖音/快手/B站/小红书：粉丝200+、近30天开播，把校验串 <b id="m26VerifyCode">加载中</b> 放进简介（通过后可删），人工核对。</p>' +
-      '<select class="m26-input" id="m26StreamerPlatform"><option value="douyin">抖音</option><option value="kuaishou">快手</option><option value="bilibili">哔哩哔哩</option><option value="xiaohongshu">小红书</option><option value="other">其他平台</option></select>' +
-      '<input class="m26-input" id="m26StreamerAccount" placeholder="平台账号（公开主播账号，别写手机号/微信）">' +
-      '<input class="m26-input" id="m26StreamerFollowers" type="number" placeholder="大概粉丝数">' +
-      '<input class="m26-input" id="m26StreamerLink" placeholder="主页链接（选填）">' +
-      '<input class="m26-input" id="m26StreamerNote" placeholder="备注（选填）">' +
-      '<button class="m26-btn ghost" id="m26ApplyStreamerLink">提交人工核对</button></div>' +
+      '<button class="m26-btn" id="m26ApplyStreamerX">用 X 一键认证</button></div>' +
 
       '<h2 class="serif" style="margin-top:26px">多设备与恢复码</h2>' +
       '<div class="m26-box"><p class="m26-small">换手机、清缓存后，靠恢复码找回好友、粉牌和记录。截图存好，别发给任何人，它就是钥匙。</p>' +
@@ -511,11 +492,7 @@
       '<button class="m26-btn ghost" id="m26CodeUseBtn">切到这个账号</button>' +
       '<div class="m26-row"><span>开启多设备同步</span>' +
       '<button type="button" class="m26-switch" id="m26SyncSwitch" aria-label="多设备同步"></button></div>' +
-      '<p class="m26-small">同步默认关：只存本机，清缓存就丢。开了才存云端，换设备能找回。</p></div>' +
-
-      '<div class="m26-box"><h3>隐私，一页说清</h3>' +
-      '<p class="m26-small">旁观/旁听要同意，照片保存3天仅管理员复核，语音不保存，恢复码与同步存什么都写清了。</p>' +
-      '<button class="m26-btn ghost" id="m26PrivacyOpen">看隐私说明</button></div>';
+      '<p class="m26-small">同步默认关：只存本机，清缓存就丢。开了才存云端，换设备能找回。</p></div>';
     page.append(sec);
 
     $('m26SearchGo').addEventListener('click', searchUsers);
@@ -542,14 +519,6 @@
     $('m26ProfileOpen').addEventListener('click', function(){ openProfile(); });
     $('m26ApplyVerified').addEventListener('click', function () { applyBadge('verified', '', this); });
     $('m26ApplyStreamerX').addEventListener('click', function () { applyBadge('streamer', '', this); });
-    $('m26ApplyStreamerLink').addEventListener('click', function () {
-      var account = $('m26StreamerAccount').value.trim();
-      if (!account) { showErr('m26MeErr', new Error('先填平台账号')); return; }
-      applyBadge('streamer', $('m26StreamerLink').value.trim(), this, {
-        platform: $('m26StreamerPlatform').value, account: account,
-        followers: Number($('m26StreamerFollowers').value) || 0, note: $('m26StreamerNote').value.trim()
-      });
-    });
     $('m26CodeOpen').addEventListener('click', function () {
       clearErr('m26RecoveryErr'); clearErr('m26CodeErr'); openModal('m26CodeModal');
     });
@@ -558,7 +527,6 @@
       if (this.classList.contains('on')) setSync(false);
       else { clearErr('m26SyncErr'); openModal('m26SyncModal'); }
     });
-    $('m26PrivacyOpen').addEventListener('click', function () { openModal('m26PrivacyModal'); });
   }
 
   function renderMe() {
@@ -570,8 +538,8 @@
     if (sEl) sEl.innerHTML = '当前状态：' + esc(statusText(sSt, '已亮蓝牌')) + (sSt==='approved' ? ' <span class="m26-badge blue">认证主播 ✓</span>' : '');
     var vBtn = $('m26ApplyVerified');
     if (vBtn) { vBtn.style.display = vSt==='approved' ? 'none' : ''; vBtn.disabled = vSt==='pending'; vBtn.textContent = vSt==='pending' ? '审核中' : '申请已验证女生'; }
-    var xBtn = $('m26ApplyStreamerX'), lBtn = $('m26ApplyStreamerLink');
-    [xBtn,lBtn].forEach(function(b){ if(b){ b.style.display = sSt==='approved' ? 'none' : ''; b.disabled = sSt==='pending'; }});
+    var xBtn = $('m26ApplyStreamerX');
+    [xBtn].forEach(function(b){ if(b){ b.style.display = sSt==='approved' ? 'none' : ''; b.disabled = sSt==='pending'; }});
     if (xBtn && sSt==='pending') xBtn.textContent='待核对中';
     var vc=$('m26VerifyCode'); if(vc) vc.textContent = me.streamerVerifyCode || (me.m26&&me.m26.streamer&&me.m26.streamer.verifyCode) || '';
     var ps=$('m26ProfileState');
@@ -579,7 +547,7 @@
     var syncOn = !!(me.m26 && me.m26.sync && me.m26.sync.enabled);
     var sw = $('m26SyncSwitch'); if (sw) sw.classList.toggle('on', syncOn);
     var ag = me.m26 && me.m26.agreement;
-    if (ag) { setChips('agreePlay', ag.style); setChips('agreeAccept', ag.level); setChips('agreeAvoid', ag.avoid||[]);
+    if (ag && $('m26SafeWord')) { setChips('agreePlay', ag.style); setChips('agreeAccept', ag.level); setChips('agreeAvoid', ag.avoid||[]);
       var swd=$('m26SafeWord'); if(swd) swd.value=ag.safeWord||''; }
   }
   var pendingAvatarUrl = undefined;
@@ -1531,55 +1499,6 @@
     });
   }
 
-  /* ---------- 约定卡：拦截 #start，保存后再触发原开始 ---------- */
-  function injectAgreement() {
-    var start = $('start');
-    if (!start || start.dataset.m26Agree) return;
-    start.dataset.m26Agree = '1';
-    /* document 捕获阶段拦截，保证压过 #start 原 onclick（begin） */
-    document.addEventListener('click', function (e) {
-      if (!e.target.closest || !e.target.closest('#start')) return;
-      if (agreementBypass) { agreementBypass = false; return; }
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      clearErr('m26AgreeErr');
-      $('m26AgreeSkip').classList.add('hidden');
-      openModal('m26AgreeModal');
-      if (!meLoaded) loadMe(false);
-    }, true);
-    $('m26AgreeGo').addEventListener('click', function () {
-      var topicEl = document.querySelector('input[name="topic"]:checked');
-      var payload = {
-        play: chipValue('agreePlay'), want: chipValue('agreePlay'),
-        accept: chipValue('agreeAccept'), limit: chipValue('agreeAccept'),
-        avoid: chipValue('agreeAvoid'), boundaries: chipValue('agreeAvoid'),
-        safeWord: $('m26SafeWord').value.trim(),
-        topic: topicEl ? topicEl.value : ''
-      };
-      var btn = this;
-      btn.disabled = true;
-      clearErr('m26AgreeErr');
-      api('/api/m26/agreement', { method: 'POST', body: payload })
-        .then(function () {
-          if (me) me.agreement = payload;
-          closeModal('m26AgreeModal');
-          agreementBypass = true;
-          start.click(); /* 触发原 onclick begin() */
-        })
-        .catch(function (err) {
-          showErr('m26AgreeErr', err);
-          $('m26AgreeSkip').classList.remove('hidden'); /* 存不住明说，由她决定还配不配 */
-        })
-        .then(function () { btn.disabled = false; });
-    });
-    $('m26AgreeSkip').addEventListener('click', function () {
-      closeModal('m26AgreeModal');
-      agreementBypass = true;
-      start.click();
-    });
-  }
-
   /* ---------- 弹窗动作：开房 / 发帖 / 恢复码 / 同步 / 举报 ---------- */
   function wireModals() {
     $('m26CreateGo').addEventListener('click', function () {
@@ -1706,7 +1625,6 @@
     injectSpectate();
     injectChatToggle();
     injectVoice();
-    injectAgreement();
     wireModals();
     socket(); /* 提前挂推送监听；不 connect，等进站后 app.js 连接 */
     var main = $('main');

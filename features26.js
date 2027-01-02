@@ -456,7 +456,7 @@ function init(ctx) {
         const platform = str(req.body && req.body.platform, 30).toLowerCase();
         const wantX = !platform || platform==='x' || platform==='twitter';
         if (wantX) {
-          if (!v.xUserId) return res.status(400).json({ ok:false, error:'先用推特登录，再点 X 一键认证；或选其他平台人工核对' });
+          if (!v.xUserId) return res.status(400).json({ ok:false, error:'先用推特登录，再点 X 一键认证' });
           let chk=null;
           try{ chk = xCheckStreamer ? await xCheckStreamer(v) : {ok:false,error:'X核对未配置'}; }catch(e){ chk={ok:false,error:String(e&&e.message||e).slice(0,160)}; }
           if (chk && chk.ok && chk.followers>=200 && chk.tweets>=20 && !chk.protected) {
@@ -473,12 +473,7 @@ function init(ctx) {
           const saved=await persistM26(req.anonId,{forceCloud:true});
           return res.json({ok:true,status:'pending',badges:badgeOf(req.anonId),persisted:saved.persisted,error:saved.error||null,message:'X现在查不了（接口额度/网络），已转人工待核对，不会假亮蓝牌'});
         }
-        const account=str(req.body&&req.body.account,80), followers=Number(req.body&&req.body.followers)||0;
-        if (!account) return res.status(400).json({ok:false,error:'填其他平台账号'});
-        if (m.streamer.status==='pending' && m.streamer.platform===platform) return res.json({ok:true,status:'pending',message:'已提交，等管理员核对简介校验串'});
-        m.streamer={status:'pending',platform,account,followers,link:validHttpUrl(link)?link:null,verifyCode:streamerVerifyCode(req.anonId),appliedAt:now(),reviewedAt:null,note:str(req.body&&req.body.note,200)||null};
-        const saved=await persistM26(req.anonId,{forceCloud:true});
-        return res.json({ok:true,status:'pending',persisted:saved.persisted,error:saved.error||null,message:'已提交，把校验串放进简介，管理员核对后亮蓝牌'});
+        return res.status(400).json({ok:false,error:'主播认证只支持 X'});
       }
       res.status(400).json({ ok: false, error: 'type 只能是 verified 或 streamer' });
     });
